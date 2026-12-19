@@ -40,7 +40,13 @@ engine.onFrame((dt) => dummy.update(dt));
 engine.start();
 ```
 
-No bundler? Load it from a CDN (pin the version; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
+**CDN (no npm, no bundler):** [jsDelivr](https://www.jsdelivr.com/package/npm/idev-engine)
+
+```
+https://cdn.jsdelivr.net/npm/idev-engine/dist-lib/idev-engine.min.js
+```
+
+That URL always serves the latest release; for a page you want to keep working, pin the version (`idev-engine@0.2` instead of `idev-engine`). No bundler? Load it like this (pinned; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
 
 ```html
 <script type="module">
