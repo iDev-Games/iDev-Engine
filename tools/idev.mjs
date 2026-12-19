@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+/**
+ * iDev AI loop v1 - lets an AI (or a human) run the engine headlessly and look at the result.
+ *
+ *   node tools/idev.mjs shot  [--query "?mat=water&n=262144"] [--wait 8000] [--eval "<js>"] [--out shot.png]
+ *   node tools/idev.mjs eval  "<js expression>"  [--query ...] [--wait ...]
+ *   node tools/idev.mjs bench [--n 1048576] [--fn suite|profile|quality] [--query ...]
+ *   node tools/idev.mjs inspect --unit legionary [--ref front.png] [--hide a,b] [--views ...]   model inspector: contact sheet + proportions (see tools/inspect.mjs)
+ *   node tools/idev.mjs docs                  regenerate generated docs (docs/MODELS.md) from the code
+ *
+ * Every command prints ONE JSON object on stdout (machine readable): result, page errors, HUD text.
+ * It starts a Vite dev server and a headless Chromium browser (Edge or Chrome, WebGPU on) and stops
+ * both when done. It never touches other browser processes.
+ *
+ * Common options:
+ *   --url <http://...>   use an already running server instead of starting Vite
+ *   --page <path>        HTML page to open (default app.html; e.g. examples/crowd.html)
+ *   --size 1280x720      window size
+ *   --browser <path>     browser executable (auto-detected on Windows/macOS/Linux)
+ *   --hide-hud           press H before capturing
+ *   --pre "<js>"         JS to run once the app is ready, before waiting/capturing
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { runInspect, inspectQuery } from './inspect.mjs';
+
+const require = createRequire(import.meta.url);
+const WebSocket = require('ws');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- args -------------------------------------------------------------------------------
+const argv = process.argv.slice(2);
+const cmd = argv.shift();
+const opts = {};
+const positional = [];
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i].startsWith('--')) {
+    const k = argv[i].slice(2);
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('--')) opts[k] = true;
+    else { opts[k] = next; i++; }
+  } else positional.push(argv[i]);
+}
+if (!['shot', 'eval', 'bench', 'docs', 'inspect'].includes(cmd)) {
+  console.error('usage: node tools/idev.mjs <shot|eval|bench|docs|inspect> [options]   (see header of tools/idev.mjs)');
+  process.exit(2);
+}
+
+function findBrowser() {
+  if (opts.browser) return opts.browser;
+  const c = [
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge',
+  ];
+  const found = c.find((p) => existsSync(p));
+  if (!found) throw new Error('No Chrome/Edge found. Pass --browser <path>.');
+  return found;
+}
+
+const children = [];
+const profiles = [];   // temp browser profiles we created (each is hundreds of MB: always delete them)
+function cleanup() {
+  for (const c of children) { try { c.kill(); } catch { /* already gone */ } }
+  for (const p of profiles.splice(0)) { try { rmSync(p, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }); } catch { /* still locked: the OS temp cleaner gets it */ } }
+}
+process.on('exit', cleanup);
+process.on('SIGINT', () => { cleanup(); process.exit(130); });
+
+async function waitHttp(url, ms = 20000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
+    await sleep(250);
+  }
+  throw new Error(`server did not start: ${url}`);
+}
+
+// ---- main -------------------------------------------------------------------------------
+async function main() {
+  const port = 5100 + Math.floor(Math.random() * 400);
+  const dbgPort = 9300 + Math.floor(Math.random() * 400);
+  let base = opts.url;
+  if (!base) {
+    const vite = spawn(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
+      cwd: root, stdio: 'ignore',
+    });
+    children.push(vite);
+    base = `http://127.0.0.1:${port}/`;
+    await waitHttp(base + 'app.html');
+  }
+  const size = (opts.size || (cmd === 'inspect' ? '640x640' : '1280x720')).replace('x', ',');
+  const profile = mkdtempSync(join(tmpdir(), 'idev-browser-'));
+  profiles.push(profile);
+  const query = opts.query || (cmd === 'docs' ? '?demo=models' : cmd === 'inspect' ? inspectQuery(opts) : '');
+  const browser = spawn(findBrowser(), [
+    '--headless=new', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist',
+    `--user-data-dir=${profile}`, `--remote-debugging-port=${dbgPort}`, `--window-size=${size}`,
+    '--disable-frame-rate-limit', '--disable-gpu-vsync', 'about:blank',
+  ], { stdio: 'ignore' });
+  children.push(browser);
+
+  let targets;
+  for (let i = 0; i < 60; i++) {
+    try { targets = await (await fetch(`http://127.0.0.1:${dbgPort}/json`)).json(); if (targets.some((t) => t.type === 'page')) break; } catch { /* retry */ }
+    await sleep(250);
+  }
+  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  await new Promise((r) => ws.on('open', r));
+  let id = 0;
+  const pending = new Map();
+  const errors = [];
+  ws.on('message', (m) => {
+    const d = JSON.parse(m);
+    if (d.id && pending.has(d.id)) { pending.get(d.id)(d.result ?? { error: d.error }); pending.delete(d.id); return; }
+    if (d.method === 'Runtime.exceptionThrown') errors.push('exception: ' + (d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text));
+    else if (d.method === 'Runtime.consoleAPICalled' && ['error', 'assert'].includes(d.params.type))
+      errors.push('console.' + d.params.type + ': ' + d.params.args.map((a) => a.value ?? a.description).join(' '));
+    else if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') errors.push('log: ' + d.params.entry.text + ' ' + (d.params.entry.url ?? ''));
+  });
+  const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const evalJs = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) return { __error: r.exceptionDetails.exception?.description ?? r.exceptionDetails.text };
+    return r.result?.value;
+  };
+  await send('Runtime.enable');
+  await send('Log.enable');
+  await send('Page.enable');
+  await send('Page.navigate', { url: base + (opts.page || 'app.html') + query });
+
+  // wait until the app reports it started and has drawn its HUD (or an error is shown)
+  let ready = false;
+  for (let i = 0; i < 120; i++) {
+    const s = await evalJs("window.__started === true && (!document.getElementById('hud') || document.getElementById('hud').textContent.length > 0 || document.getElementById('err')?.textContent.length > 0)");
+    if (s === true) { ready = true; break; }
+    await sleep(250);
+  }
+  if (opts['hide-hud']) await evalJs("window.dispatchEvent(new KeyboardEvent('keydown',{key:'h'}))");
+  if (opts.pre) await evalJs(opts.pre);
+
+  const out = { command: cmd, ready, query };
+  if (cmd === 'docs') {
+    // Generated documentation: ask the running engine to describe itself and write the result to docs/.
+    const md = await evalJs('window.__engine.describeModels()');
+    if (typeof md !== 'string' || md.length < 100) throw new Error('describeModels() returned nothing: ' + JSON.stringify(md));
+    const file = join(root, 'docs', 'MODELS.md');
+    writeFileSync(file, md.endsWith('\n') ? md : md + '\n');
+    out.written = file;
+    out.bytes = md.length;
+  } else if (cmd === 'inspect') {
+    await runInspect({ opts, evalJs, send, sleep, out });
+  } else if (cmd === 'eval') {
+    await sleep(Number(opts.wait || 0));
+    out.result = await evalJs(positional[0] ?? opts.eval);
+  } else if (cmd === 'bench') {
+    const fn = opts.fn || 'suite';
+    const n = Number(opts.n || 262144);
+    out.result = await evalJs(`window.__bench.${fn}(${n}).then(x => x)`);
+  } else {
+    if (opts.eval) out.evalResult = await evalJs(opts.eval);
+    await sleep(Number(opts.wait || 6000));
+    const jpeg = /\.jpe?g$/i.test(opts.out || '');   // --out shot.jpg writes a JPEG (much smaller: used for the website)
+    const shot = await send('Page.captureScreenshot', jpeg ? { format: 'jpeg', quality: 84 } : { format: 'png' });
+    const file = resolve(opts.out || 'idev-shot.png');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, Buffer.from(shot.data, 'base64'));
+    out.screenshot = file;
+  }
+  out.hud = await evalJs("document.getElementById('hud')?.textContent ?? ''");
+  out.pageError = await evalJs("document.getElementById('err')?.textContent ?? ''");
+  out.errors = errors;
+  console.log(JSON.stringify(out, null, 2));
+  ws.close();
+}
+
+main().then(() => { cleanup(); process.exit(0); }).catch((e) => {
+  console.log(JSON.stringify({ command: cmd, fatal: String(e?.stack ?? e) }, null, 2));
+  cleanup();
+  process.exit(1);
+});
+

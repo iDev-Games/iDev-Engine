@@ -1,0 +1,99 @@
+import { lookAt, mul, perspective, type Vec3 } from '../core/math';
+
+/**
+ * Orbit camera. Left-drag rotates, right-drag (or middle-drag) pans, wheel zooms.
+ * A left press that barely moves is a *click*, reported through `onClick` so tools can use it
+ * without fighting the orbit control.
+ */
+export class OrbitCamera {
+  yaw = 0.7;
+  pitch = 0.32;
+  distance = 210;
+  target: Vec3 = [64, 14, 64];
+  fov = (50 * Math.PI) / 180;
+  /** When set (vehicle chase / cockpit cameras) the orbit parameters are ignored; dragging then turns the head. */
+  override: { eye: Vec3; target: Vec3; fov?: number; near?: number } | null = null;
+  /** false while something else (the first-person controller) owns the mouse. */
+  inputEnabled = true;
+  lookYaw = 0;
+  lookPitch = 0;
+  /** Called with CSS-pixel coordinates relative to the canvas when the user clicks (not drags). */
+  onClick?: (x: number, y: number) => void;
+
+  constructor(private canvas: HTMLElement) {
+    let mode: 'none' | 'orbit' | 'pan' = 'none';
+    let moved = 0;
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!this.inputEnabled) return;
+      mode = e.button === 0 ? 'orbit' : 'pan';
+      moved = 0;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointerup', (e) => {
+      if (!this.inputEnabled) return;
+      if (mode === 'orbit' && moved < 5) {
+        const r = canvas.getBoundingClientRect();
+        this.onClick?.(e.clientX - r.left, e.clientY - r.top);
+      }
+      mode = 'none';
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (mode === 'none') return;
+      moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+      if (mode === 'orbit' && this.override) {
+        this.lookYaw -= e.movementX * 0.004;
+        this.lookPitch = Math.min(1.2, Math.max(-1.0, this.lookPitch - e.movementY * 0.004));
+      } else if (mode === 'orbit') {
+        this.yaw -= e.movementX * 0.005;
+        this.pitch = Math.min(1.5, Math.max(-0.1, this.pitch + e.movementY * 0.005));
+      } else {
+        // Pan along the camera's right/up axes, scaled so the scene follows the cursor.
+        const { right, up } = this.matrices(1);
+        const k = (this.distance * Math.tan(this.fov / 2) * 2) / canvas.clientHeight;
+        for (let i = 0; i < 3; i++) this.target[i] += (-e.movementX * right[i] + e.movementY * up[i]) * k;
+      }
+    });
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        if (!this.inputEnabled) return;
+        this.distance = Math.min(1500, Math.max(30, this.distance * Math.exp(e.deltaY * 0.001)));
+      },
+      { passive: false },
+    );
+  }
+
+  matrices(aspect: number) {
+    const o = this.override;
+    if (o) {
+      const { view, right, up, forward } = lookAt(o.eye, o.target, [0, 1, 0]);
+      const proj = perspective(o.fov ?? this.fov, aspect, o.near ?? 0.3, 4000);
+      return { viewProj: mul(proj, view), right, up, forward, eye: o.eye };
+    }
+    const cp = Math.cos(this.pitch);
+    const eye: Vec3 = [
+      this.target[0] + this.distance * cp * Math.sin(this.yaw),
+      this.target[1] + this.distance * Math.sin(this.pitch),
+      this.target[2] + this.distance * cp * Math.cos(this.yaw),
+    ];
+    const { view, right, up, forward } = lookAt(eye, this.target, [0, 1, 0]);
+    const proj = perspective(this.fov, aspect, 1, 4000);
+    return { viewProj: mul(proj, view), right, up, forward, eye };
+  }
+
+  /** World-space ray through a canvas pixel (CSS pixels). */
+  rayFromPixel(px: number, py: number): { origin: Vec3; dir: Vec3 } {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    const { right, up, forward, eye } = this.matrices(w / h);
+    const ndcX = (px / w) * 2 - 1;
+    const ndcY = 1 - (py / h) * 2;
+    const t = Math.tan(this.fov / 2);
+    const d: Vec3 = [0, 0, 0];
+    for (let i = 0; i < 3; i++) d[i] = forward[i] + right[i] * ndcX * t * (w / h) + up[i] * ndcY * t;
+    const l = Math.hypot(d[0], d[1], d[2]);
+    return { origin: eye, dir: [d[0] / l, d[1] / l, d[2] / l] };
+  }
+}

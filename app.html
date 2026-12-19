@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>iDev Engine - demo runner</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #07090d; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    :root { --ui: ui-monospace, Consolas, "SFMono-Regular", monospace; }
+
+    /* ---- engine debug HUD (H toggles) ---- */
+    #hud { position: fixed; left: 12px; top: 10px; color: #bcd; font: 12px/1.5 var(--ui);
+           white-space: pre; pointer-events: none; text-shadow: 0 1px 2px #000; }
+
+    /* ---- destruction tool bar ---- */
+    #tools { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: none; gap: 8px; }
+    #tools button { font: 600 13px/1 var(--ui); color: #cfe; background: rgba(20,30,45,.78);
+                    border: 1px solid #36506b; border-radius: 8px; padding: 10px 14px; cursor: pointer; }
+    #tools button:hover { border-color: #6aa5d6; }
+    #tools button[data-active="true"] { background: #2b5f8e; border-color: #9fd0ff; color: #fff; }
+    #toast { position: fixed; left: 50%; bottom: 70px; transform: translateX(-50%); color: #fd9; font: 13px var(--ui);
+             text-shadow: 0 1px 2px #000; pointer-events: none; opacity: 0; transition: opacity .3s; }
+
+    #back { position: fixed; right: 14px; top: 12px; font: 600 13px var(--ui); color: #cfe; background: rgba(20,30,45,.78);
+            border: 1px solid #36506b; border-radius: 8px; padding: 8px 12px; text-decoration: none; }
+    #back:hover { border-color: #6aa5d6; color: #fff; }
+    #err { position: fixed; inset: 0; display: none; place-content: center; padding: 2rem; color: #f88;
+           font: 14px var(--ui); white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="hud"></div>
+  <a id="back" href="./examples.html">&larr; all examples</a>
+
+  <div id="tools">
+    <button data-tool="charge" data-active="true">1 &middot; Explosive (Z)</button>
+    <button data-tool="ball">2 &middot; Cannonball (X)</button>
+    <button data-tool="cutter">3 &middot; Cutter (C)</button>
+  </div>
+  <div id="toast"></div>
+
+  <div id="err"></div>
+  <script>window.__IDEV_URL_PARAMS__ = true; // demo page: let ?ts=, ?sub=, ?bk= ... tune the engine (see docs/AI_GUIDE.md)</script>
+  <script>
+    // If the script never starts (bad upload path, blocked file...), say so instead of leaving a silent black page.
+    setTimeout(function () {
+      if (window.__started) return;
+      var e = document.getElementById('err');
+      e.style.display = 'grid';
+      e.textContent = 'The demo did not start.\n\nThe script file probably failed to load (check the browser console, ' +
+        'Network tab) - make sure the whole "dist" folder was uploaded, including the assets folder.';
+    }, 5000);
+  </script>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

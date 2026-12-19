@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Examples - iDev Engine</title>
+  <meta name="description" content="Live WebGPU examples of iDev Engine: destructible castle, legion crowd, active ragdoll, procedural models, a forest of choppable trees, water, and a soft-body truck." />
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="./">iDev <b>Engine</b></a>
+    <a class="link on" href="examples.html">Examples</a>
+    <a class="link" href="docs.html">Docs</a>
+    <a class="link" href="docs/AI_GUIDE.md">AI guide</a>
+    <a class="link" href="https://github.com/iDev-Games/iDev-Engine">GitHub</a>
+    <span class="sp"></span>
+    <a class="btn primary" href="app.html">Live demo</a>
+  </div>
+</nav>
+
+<section style="border-bottom:0">
+  <div class="wrap">
+    <h2>Examples</h2>
+    <p class="sub">Everything runs live in your browser and needs WebGPU (recent Chrome or Edge, or Safari 26+). The first two use only the public <code>idev-engine</code> API; the rest are the engine's larger demos, opened through the demo runner <code>app.html</code> with a URL parameter.</p>
+
+    <div class="grid">
+      <div class="card">
+        <img src="img/legion.jpg" alt="Marching legion" loading="lazy" />
+        <div class="body"><span class="tag">Library example</span><h3>Marching legion</h3>
+          <p>1,200 individually varied, animated soldiers on the public <code>Engine</code> API. About 30 lines.</p>
+          <div class="row"><a class="btn primary" href="examples/crowd.html">Run</a><a href="docs.html#examples">Source</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/ragdoll.jpg" alt="Active ragdoll" loading="lazy" />
+        <div class="body"><span class="tag">Library example</span><h3>Active ragdoll</h3>
+          <p>Click to shove the dummy. It balances, steps, braces and falls using muscles and a controller; nothing is keyframed. Space goes limp, R resets.</p>
+          <div class="row"><a class="btn primary" href="examples/ragdoll.html">Run</a><a href="docs.html#examples">Source</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/castle.jpg" alt="Castle siege" loading="lazy" />
+        <div class="body"><span class="tag">Demo</span><h3>Castle siege</h3>
+          <p>Legionaries storm a destructible castle defended by archers. Use the explosive, cannonball and cutter tools. Add <code>&amp;bombard=14</code> for enemy artillery.</p>
+          <div class="row"><a class="btn primary" href="app.html?demo=battle&bombard=14">Run</a><a href="app.html?demo=battle&era=modern">Modern era</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/forest.jpg" alt="Forest" loading="lazy" />
+        <div class="body"><span class="tag">Demo</span><h3>Forest of 60,000 trees</h3>
+          <p>First person: click the canvas, WASD to walk, Shift to run, left-click swings the axe. Every tree can be felled into a physics body.</p>
+          <div class="row"><a class="btn primary" href="app.html?demo=forest&trees=60000&half=1000">Run</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/inspector.png" alt="Model inspector" loading="lazy" />
+        <div class="body"><span class="tag">Tool</span><h3>Model inspector</h3>
+          <p>Look at a procedurally built unit from any angle. Try <code>unit=footman</code>, <code>rifleman</code>, <code>archer</code>. The command-line version makes contact sheets and proportion reports.</p>
+          <div class="row"><a class="btn primary" href="app.html?demo=inspect&unit=legionary">Run</a><a href="docs/MODELS.md">Model list</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/models.jpg" alt="Unit and animation line-up" loading="lazy" />
+        <div class="body"><span class="tag">Demo</span><h3>Units and animation clips</h3>
+          <p>Every unit playing every clip (idle, walk, run, attack, die), side by side.</p>
+          <div class="row"><a class="btn primary" href="app.html?demo=models">Run</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/crash.jpg" alt="Soft-body truck crash" loading="lazy" />
+        <div class="body"><span class="tag">Demo</span><h3>Soft-body truck</h3>
+          <p>A truck made of bonded particles with real wheels hits a wall and crumples. Add <code>&amp;drive=1</code> to drive it (W, S, X).</p>
+          <div class="row"><a class="btn primary" href="app.html?mat=solid&scene=crash&manual=1&noball=1&frame=0">Run</a><a href="app.html?mat=solid&scene=crash&drive=1">Drive it</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/water.jpg" alt="Water" loading="lazy" />
+        <div class="body"><span class="tag">Demo</span><h3>Water</h3>
+          <p>Position-based fluids on the GPU with a boat you can steer (WASD). <code>n=1048576</code> for a million particles if your GPU can take it.</p>
+          <div class="row"><a class="btn primary" href="app.html?mat=water&n=262144">Run</a><a href="app.html?mat=grains&n=262144">Grains</a><a href="app.html?mat=mixed&n=300000">Flood a castle</a></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div><b>iDev Engine</b> - MIT licence. Made by iDev Games.</div>
+    <div><a href="https://github.com/iDev-Games/iDev-Engine">GitHub</a> &nbsp; <a href="./">Home</a> &nbsp; <a href="docs.html">Docs</a> &nbsp; <a href="docs/AI_GUIDE.md">AI guide</a></div>
+  </div>
+</footer>
+</body>
+</html>

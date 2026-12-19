@@ -1,0 +1,388 @@
+import commonWgsl from '../shaders/common.wgsl?raw';
+import fluidCommonWgsl from '../shaders/fluid_common.wgsl?raw';
+import noiseWgsl from '../shaders/noise.wgsl?raw';
+import pbrWgsl from '../shaders/pbr.wgsl?raw';
+import shadowWgsl from '../shaders/shadow.wgsl?raw';
+import poseWgsl from '../shaders/crowd_pose.wgsl?raw';
+import updateWgsl from '../shaders/crowd_update.wgsl?raw';
+import neighboursWgsl from '../shaders/grid_neighbors.wgsl?raw';
+import cullWgsl from '../shaders/crowd_cull.wgsl?raw';
+import meshWgsl from '../shaders/crowd_mesh.wgsl?raw';
+import crowdShadowWgsl from '../shaders/crowd_shadow.wgsl?raw';
+import { buildModel, VERTEX_STRIDE, type BuiltModel, type ModelDef } from '../modeling/model';
+import { packClips, MAX_CLIPS, MAX_JOINTS, type ClipDef } from '../animation/clips';
+import type { ParticleWorld } from '../physics/particles';
+import type { ShadowMap } from '../render/shadows';
+
+/** Soldier states (shared with crowd_update.wgsl). */
+export const STATE = { march: 0, fight: 1, dead: 2, preview: 3, hold: 4 } as const;
+
+export interface SoldierInit {
+  x: number; z: number;
+  /** Height of the feet (e.g. on a wall top). Default 0 = ground. */
+  y?: number;
+  heading?: number;
+  team?: number;
+  /** March target; defaults to the spawn point (soldier stands still and fights). */
+  tx?: number; tz?: number;
+  state?: number;
+  /** Clip id to show (preview) or start in. */
+  clip?: number;
+  scale?: number;
+  speedMul?: number;
+  phase?: number;
+}
+
+const SOLDIER_FLOATS = 16; // 64 bytes, must match `Soldier` in the crowd shaders
+
+/** Frustum planes (normals pointing inwards) from a column-major view-projection matrix, WebGPU depth 0..1. */
+function frustumPlanes(m: Float32Array): Float32Array {
+  const row = (i: number): number[] => [m[i], m[4 + i], m[8 + i], m[12 + i]];
+  const r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
+  const add = (a: number[], b: number[], s: number) => a.map((v, i) => v + s * b[i]);
+  const planes = [add(r3, r0, 1), add(r3, r0, -1), add(r3, r1, 1), add(r3, r1, -1), r2, add(r3, r2, -1)];
+  const out = new Float32Array(24);
+  planes.forEach((p, k) => {
+    const l = Math.hypot(p[0], p[1], p[2]) || 1;
+    out.set([p[0] / l, p[1] / l, p[2] / l, p[3] / l], k * 4);
+  });
+  return out;
+}
+
+/**
+ * One army of identical-model soldiers, entirely GPU-resident: state buffer, pose evaluation, behaviour update,
+ * culling + level-of-detail selection and indirect instanced drawing. Each unit has two meshes on one skeleton:
+ * LOD 0 (detailed, near the camera) and LOD 1 (cheap, far). The CPU only spawns soldiers and issues a few tiny
+ * dispatches per frame.
+ */
+export class Crowd {
+  /** [detailed, cheap] meshes on the same skeleton. */
+  readonly models: [BuiltModel, BuiltModel];
+  get model(): BuiltModel { return this.models[0]; }
+  count = 0;
+  /** Footprint of the structure the army attacks (x0, x1, z0, z1). */
+  castle: [number, number, number, number] = [0, 0, 0, 0];
+  walkSpeed = 3.2;
+  runSpeed = 6.0;
+  /** Beyond this distance to the target they run instead of walk. */
+  runDistance = 30;
+  /** Debris must be at least this fast (cells/s) to kill a soldier, and within this radius. */
+  hitSpeed = 16;
+  hitRadius = 2.3;
+  /** Soldiers nearer than this use the detailed mesh; farther than `maxDistance` they are not drawn at all. */
+  lodDistance = 75;
+  maxDistance = 1200;
+  /** Extra frustum margin so soldiers just off-screen still cast shadows into view. */
+  cullMargin = 30;
+
+  private soldiers: GPUBuffer;
+  private jointMats: GPUBuffer;
+  private vertexBufs: GPUBuffer[] = [];
+  private indexBufs: GPUBuffer[] = [];
+  private visible: GPUBuffer;
+  private args: GPUBuffer;
+  private capPad: number;
+  private poseMeta: GPUBuffer;
+  private updateU: GPUBuffer;
+  private cullU: GPUBuffer;
+  private pPose!: GPUComputePipeline;
+  private pUpdate!: GPUComputePipeline;
+  private pCull!: GPUComputePipeline;
+  private pMesh!: GPURenderPipeline;
+  private pShadow!: GPURenderPipeline;
+  private bgPose!: GPUBindGroup;
+  private bgUpdate!: GPUBindGroup;
+  private bgCull!: GPUBindGroup;
+  private bgMesh?: { cam: GPUBuffer; groups: GPUBindGroup[] };
+  private bgShadow?: { light: GPUBuffer; groups: GPUBindGroup[] };
+
+  private constructor(
+    private device: GPUDevice,
+    private world: ParticleWorld,
+    detailed: ModelDef,
+    cheap: ModelDef,
+    private clips: ClipDef[],
+    readonly capacity: number,
+  ) {
+    this.models = [buildModel(detailed), buildModel(cheap)];
+    if (this.models[0].jointNames.join() !== this.models[1].jointNames.join()) {
+      throw new Error(`Crowd: LOD models of "${detailed.name}" must share the same skeleton`);
+    }
+    const m = this.models[0];
+    // Visible lists are bound with a per-LOD offset, which must be 256-byte aligned: pad capacity to 64 soldiers.
+    this.capPad = Math.ceil(capacity / 64) * 64;
+    const mk = (size: number, usage: number, label: string) => device.createBuffer({ size: Math.max(16, size), usage, label });
+    const S = GPUBufferUsage.STORAGE;
+    this.soldiers = mk(capacity * SOLDIER_FLOATS * 4, S | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'soldiers');
+    this.jointMats = mk(capacity * m.jointNames.length * 48, S, 'jointMats');
+    this.visible = mk(this.capPad * 2 * 4, S, 'visible');
+    this.args = mk(60, S | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'crowdArgs');
+    this.poseMeta = mk(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'poseMeta');
+    this.updateU = mk(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'crowdU');
+    this.cullU = mk(128, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'cullU');
+    for (const mdl of this.models) {
+      const vb = mk(mdl.vertices.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, 'crowdVertices');
+      const ib = mk(mdl.indices.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, 'crowdIndices');
+      device.queue.writeBuffer(vb, 0, mdl.vertices);
+      device.queue.writeBuffer(ib, 0, mdl.indices);
+      this.vertexBufs.push(vb);
+      this.indexBufs.push(ib);
+    }
+  }
+
+  static async create(
+    device: GPUDevice,
+    world: ParticleWorld,
+    detailed: ModelDef,
+    cheap: ModelDef,
+    clips: ClipDef[],
+    capacity: number,
+  ): Promise<Crowd> {
+    const c = new Crowd(device, world, detailed, cheap, clips, capacity);
+    await c.build();
+    return c;
+  }
+
+  private async build() {
+    const d = this.device;
+    const m = this.models[0];
+    if (m.jointNames.length > MAX_JOINTS) throw new Error('too many joints');
+    if (this.clips.length > MAX_CLIPS) throw new Error('too many clips');
+    const { table, freqs } = packClips(m.jointNames, this.clips);
+    const mkStorage = (data: Float32Array<ArrayBuffer>, label: string) => {
+      const b = d.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label });
+      d.queue.writeBuffer(b, 0, data);
+      return b;
+    };
+    const clipBuf = mkStorage(table, 'clipTable');
+    const freqBuf = mkStorage(freqs, 'clipFreq');
+    const skelBuf = mkStorage(m.skeleton, 'skeleton');
+
+    const poseMod = d.createShaderModule({ label: 'crowdPose', code: poseWgsl });
+    const updMod = d.createShaderModule({ label: 'crowdUpdate', code: commonWgsl + '\n' + neighboursWgsl + '\n' + updateWgsl });
+    const cullMod = d.createShaderModule({ label: 'crowdCull', code: cullWgsl });
+    const meshMod = d.createShaderModule({
+      label: 'crowdMesh',
+      code: [fluidCommonWgsl, noiseWgsl, pbrWgsl, shadowWgsl, meshWgsl].join('\n'),
+    });
+    const shadowMod = d.createShaderModule({ label: 'crowdShadow', code: crowdShadowWgsl });
+    const vbLayout = (locations: number[]): GPUVertexBufferLayout => ({
+      arrayStride: VERTEX_STRIDE,
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: 'float32x3' as GPUVertexFormat },
+        { shaderLocation: 1, offset: 12, format: 'float32x3' as GPUVertexFormat },
+        { shaderLocation: 2, offset: 24, format: 'unorm8x4' as GPUVertexFormat },
+        { shaderLocation: 3, offset: 28, format: 'uint32' as GPUVertexFormat },
+      ].filter((a) => locations.includes(a.shaderLocation)),
+    });
+    [this.pPose, this.pUpdate, this.pCull, this.pMesh, this.pShadow] = await Promise.all([
+      d.createComputePipelineAsync({ label: 'crowdPose', layout: 'auto', compute: { module: poseMod, entryPoint: 'main' } }),
+      d.createComputePipelineAsync({ label: 'crowdUpdate', layout: 'auto', compute: { module: updMod, entryPoint: 'main' } }),
+      d.createComputePipelineAsync({ label: 'crowdCull', layout: 'auto', compute: { module: cullMod, entryPoint: 'main' } }),
+      d.createRenderPipelineAsync({
+        label: 'crowdMesh',
+        layout: 'auto',
+        vertex: { module: meshMod, entryPoint: 'vs', constants: { JOINTS: m.jointNames.length }, buffers: [vbLayout([0, 1, 2, 3])] },
+        fragment: { module: meshMod, entryPoint: 'fs', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
+        primitive: { topology: 'triangle-list', cullMode: 'back' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+      d.createRenderPipelineAsync({
+        label: 'crowdShadow',
+        layout: 'auto',
+        vertex: { module: shadowMod, entryPoint: 'vs', constants: { JOINTS: m.jointNames.length }, buffers: [vbLayout([0, 3])] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.0 },
+      }),
+    ]);
+
+    const entries = (bufs: GPUBuffer[], start = 0) => bufs.map((buffer, i) => ({ binding: start + i, resource: { buffer } }));
+    this.bgPose = d.createBindGroup({
+      layout: this.pPose.getBindGroupLayout(0),
+      entries: entries([this.poseMeta, this.soldiers, clipBuf, skelBuf, this.jointMats]),
+    });
+    const g = this.world.gridBuffers;
+    this.bgUpdate = d.createBindGroup({
+      layout: this.pUpdate.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: g.params } },
+        ...entries([this.soldiers, g.offsets, g.sortedPos, g.sortedVel, this.updateU, freqBuf], 1),
+      ],
+    });
+    this.bgCull = d.createBindGroup({
+      layout: this.pCull.getBindGroupLayout(0),
+      entries: entries([this.cullU, this.soldiers, this.visible, this.args]),
+    });
+  }
+
+  /** Replace the army with these soldiers (all on the GPU afterwards). */
+  spawn(list: SoldierInit[]) {
+    const n = Math.min(list.length, this.capacity);
+    this.count = n;
+    const buf = new ArrayBuffer(Math.max(1, n) * SOLDIER_FLOATS * 4);
+    const f = new Float32Array(buf);
+    const u = new Uint32Array(buf);
+    for (let i = 0; i < n; i++) {
+      const s = list[i];
+      const o = i * SOLDIER_FLOATS;
+      f[o] = s.x; f[o + 1] = s.y ?? 0; f[o + 2] = s.z; f[o + 3] = s.heading ?? 0;
+      f[o + 4] = 0; f[o + 5] = s.phase ?? Math.random(); u[o + 6] = s.state ?? STATE.march; u[o + 7] = s.team ?? 0;
+      f[o + 8] = 0; u[o + 9] = s.clip ?? 1; u[o + 10] = s.clip ?? 1; f[o + 11] = s.scale ?? 1;
+      f[o + 12] = s.tx ?? s.x; f[o + 13] = s.tz ?? s.z; f[o + 14] = s.speedMul ?? 1; f[o + 15] = 0;
+    }
+    this.device.queue.writeBuffer(this.soldiers, 0, buf);
+    this.device.queue.writeBuffer(this.poseMeta, 0, new Uint32Array([n, this.model.jointNames.length, 0, 0]));
+  }
+
+  /** Behaviour step (march / fight / die). `simDt` is simulated seconds this frame. */
+  update(encoder: GPUCommandEncoder, simDt: number, time: number) {
+    if (this.count === 0) return;
+    const buf = new ArrayBuffer(64);
+    const f = new Float32Array(buf);
+    const u = new Uint32Array(buf);
+    f[0] = simDt; f[1] = time; u[2] = this.count; f[3] = this.hitSpeed;
+    f.set(this.castle, 4);
+    f.set([this.walkSpeed, this.runSpeed, this.runDistance, this.hitRadius], 8);
+    u[12] = this.world.count > 0 && this.world.solidCount > 0 ? 1 : 0; // particle grid usable for hit tests
+    this.device.queue.writeBuffer(this.updateU, 0, buf);
+    const pass = encoder.beginComputePass({ label: 'crowdUpdate' });
+    pass.setPipeline(this.pUpdate);
+    pass.setBindGroup(0, this.bgUpdate);
+    pass.dispatchWorkgroups(Math.ceil(this.count / 64));
+    pass.end();
+  }
+
+  /** Evaluate every soldier's skeleton from the clip tables. Call once per frame before drawing. */
+  pose(encoder: GPUCommandEncoder) {
+    if (this.count === 0) return;
+    const pass = encoder.beginComputePass({ label: 'crowdPose' });
+    pass.setPipeline(this.pPose);
+    pass.setBindGroup(0, this.bgPose);
+    pass.dispatchWorkgroups(Math.ceil(this.count / 64));
+    pass.end();
+  }
+
+  /** Frustum-cull and LOD-sort the soldiers for this frame's camera (fills the visible lists + indirect args). */
+  cull(encoder: GPUCommandEncoder, viewProj: Float32Array, eye: [number, number, number]) {
+    if (this.count === 0) return;
+    const [hi, lo] = this.models;
+    // indexCount, instanceCount (filled by the shader), firstIndex, baseVertex, firstInstance  x 3 draws:
+    // 0 = detailed mesh on list 0, 1 = cheap mesh on list 1, 2 = cheap mesh on list 0 (shadows).
+    this.device.queue.writeBuffer(this.args, 0, new Uint32Array([
+      hi.indexCount, 0, 0, 0, 0,
+      lo.indexCount, 0, 0, 0, 0,
+      lo.indexCount, 0, 0, 0, 0,
+    ]));
+    const u = new Float32Array(32);
+    u.set(frustumPlanes(viewProj), 0);
+    u.set([eye[0], eye[1], eye[2], this.cullMargin], 24);
+    u.set([this.lodDistance, this.maxDistance, this.capPad, this.count], 28);
+    this.device.queue.writeBuffer(this.cullU, 0, u);
+    const pass = encoder.beginComputePass({ label: 'crowdCull' });
+    pass.setPipeline(this.pCull);
+    pass.setBindGroup(0, this.bgCull);
+    pass.dispatchWorkgroups(Math.ceil(this.count / 64));
+    pass.end();
+  }
+
+  private listBinding(lod: number, binding: number): GPUBindGroupEntry {
+    return { binding, resource: { buffer: this.visible, offset: lod * this.capPad * 4, size: this.capPad * 4 } };
+  }
+
+  /** Draw into an open scene render pass (colour + linear depth targets, depth32float). */
+  draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap) {
+    if (this.count === 0) return;
+    if (!this.bgMesh || this.bgMesh.cam !== camBuf) {
+      this.bgMesh = {
+        cam: camBuf,
+        groups: [0, 1].map((lod) =>
+          this.device.createBindGroup({
+            layout: this.pMesh.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: camBuf } },
+              { binding: 1, resource: { buffer: this.soldiers } },
+              { binding: 2, resource: { buffer: this.jointMats } },
+              this.listBinding(lod, 3),
+            ],
+          }),
+        ),
+      };
+    }
+    pass.setPipeline(this.pMesh);
+    pass.setBindGroup(1, shadows.bindGroup(this.pMesh));
+    for (let lod = 0; lod < 2; lod++) {
+      pass.setBindGroup(0, this.bgMesh.groups[lod]);
+      pass.setVertexBuffer(0, this.vertexBufs[lod]);
+      pass.setIndexBuffer(this.indexBufs[lod], 'uint32');
+      pass.drawIndexedIndirect(this.args, lod * 20);
+    }
+  }
+
+  /** Draw depth-only into the sun shadow pass (`lightBuf` = ShadowMap.uniform). Always uses the cheap mesh. */
+  drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer) {
+    if (this.count === 0) return;
+    if (!this.bgShadow || this.bgShadow.light !== lightBuf) {
+      this.bgShadow = {
+        light: lightBuf,
+        groups: [0, 1].map((lod) =>
+          this.device.createBindGroup({
+            layout: this.pShadow.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: lightBuf } },
+              { binding: 1, resource: { buffer: this.jointMats } },
+              this.listBinding(lod, 2),
+            ],
+          }),
+        ),
+      };
+    }
+    pass.setPipeline(this.pShadow);
+    pass.setVertexBuffer(0, this.vertexBufs[1]);
+    pass.setIndexBuffer(this.indexBufs[1], 'uint32');
+    pass.setBindGroup(0, this.bgShadow.groups[0]);
+    pass.drawIndexedIndirect(this.args, 40);   // list 0 (near soldiers) with the cheap mesh
+    pass.setBindGroup(0, this.bgShadow.groups[1]);
+    pass.drawIndexedIndirect(this.args, 20);   // list 1 (far soldiers)
+  }
+
+  /** Debug: how many soldiers were drawn last frame per LOD (slow readback). */
+  async visibleCounts(): Promise<{ lod0: number; lod1: number }> {
+    const rb = this.device.createBuffer({ size: 60, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.args, 0, rb, 0, 60);
+    this.device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const a = new Uint32Array(rb.getMappedRange().slice(0));
+    rb.destroy();
+    return { lod0: a[1], lod1: a[6] };
+  }
+
+  /** Change one instance's scale (0 hides it: used when a tree is felled). */
+  setScale(index: number, scale: number) {
+    this.device.queue.writeBuffer(this.soldiers, index * SOLDIER_FLOATS * 4 + 11 * 4, new Float32Array([scale]));
+  }
+
+  /** GPU buffer of soldiers (64 B each, see Soldier in crowd_update.wgsl): the gun kernels read and write it. */
+  get soldierBuffer(): GPUBuffer { return this.soldiers; }
+
+  /** Debug: read back soldier state counts (slow). */
+  async census(): Promise<{ total: number; marching: number; fighting: number; holding: number; dead: number }> {
+    const bytes = this.count * SOLDIER_FLOATS * 4;
+    const rb = this.device.createBuffer({ size: Math.max(16, bytes), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.soldiers, 0, rb, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const u = new Uint32Array(rb.getMappedRange().slice(0));
+    rb.destroy();
+    const c = { total: this.count, marching: 0, fighting: 0, holding: 0, dead: 0 };
+    for (let i = 0; i < this.count; i++) {
+      const s = u[i * SOLDIER_FLOATS + 6];
+      if (s === STATE.march) c.marching++;
+      else if (s === STATE.fight) c.fighting++;
+      else if (s === STATE.hold) c.holding++;
+      else if (s === STATE.dead) c.dead++;
+    }
+    return c;
+  }
+}

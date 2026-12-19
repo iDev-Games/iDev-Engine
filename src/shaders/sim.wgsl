@@ -1,0 +1,258 @@
+// Soft-sphere (DEM-style) particle solver over the cell-sorted particle arrays.
+// Cells are x-fastest, so the 3 cells of a neighbour row are one contiguous range
+// of the sorted arrays: 9 ranges per particle instead of 27 cell visits.
+
+@group(0) @binding(1) var<storage, read> sortedPos: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> sortedVel: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> offsets: array<u32>;
+@group(0) @binding(4) var<storage, read_write> pos: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> vel: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> bonds: array<u32>;   // [id * BOND_SLOTS + k] = partner id | NONE
+@group(0) @binding(7) var<storage, read> idMap: array<u32>;          // particle id -> current sorted index
+@group(0) @binding(8) var<storage, read_write> sleepBuf: array<u32>;  // per solid id: calm-substep counter, >= SLEEP_FRAMES = asleep
+
+// Breakable solids: particles in a lattice are tied to up to 18 lattice neighbours
+// (6 faces at rest length 1, 12 edge diagonals at rest length sqrt 2) by damped springs.
+// A bond whose stretch exceeds breakStretch snaps for good; particles with no bonds left
+// are ordinary grains, so debris needs no extra code.
+override BONDS: bool = false;
+// Mixed world: ids >= params.mixed.x are water. This kernel then only moves the solids, and uses water
+// neighbours for buoyancy + drag instead of contact.
+override MIXED: bool = false;
+// Sleeping (pure solid worlds): a bonded particle that stays calm for SLEEP_FRAMES substeps is pinned and skips the
+// contact scan and spring maths. It wakes when it is pushed (velocity from an explosion), when any bond partner has
+// moved off its rest distance or is moving, or when the wrecking ball comes close. Wakes spread one bond per substep.
+override SLEEP: bool = false;
+const SLEEP_FRAMES = 24u;
+const BOND_SLOTS = 18u;
+const NONE = 0xffffffffu;
+
+// A bond slot holds the partner id in its low 20 bits and a signed 12-bit REST-LENGTH offset in the high 12 bits (plastic
+// deformation: 0 = nominal, the lattice's own bonds are all 0). Both ends of a bond keep identical copies.
+const ID_MASK = 0xfffffu;
+const PLASTIC_STEPS = 3500.0;
+fn bondScale(raw: u32) -> f32 {
+  let q = (i32(raw >> 20u) + 2048) & 4095;
+  return 1.0 + f32(q - 2048) / PLASTIC_STEPS;
+}
+
+fn bondRest(k: u32) -> f32 {
+  return select(1.0, 1.41421356, k >= 6u);
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let n = params.grid.w;
+  if (i >= n) { return; }
+
+  let dt = params.sim.x;
+  let gravity = params.sim.y;
+  let k = params.sim.z;
+  let damp = params.sim.w;
+  let visc = params.sim2.x;
+  let rest = params.sim2.y;
+  let fric = params.sim2.z;
+  let maxSpeed = params.sim2.w;
+
+  let pw0 = sortedPos[i];
+  if (MIXED && !isSolidId(bitcast<u32>(pw0.w))) { return; }   // water: moved by the PBF kernels
+  var p = pw0.xyz;
+  var v = sortedVel[i].xyz;
+  if (BONDS && sortedVel[i].w >= 3.0) {   // member of a rigid chunk: rigid_member.wgsl moves it
+    pos[i] = sortedPos[i];
+    vel[i] = sortedVel[i];
+    return;
+  }
+  let myId = bitcast<u32>(pw0.w);
+  var calm = 0u;
+  if (SLEEP && BONDS && !MIXED) {
+    calm = sleepBuf[myId];
+    if (calm >= SLEEP_FRAMES) {
+      var wake = dot(v, v) > 0.0025;
+      if (params.sphere.w > 0.0) {
+        let ds = p - params.sphere.xyz;
+        let lim = params.sphere.w + 2.5;
+        if (dot(ds, ds) < lim * lim) { wake = true; }
+      }
+      var aliveS = 0u;
+      let baseS = myId * BOND_SLOTS;
+      for (var b = 0u; b < BOND_SLOTS && !wake; b++) {
+        let rawS = bonds[baseS + b];
+        if (rawS == NONE) { continue; }
+        aliveS++;
+        let jj = idMap[rawS & ID_MASK];
+        let rl = bondRest(b) * bondScale(rawS);
+        let r = length(sortedPos[jj].xyz - p);
+        let vj = sortedVel[jj].xyz;
+        if (abs(r - rl) > 0.012 * rl || dot(vj, vj) > 0.0025) { wake = true; }
+      }
+      if (!wake) {
+        pos[i] = vec4<f32>(p, pw0.w);
+        vel[i] = vec4<f32>(0.0, 0.0, 0.0, 1.0 + f32(aliveS) / f32(BOND_SLOTS));
+        return;
+      }
+      calm = 0u;
+    }
+  }
+
+  let ci = pointCell(p);
+  beginNeighbours(ci);
+
+  var acc = vec3<f32>(0.0, -gravity, 0.0);
+  var waterCount = 0.0;          // water neighbours within 1.5 (how submerged this particle is)
+  var waterVel = vec3<f32>(0.0);
+
+  for (var dz = -1; dz <= 1; dz++) {
+    for (var dy = -1; dy <= 1; dy++) {
+      let runs = neighbourRuns(ci, dy, dz);
+      for (var run = 0u; run < 2u; run++) {
+      let s = select(runs.x, runs.z, run == 1u);
+      let e = select(runs.y, runs.w, run == 1u);
+      for (var j = s; j < e; j++) {
+        if (j == i) { continue; }
+        let d = p - sortedPos[j].xyz;
+        let r2 = dot(d, d);
+        if (MIXED) {
+          let pj = sortedPos[j];
+          if (!isSolidId(bitcast<u32>(pj.w))) {
+            if (r2 < 2.25) {
+              waterCount += 1.0;
+              waterVel += sortedVel[j].xyz + pj.xyz / dt;   // water stores u = v - x*/dt
+            }
+            continue;
+          }
+        }
+        if (r2 >= 1.0 || r2 < 1e-10) { continue; }
+        let r = sqrt(r2);
+        let n = d / r;
+        let vr = v - sortedVel[j].xyz;
+        let vn = dot(vr, n);
+        let overlap = 1.0 - r;
+        let f = max(k * overlap - damp * vn, 0.0);
+        acc += n * f - (vr - n * vn) * (visc * overlap);
+      }
+      }
+    }
+  }
+
+  // Bonds. Each particle only ever writes its OWN slots; a partner evaluates the identical stretch
+  // from the same snapshot, so both ends of a bond break in the same step.
+  // Submerged solids: buoyancy cuts the effective weight (gravity * (1 - phi / relative density)) and
+  // the surrounding water drags them along with its own velocity.
+  if (MIXED) {
+    let phi = clamp(waterCount / 14.0, 0.0, 1.0);
+    acc.y += gravity * phi / max(params.mixed.y, 1.0);
+    let vw = waterVel / max(waterCount, 1.0);
+    acc -= (v - vw) * (params.bond.w * phi);
+  }
+
+  var status = 0.0;
+  if (BONDS) {
+    let bondK = params.bond.x;
+    let bondDamp = params.bond.y;
+    let breakStretch = params.bond.z;
+    let base = bitcast<u32>(sortedPos[i].w) * BOND_SLOTS;
+    var alive = 0u;
+    for (var b = 0u; b < BOND_SLOTS; b++) {
+      let raw = bonds[base + b];
+      if (raw == NONE) { continue; }
+      let jj = idMap[raw & ID_MASK];
+      let d = sortedPos[jj].xyz - p;
+      let r = length(d);
+      let nom = bondRest(b);
+      var rl = nom * bondScale(raw);
+      // A chunk that shattered marks its hard-hit members with vel.w = -1: bonds touching them are cut at both ends.
+      // Brittle masonry breaks at 3% over its rest length. With plasticity on (params.mixed.z = yield strain) the break limit is
+      // measured against the NOMINAL length, and a bond strained past the yield point flows: its rest length moves so the strain
+      // stays at the yield value (permanent deformation: crumpled metal, bent frames).
+      if (r > nom * breakStretch || sortedVel[i].w < 0.0 || sortedVel[jj].w < 0.0) { bonds[base + b] = NONE; continue; }
+      let yieldStrain = params.mixed.z;
+      if (yieldStrain > 0.0) {
+        let strain = r / rl - 1.0;
+        if (abs(strain) > yieldStrain) {
+          let restNew = r / (1.0 + select(-yieldStrain, yieldStrain, strain > 0.0));
+          let qn = clamp(i32(round((restNew / nom - 1.0) * PLASTIC_STEPS)), -2048, 2047);
+          bonds[base + b] = (raw & ID_MASK) | (u32(qn & 4095) << 20u);
+          rl = nom * (1.0 + f32(qn) / PLASTIC_STEPS);
+        }
+      }
+      alive++;
+      let dir = d / max(r, 1e-5);
+      let vrel = sortedVel[jj].xyz - v;
+      acc += dir * (bondK * (r - rl) + bondDamp * dot(vrel, dir));
+    }
+    status = 1.0 + f32(alive) / f32(BOND_SLOTS);   // 1 = free debris, up to 2 = fully bonded
+    // Loose chunks in an unbounded world feel quadratic air drag (terminal speed ~ sqrt(g / k)), so debris arcs a sensible
+    // distance instead of flying forever. Bonded masonry is unaffected.
+    if (alive == 0u && params.wrap.x != 0u) { acc -= v * length(v) * 0.004; }
+  }
+
+  v += acc * dt;
+  let sp = length(v);
+  if (sp > maxSpeed) { v *= maxSpeed / sp; }
+  p += v * dt;
+
+  // Sphere collider (kinematic, moving).
+  if (params.sphere.w > 0.0) {
+    let sc = params.sphere.xyz;
+    let sr = params.sphere.w + 0.5;
+    let ds = p - sc;
+    let dl = length(ds);
+    if (dl < sr) {
+      let nn = ds / max(dl, 1e-5);
+      p = sc + nn * sr;
+      let vn = dot(v - params.sphereVel.xyz, nn);
+      if (vn < 0.0) { v -= nn * vn * (1.0 + rest); }
+    }
+  }
+
+  // Procedural boat hull: push out along the distance-field gradient and bounce off its velocity.
+  let pb = boatPushOut(p, params.boatPos.xyz, params.boatPos.w, params.boatDim, 0.5);
+  let moved = pb - p;
+  if (dot(moved, moved) > 1e-10) {
+    let nb = normalize(moved);
+    let vnb = dot(v - params.boatVel.xyz, nb);
+    if (vnb < 0.0) { v -= nb * vnb * (1.0 + rest); }
+    p = pb;
+  }
+
+  // Domain box (walled worlds) / just the ground (unbounded world: debris may fly anywhere).
+  let lo = vec3<f32>(0.5);
+  let hi = vec3<f32>(params.grid.xyz) - vec3<f32>(0.5);
+  if (params.wrap.x == 0u) {
+    if (p.x < lo.x) { p.x = lo.x; v.x = abs(v.x) * rest; }
+    if (p.x > hi.x) { p.x = hi.x; v.x = -abs(v.x) * rest; }
+    if (p.z < lo.z) { p.z = lo.z; v.z = abs(v.z) * rest; }
+    if (p.z > hi.z) { p.z = hi.z; v.z = -abs(v.z) * rest; }
+    if (p.y > hi.y) { p.y = hi.y; v.y = -abs(v.y) * rest; }
+  }
+  if (p.y < lo.y) {
+    let vyIn = v.y;
+    p.y = lo.y;
+    v.y = select(abs(v.y) * rest, 0.0, status > 1.0);   // bonded masonry settles on the ground instead of bouncing
+    if (BONDS) {
+      // Coulomb friction: the ground can remove at most mu x (the normal speed it just took away) of sliding speed per step.
+      // A resting particle gets g*dt of normal speed every step, so rubble stops in a realistic distance (v^2 / 2 mu g).
+      let vt = vec2<f32>(v.x, v.z);
+      let sp = length(vt);
+      let dmax = fric * max(-vyIn, 0.0);
+      if (sp <= dmax) { v.x = 0.0; v.z = 0.0; }
+      else { v.x -= vt.x / sp * dmax; v.z -= vt.y / sp * dmax; }
+    } else {
+      let f = 1.0 - min(fric * dt, 1.0);
+      v.x *= f;
+      v.z *= f;
+    }
+  }
+
+  if (SLEEP && BONDS && !MIXED) {
+    // Calm = barely moved this substep and still bonded to something. The counter lives per id so it survives re-sorting.
+    let mv = (p - pw0.xyz) / dt;
+    if (dot(mv, mv) < 0.0016 && status > 1.0) { calm = min(calm + 1u, SLEEP_FRAMES); } else { calm = 0u; }
+    sleepBuf[myId] = calm;
+  }
+
+  pos[i] = vec4<f32>(p, sortedPos[i].w);   // keep the permanent id
+  vel[i] = vec4<f32>(v, status);           // status > 0.5 marks a solid-mode particle (for rendering)
+}

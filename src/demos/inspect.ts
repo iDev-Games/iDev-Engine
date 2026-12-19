@@ -1,0 +1,233 @@
+import { Crowd, STATE } from '../crowd/crowd';
+import { UNITS } from '../modeling/registry';
+import { buildModel, type ModelDef, type BuiltModel } from '../modeling/model';
+import type { ParticleWorld } from '../physics/particles';
+import type { FluidRenderer } from '../render/fluidRenderer';
+import type { OrbitCamera } from '../render/camera';
+
+/**
+ * The model inspector ("eyes" for modelling): shows ONE unit large on a neutral studio backdrop and exposes a small API
+ * that tools/idev.mjs `inspect` drives to produce contact sheets, close-ups, reference overlays and proportion reports.
+ *
+ *   ?demo=inspect&unit=legionary[&clip=idle][&phase=0.3][&hide=helmet,shield][&only=torso]
+ *
+ * Hook: __engine.inspect  (view(name), setView({...}), studio(mode,color), proportions(), parts(), pose(clip, phase), views)
+ */
+
+const ORIGIN: [number, number] = [64, 64];
+const ROOT_Y = 0;
+
+export interface InspectView { yaw: number; pitch: number; dist: number; ty: number; fov?: number; label: string }
+
+export class Inspector {
+  crowd!: Crowd;
+  def!: ModelDef;
+  built!: BuiltModel;
+  private frameBuilt!: BuiltModel;
+  unitId = '';
+  /** metres per lattice cell (the engine's scale) */
+  readonly cell = 0.5;
+  /** bounds of the body only (weapon and off-hand items excluded) - used for framing and proportions */
+  bounds = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
+  /** bounds of everything */
+  allBounds = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
+  views: Record<string, InspectView> = {};
+
+  private constructor(private device: GPUDevice, private world: ParticleWorld, private fluid: FluidRenderer, private camera: OrbitCamera) {}
+
+  static async create(device: GPUDevice, world: ParticleWorld, fluid: FluidRenderer, camera: OrbitCamera, q: URLSearchParams): Promise<Inspector> {
+    const r = new Inspector(device, world, fluid, camera);
+    await r.setup({
+      unit: q.get('unit') ?? 'legionary',
+      clip: q.get('clip') ?? 'idle',
+      phase: Number(q.get('phase') ?? 0.1),
+      hide: (q.get('hide') ?? '').split(',').filter(Boolean),
+      only: (q.get('only') ?? '').split(',').filter(Boolean),
+    });
+    return r;
+  }
+
+  /** Build (or rebuild) the subject. `hide` / `only` match part names OR joint names. */
+  async setup(o: { unit: string; clip?: string; phase?: number; hide?: string[]; only?: string[]; lod?: boolean }) {
+    const spec = UNITS.find((u) => u.id === o.unit) ?? UNITS[0];
+    this.unitId = spec.id;
+    let def = o.lod ? spec.lowModel : spec.model;
+    const hide = o.hide ?? [], only = o.only ?? [];
+    if (hide.length || only.length) {
+      def = {
+        name: def.name, joints: def.joints,
+        parts: def.parts.filter((p) => {
+          const match = (l: string[]) => l.includes(p.name) || l.includes(p.joint) || (p.mirrorTo !== undefined && l.includes(p.mirrorTo));
+          return (only.length === 0 || match(only)) && !match(hide);
+        }),
+      };
+    }
+    this.def = def;
+    this.built = buildModel(def);
+    this.frameBuilt = hide.length || only.length ? buildModel(o.lod ? spec.lowModel : spec.model) : this.built;   // cameras frame the whole unit even when parts are isolated
+    // drop the previous crowd, if any
+    const fl = this.fluid.crowds;
+    const idx = this.crowd ? fl.indexOf(this.crowd) : -1;
+    if (idx >= 0) fl.splice(idx, 1);
+    this.crowd = await Crowd.create(this.device, this.world, def, def, spec.clips, 64);
+    this.fluid.crowds.push(this.crowd);
+    this.pose(o.clip ?? 'idle', o.phase ?? 0.1);
+    this.computeBounds();
+    this.defineViews();
+    this.world.clearParticles();
+    this.fluid.studio = { mode: 1, color: [0.22, 0.23, 0.25] };
+    this.fluid.shadowFocus = { center: [ORIGIN[0], 2, ORIGIN[1]], radius: 14 };
+    const hud = document.getElementById('hud'); if (hud) hud.style.display = 'none';
+    this.view('front');
+  }
+
+  clipNames(): string[] {
+    return (UNITS.find((u) => u.id === this.unitId)?.clips ?? []).map((c) => c.name);
+  }
+
+  /** Show a clip at a phase (0..1) - a frozen pose. */
+  pose(clip: string | number, phase: number) {
+    const names = this.clipNames();
+    const id = typeof clip === 'number' ? clip : Math.max(0, names.indexOf(clip));
+    this.crowd.count = 0;
+    this.crowd.spawn([{ x: ORIGIN[0], z: ORIGIN[1], y: ROOT_Y, heading: 0, team: 0, state: STATE.preview, clip: id, phase }]);
+  }
+
+  /** Vertices are stored relative to their joint pivot: this returns each joint pivot in model (rest-pose) space. */
+  private jointRest(): [number, number, number][] {
+    const sk = this.built.skeleton;
+    return this.built.jointNames.map((_, j) => { let i = j, x = 0, y = 0, z = 0; while (i >= 0) { x += sk[i * 4]; y += sk[i * 4 + 1]; z += sk[i * 4 + 2]; i = sk[i * 4 + 3]; } return [x, y, z]; });
+  }
+
+  private computeBounds() {
+    const f = new Float32Array(this.frameBuilt.vertices), u = new Uint32Array(this.frameBuilt.vertices);
+    const mk = () => ({ minX: 1e9, maxX: -1e9, minY: 1e9, maxY: -1e9, minZ: 1e9, maxZ: -1e9 });
+    const all = mk(), body = mk();
+    const held = this.frameBuilt.jointNames.map((n) => n === 'weapon' || n === 'offhand' || n === 'prop');
+    const jr = this.jointRest();
+    for (let i = 0; i < this.frameBuilt.vertexCount; i++) {
+      const jj = u[i * 8 + 7] & 255;
+      const x = f[i * 8] + jr[jj][0], y = f[i * 8 + 1] + jr[jj][1], z = f[i * 8 + 2] + jr[jj][2];
+      for (const b of held[u[i * 8 + 7] & 255] ? [all] : [all, body]) {
+        if (x < b.minX) b.minX = x; if (x > b.maxX) b.maxX = x;
+        if (y < b.minY) b.minY = y; if (y > b.maxY) b.maxY = y;
+        if (z < b.minZ) b.minZ = z; if (z > b.maxZ) b.maxZ = z;
+      }
+    }
+    this.allBounds = all;
+    this.bounds = body.maxY > body.minY ? body : all;
+  }
+
+  /** Standard camera presets, framed from the model's own bounds. */
+  private defineViews() {
+    const b = this.bounds, H = b.maxY - b.minY, mid = (b.minY + b.maxY) / 2;
+    // each view is defined by the vertical extent (in cells) it must fit; the distance follows from the camera's field of view
+    const k = 1 / (2 * Math.tan(this.camera.fov / 2));
+    const v = (label: string, yaw: number, pitch: number, frame: number, ty: number, fov?: number): InspectView => ({ label, yaw, pitch, dist: frame * k, ty: ty + ROOT_Y, fov });
+    const full = H * 1.22;
+    const jr = this.jointRest(), jn = this.built.jointNames;
+    const jy = (n: string, d: number) => { const i = jn.indexOf(n); return i < 0 ? d : jr[i][1]; };
+    this.views = {
+      front: v('front', 0, 0.02, full, mid),
+      back: v('back', Math.PI, 0.02, full, mid),
+      left: v('left', Math.PI / 2, 0.02, full, mid),
+      right: v('right', -Math.PI / 2, 0.02, full, mid),
+      q1: v('3/4 front L', 0.7, 0.14, full, mid),
+      q2: v('3/4 front R', -0.7, 0.14, full, mid),
+      q3: v('3/4 back', Math.PI - 0.7, 0.14, full, mid),
+      top: v('top', 0.0, 1.35, full * 0.8, mid),
+      head: v('head', 0.35, 0.05, H * 0.27, jy('head', b.maxY - H * 0.2) + H * 0.09),
+      torso: v('torso', 0.45, 0.08, H * 0.42, jy('spine', b.minY + H * 0.6) + H * 0.12),
+      legs: v('legs/feet', 0.5, 0.05, H * 0.5, jy('legL_l', b.minY + H * 0.22) - H * 0.02),
+      hands: v('weapon side', -1.1, 0.05, H * 0.5, jy('armL_u', b.minY + H * 0.7) - H * 0.1),
+    };
+  }
+
+  private cur: InspectView = { yaw: 0, pitch: 0, dist: 10, ty: 2, label: '' };
+  /** Place the camera (orbit parameters) with a tiny near plane so close-ups are not clipped. */
+  setView(o: Partial<InspectView>) {
+    const v = this.cur = { ...this.cur, ...o };
+    const cp = Math.cos(v.pitch);
+    const target: [number, number, number] = [ORIGIN[0], v.ty, ORIGIN[1]];
+    const eye: [number, number, number] = [target[0] + v.dist * cp * Math.sin(v.yaw), target[1] + v.dist * Math.sin(v.pitch), target[2] + v.dist * cp * Math.cos(v.yaw)];
+    const c = this.camera;
+    c.yaw = v.yaw; c.pitch = v.pitch; c.distance = v.dist; c.target = target;
+    c.override = { eye, target, fov: v.fov ?? c.fov, near: 0.04 };
+  }
+  view(name: string) {
+    const v = this.views[name];
+    if (!v) throw new Error('unknown view ' + name + ' (have ' + Object.keys(this.views).join(', ') + ')');
+    this.setView(v);
+    return v.label;
+  }
+
+  /** 0 = normal world, 1 = studio, 2 = key (flat backdrop, for silhouettes). */
+  studio(mode: 0 | 1 | 2, color?: [number, number, number]) {
+    this.fluid.studio = { mode, color: color ?? (mode === 2 ? [0.5, 0.5, 0.5] : [0.22, 0.23, 0.25]) };
+  }
+
+  parts(): { name: string; joint: string; shape: string; size: number[]; color: string }[] {
+    return this.def.parts.map((p) => ({ name: p.name, joint: p.joint, shape: p.shape, size: p.size, color: '#' + p.color.toString(16).padStart(6, '0') }));
+  }
+  /**
+   * Proportions in metres + fractions of body height, checked against typical adult human ranges, computed from the
+   * part list (rest pose; every part is measured from its own built mesh).
+   * "Body height" = soles to the top of the head WITHOUT crests / plumes / spikes and without held items.
+   * Also returns a per-part table (centre height, size in metres) so oversized pieces are easy to spot.
+   */
+  proportions() {
+    const names = this.built.jointNames, jr = this.jointRest(), m = this.cell;
+    const HELD = new Set(['weapon', 'offhand', 'prop']);
+    const ORNAMENT = /crest|plume|knob|feather|horn|spike|banner|flag/i;
+    interface Row { name: string; joint: string; cx: number; cy: number; cz: number; w: number; h: number; d: number; rot: boolean }
+    const rows: Row[] = [];
+    // measure every part from its OWN built mesh (handles lathes, arcs, rotations and mirrors exactly)
+    for (const p of this.def.parts) {
+      const bm = buildModel({ name: 'probe', joints: this.def.joints, parts: [p] });
+      const f = new Float32Array(bm.vertices), u = new Uint32Array(bm.vertices);
+      const per = new Map<number, { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }>();
+      for (let i = 0; i < bm.vertexCount; i++) {
+        const jj = u[i * 8 + 7] & 255;
+        const x = f[i * 8] + jr[jj][0], y = f[i * 8 + 1] + jr[jj][1], z = f[i * 8 + 2] + jr[jj][2];
+        const q = per.get(jj) ?? { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9, z0: 1e9, z1: -1e9 };
+        q.x0 = Math.min(q.x0, x); q.x1 = Math.max(q.x1, x); q.y0 = Math.min(q.y0, y); q.y1 = Math.max(q.y1, y); q.z0 = Math.min(q.z0, z); q.z1 = Math.max(q.z1, z);
+        per.set(jj, q);
+      }
+      for (const [jj, q] of per) rows.push({ name: p.name + (names[jj] !== p.joint ? ' (mirror)' : ''), joint: names[jj], cx: (q.x0 + q.x1) / 2, cy: (q.y0 + q.y1) / 2, cz: (q.z0 + q.z1) / 2, w: q.x1 - q.x0, h: q.y1 - q.y0, d: q.z1 - q.z0, rot: false });
+    }
+    const body = rows.filter((r) => !HELD.has(r.joint));
+    const top = (r: Row) => r.cy + r.h / 2, bot = (r: Row) => r.cy - r.h / 2;
+    const feet = Math.min(...body.map(bot));
+    const crown = Math.max(...body.filter((r) => !ORNAMENT.test(r.name)).map(top));
+    const peak = Math.max(...body.map(top));
+    const H = crown - feet;
+    const fr = (y: number) => (y - feet) / H;
+    const checks: { name: string; value: number; unit: string; ref?: [number, number]; ok?: boolean; note?: string }[] = [];
+    const add = (name: string, value: number, unit: string, ref?: [number, number], note?: string) =>
+      checks.push({ name, value: +value.toFixed(3), unit, ref, ok: ref ? value >= ref[0] && value <= ref[1] : undefined, note });
+    add('body height (soles to crown)', H * m, 'm', [1.65, 1.9], 'without crest/plume');
+    add('crest/plume extra height', (peak - crown) * m, 'm');
+    add('width (body incl. armour)', (Math.max(...body.map((r) => r.cx + r.w / 2)) - Math.min(...body.map((r) => r.cx - r.w / 2))) * m, 'm');
+    const headRows = body.filter((r) => r.joint === 'head' && !ORNAMENT.test(r.name) && !/neck/i.test(r.name));
+    if (headRows.length) {
+      const ht = Math.max(...headRows.map(top)), hb = Math.min(...headRows.map(bot));
+      add('head height (incl. helmet) / body height', (ht - hb) / H, 'frac', [0.12, 0.16], 'a bare head is ~0.13; helmets add a little');
+      add('head width (incl. helmet)', (Math.max(...headRows.map((r) => r.cx + r.w / 2)) - Math.min(...headRows.map((r) => r.cx - r.w / 2))) * m, 'm', [0.17, 0.27], 'real heads are ~0.15 wide, helmets ~0.22-0.25');
+    }
+    const jy = (n: string) => { const i = names.indexOf(n); return i < 0 ? NaN : jr[i][1]; };
+    for (const [n, label, ref] of [['legL_u', 'hip joint height', [0.46, 0.56]], ['legL_l', 'knee height', [0.24, 0.32]], ['armL_u', 'shoulder joint height', [0.78, 0.86]], ['armL_l', 'elbow height', [0.60, 0.68]], ['head', 'neck/head pivot height', [0.80, 0.88]]] as [string, string, [number, number]][]) {
+      const y = jy(n);
+      if (!Number.isNaN(y)) add(label + ' (' + n + ')', fr(y), 'frac of height', ref);
+    }
+    const sh = jy('armL_u');
+    const armL = jr[names.indexOf('armL_u')], armR = jr[names.indexOf('armR_u')];
+    if (armL && armR) add('shoulder joint spacing', Math.abs(armR[0] - armL[0]) * m, 'm', [0.30, 0.42]);
+    const legL = jr[names.indexOf('legL_u')], legR = jr[names.indexOf('legR_u')];
+    if (legL && legR) add('hip joint spacing', Math.abs(legR[0] - legL[0]) * m, 'm', [0.16, 0.26]);
+    const wr = body.filter((r) => r.joint === 'armL_l' && !/hand|gauntlet|glove|fist/i.test(r.name));
+    if (wr.length && !Number.isNaN(sh)) add('arm length (shoulder to lowest forearm part)', (sh - Math.min(...wr.map(bot))) * m, 'm', [0.55, 0.78]);
+    const flags = checks.filter((c) => c.ok === false).map((c) => `${c.name} = ${c.value} ${c.unit} (typical ${c.ref![0]}-${c.ref![1]})`);
+    const table = rows.map((r) => ({ part: r.name, joint: r.joint, centreHeightFrac: +fr(r.cy).toFixed(2), w_m: +(r.w * m).toFixed(2), h_m: +(r.h * m).toFixed(2), d_m: +(r.d * m).toFixed(2), rotated: r.rot }));
+    return { unit: this.unitId, bodyHeightCells: +H.toFixed(2), checks, flags, parts: table };
+  }
+}

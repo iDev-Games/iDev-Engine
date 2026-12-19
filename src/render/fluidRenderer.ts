@@ -1,0 +1,473 @@
+import commonWgsl from '../shaders/fluid_common.wgsl?raw';
+import sceneWgsl from '../shaders/fluid_scene.wgsl?raw';
+import boatWgsl from '../shaders/boat.wgsl?raw';
+import noiseWgsl from '../shaders/noise.wgsl?raw';
+import shadowWgsl from '../shaders/shadow.wgsl?raw';
+import shadowSolidWgsl from '../shaders/shadow_solid.wgsl?raw';
+import { ShadowMap } from './shadows';
+import pbrWgsl from '../shaders/pbr.wgsl?raw';
+import solidWgsl from '../shaders/fluid_solid.wgsl?raw';
+import type { BoatState } from '../physics/boat';
+import type { Crowd } from '../crowd/crowd';
+import particlesWgsl from '../shaders/fluid_particles.wgsl?raw';
+import blurWgsl from '../shaders/fluid_blur.wgsl?raw';
+import compositeWgsl from '../shaders/fluid_composite.wgsl?raw';
+import type { OrbitCamera } from './camera';
+import type { ParticleWorld } from '../physics/particles';
+import type { GpuTimer } from '../core/timer';
+import type { Gun } from '../battle/gun';
+import type { SoftMesh } from './softMesh';
+import { urlParams } from '../core/query';
+
+/** GPU timer slots used by the fluid renderer (see GpuTimer). */
+export const FLUID_SLOTS = { scene: 3, depth: 4, thick: 5, blur: 6, composite: 7 };
+
+export interface FluidStyle {
+  /** Splat radius in cells; > 0.5 so neighbouring particles overlap into a surface. */
+  radius: number;
+  /** Blur kernel radius in world units. */
+  blurRadius: number;
+  /** Depth-range sigma of the bilateral blur (world units). */
+  blurRange: number;
+  /** Number of H+V blur iterations (1..2). */
+  blurIterations: number;
+}
+
+export const defaultFluidStyle: FluidStyle = {
+  radius: Number(urlParams.get('fr')) || 1.0,
+  blurRadius: 3.0,
+  blurRange: 2.0,
+  blurIterations: 2,
+};
+
+interface Targets {
+  w: number;
+  h: number;
+  depthRaw: GPUTexture;
+  blurA: GPUTexture;
+  blurB: GPUTexture;
+  thick: GPUTexture;
+  sceneColor: GPUTexture;
+  sceneDepth: GPUTexture;
+  zbuf: GPUTexture;
+  bgBlur: GPUBindGroup[]; // H raw->A, V A->B, H B->A
+  bgComposite: GPUBindGroup;
+}
+
+/**
+ * Screen-space fluid renderer:
+ *   scene -> particle depth -> particle thickness -> bilateral depth blur -> shade.
+ */
+export class FluidRenderer {
+  style: FluidStyle = { ...defaultFluidStyle };
+  /** Armies drawn into the scene (after the solid particles, sharing their depth buffer). */
+  crowds: Crowd[] = [];
+  /** Ranged-weapon projectile pools drawn after the crowds (see battle/gun.ts). */
+  guns: Gun[] = [];
+  /** Skinned render meshes that follow the physics (vehicles). While any exist the vehicle's physics cubes are hidden unless showNodes. */
+  softMeshes: SoftMesh[] = [];
+  /** Debug: draw the physics nodes (cubes) of vehicles as well, like BeamNG's node view. */
+  showNodes = false;
+  /** The camera is inside the vehicle: glass panels are skipped. */
+  cockpit = false;
+  /** A skinned mesh stands in for every bonded physics node (castle); freed nodes still draw as rubble. */
+  hideBondedNodes = false;
+  /** Draw the engine debug frame (tank outline + grid). Off for the game and the army/model demos. */
+  showFrame = true;
+  /** Sun shadows: casters draw into this map every frame. */
+  readonly shadows: ShadowMap;
+  /** Region the shadow map covers (set per scene by the game; defaults to the whole tank). */
+  shadowFocus: { center: [number, number, number]; radius: number } | null = null;
+  private pShadowSolid!: GPURenderPipeline;
+  private bgShadowSolid!: GPUBindGroup;
+
+  private camBuf: GPUBuffer;
+  private camData = new Float32Array(68);
+  /** 0 = normal world, 1 = studio (neutral ground, flat backdrop), 2 = key (flat backdrop only, for silhouettes). Used by the model inspector. */
+  studio: { mode: 0 | 1 | 2; color: [number, number, number] } = { mode: 0, color: [0.2, 0.2, 0.22] };
+  private blurBufH: GPUBuffer;
+  private blurBufV: GPUBuffer;
+  private blurData = new ArrayBuffer(32);
+
+  private pScene!: GPURenderPipeline;
+  private pLines!: GPURenderPipeline;
+  private pDepth!: GPURenderPipeline;
+  private pThick!: GPURenderPipeline;
+  private pSolid!: GPURenderPipeline;
+  private bgSolid!: GPUBindGroup;
+  private pBlur!: GPUComputePipeline;
+  private pComposite!: GPURenderPipeline;
+  private blurBGL!: GPUBindGroupLayout;
+  private compositeBGL!: GPUBindGroupLayout;
+  private bgSceneCam!: GPUBindGroup;
+  private bgLinesCam!: GPUBindGroup;
+  private bgDepth!: GPUBindGroup;
+  private bgThick!: GPUBindGroup;
+  private t?: Targets;
+
+  private constructor(
+    private device: GPUDevice,
+    private context: GPUCanvasContext,
+    private world: ParticleWorld,
+  ) {
+    const mkU = (size: number) =>
+      device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.camBuf = mkU(this.camData.byteLength);
+    this.blurBufH = mkU(32);
+    this.blurBufV = mkU(32);
+    this.shadows = new ShadowMap(device);
+  }
+
+  static async create(
+    device: GPUDevice,
+    context: GPUCanvasContext,
+    format: GPUTextureFormat,
+    world: ParticleWorld,
+  ) {
+    const r = new FluidRenderer(device, context, world);
+    await r.build(format);
+    return r;
+  }
+
+  private async build(format: GPUTextureFormat) {
+    const d = this.device;
+    const mod = (label: string, code: string) => d.createShaderModule({ label, code });
+    const sceneMod = mod('fluidScene', commonWgsl + noiseWgsl + pbrWgsl + shadowWgsl + boatWgsl + sceneWgsl);
+    const partMod = mod('fluidParticles', commonWgsl + particlesWgsl);
+    const solidMod = mod('fluidSolid', commonWgsl + noiseWgsl + pbrWgsl + shadowWgsl + solidWgsl);
+    const shadowSolidMod = mod('shadowSolid', shadowSolidWgsl);
+    const blurMod = mod('fluidBlur', blurWgsl);
+    const compMod = mod('fluidComposite', commonWgsl + noiseWgsl + compositeWgsl);
+
+    const sceneTargets: GPUColorTargetState[] = [
+      { format: 'rgba16float' },
+      { format: 'r32float' },
+    ];
+    const lineTargets: GPUColorTargetState[] = [
+      { format: 'rgba16float' },
+      { format: 'r32float', writeMask: 0 }, // lines never touch scene depth
+    ];
+    const additive: GPUBlendState = {
+      color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+      alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+    };
+
+    this.blurBGL = d.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'r32float' } },
+      ],
+    });
+    const tex = (binding: number): GPUBindGroupLayoutEntry => ({
+      binding,
+      visibility: GPUShaderStage.FRAGMENT,
+      texture: { sampleType: 'unfilterable-float' },
+    });
+    this.compositeBGL = d.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        tex(1), tex(2), tex(3), tex(4),
+      ],
+    });
+
+    [this.pScene, this.pLines, this.pDepth, this.pThick, this.pBlur, this.pComposite] = await Promise.all([
+      d.createRenderPipelineAsync({
+        label: 'scene', layout: 'auto',
+        vertex: { module: sceneMod, entryPoint: 'vs_full' },
+        fragment: { module: sceneMod, entryPoint: 'fs_scene', targets: sceneTargets },
+      }),
+      d.createRenderPipelineAsync({
+        label: 'lines', layout: 'auto',
+        vertex: { module: sceneMod, entryPoint: 'vs_lines' },
+        fragment: { module: sceneMod, entryPoint: 'fs_lines', targets: lineTargets },
+        primitive: { topology: 'line-list' },
+      }),
+      d.createRenderPipelineAsync({
+        label: 'fluidDepth', layout: 'auto',
+        vertex: { module: partMod, entryPoint: 'vs' },
+        fragment: { module: partMod, entryPoint: 'fs_depth', targets: [{ format: 'r32float' }] },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+      d.createRenderPipelineAsync({
+        label: 'fluidThickness', layout: 'auto',
+        vertex: { module: partMod, entryPoint: 'vs' },
+        fragment: { module: partMod, entryPoint: 'fs_thick', targets: [{ format: 'rg16float', blend: additive }] },
+      }),
+      d.createComputePipelineAsync({
+        label: 'fluidBlur',
+        layout: d.createPipelineLayout({ bindGroupLayouts: [this.blurBGL] }),
+        compute: { module: blurMod, entryPoint: 'main' },
+      }),
+      d.createRenderPipelineAsync({
+        label: 'fluidComposite',
+        layout: d.createPipelineLayout({ bindGroupLayouts: [this.compositeBGL] }),
+        vertex: { module: compMod, entryPoint: 'vs_full' },
+        fragment: { module: compMod, entryPoint: 'fs', targets: [{ format }] },
+      }),
+    ]);
+
+    this.pSolid = await d.createRenderPipelineAsync({
+      label: 'solidParticles', layout: 'auto',
+      vertex: { module: solidMod, entryPoint: 'vs' },
+      fragment: { module: solidMod, entryPoint: 'fs', targets: sceneTargets },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+    const camEntry = [{ binding: 0, resource: { buffer: this.camBuf } }];
+    this.bgSceneCam = d.createBindGroup({ layout: this.pScene.getBindGroupLayout(0), entries: camEntry });
+    this.bgLinesCam = d.createBindGroup({ layout: this.pLines.getBindGroupLayout(0), entries: camEntry });
+    const partEntries = [
+      ...camEntry,
+      { binding: 1, resource: { buffer: this.world.pos } },
+      { binding: 2, resource: { buffer: this.world.vel } },
+    ];
+    this.bgDepth = d.createBindGroup({ layout: this.pDepth.getBindGroupLayout(0), entries: partEntries });
+    this.bgThick = d.createBindGroup({ layout: this.pThick.getBindGroupLayout(0), entries: partEntries });
+    this.bgSolid = d.createBindGroup({ layout: this.pSolid.getBindGroupLayout(0), entries: partEntries });
+    this.pShadowSolid = await d.createRenderPipelineAsync({
+      label: 'shadowSolid', layout: 'auto',
+      vertex: { module: shadowSolidMod, entryPoint: 'vs' },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.0 },
+    });
+    this.bgShadowSolid = d.createBindGroup({
+      layout: this.pShadowSolid.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.shadows.uniform } },
+        { binding: 1, resource: { buffer: this.world.pos } },
+        { binding: 2, resource: { buffer: this.world.vel } },
+      ],
+    });
+  }
+
+  private ensureTargets(w: number, h: number): Targets {
+    if (this.t && this.t.w === w && this.t.h === h) return this.t;
+    if (this.t) {
+      const o = this.t;
+      [o.depthRaw, o.blurA, o.blurB, o.thick, o.sceneColor, o.sceneDepth, o.zbuf].forEach((x) => x.destroy());
+    }
+    const d = this.device;
+    const RT = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    const mk = (format: GPUTextureFormat, usage: number) =>
+      d.createTexture({ size: [w, h], format, usage });
+    const depthRaw = mk('r32float', RT);
+    const blurA = mk('r32float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
+    const blurB = mk('r32float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
+    const thick = mk('rg16float', RT);
+    const sceneColor = mk('rgba16float', RT);
+    const sceneDepth = mk('r32float', RT);
+    const zbuf = mk('depth32float', GPUTextureUsage.RENDER_ATTACHMENT);
+
+    const blurBG = (buf: GPUBuffer, src: GPUTexture, dst: GPUTexture) =>
+      d.createBindGroup({
+        layout: this.blurBGL,
+        entries: [
+          { binding: 0, resource: { buffer: buf } },
+          { binding: 1, resource: src.createView() },
+          { binding: 2, resource: dst.createView() },
+        ],
+      });
+    const bgBlur = [
+      blurBG(this.blurBufH, depthRaw, blurA),
+      blurBG(this.blurBufV, blurA, blurB),
+      blurBG(this.blurBufH, blurB, blurA),
+    ];
+    const bgComposite = d.createBindGroup({
+      layout: this.compositeBGL,
+      entries: [
+        { binding: 0, resource: { buffer: this.camBuf } },
+        { binding: 1, resource: blurB.createView() },
+        { binding: 2, resource: thick.createView() },
+        { binding: 3, resource: sceneColor.createView() },
+        { binding: 4, resource: sceneDepth.createView() },
+      ],
+    });
+    this.t = { w, h, depthRaw, blurA, blurB, thick, sceneColor, sceneDepth, zbuf, bgBlur, bgComposite };
+    return this.t;
+  }
+
+  render(
+    encoder: GPUCommandEncoder,
+    camera: OrbitCamera,
+    sphere: [number, number, number, number],
+    time: number,
+    timer?: GpuTimer,
+    boat?: BoatState,
+    /** water: run the screen-space fluid passes; solids: draw lit solid/grain particles into the scene. */
+    mode: { water: boolean; solids: boolean } = { water: true, solids: false },
+  ) {
+    const canvas = this.context.canvas as HTMLCanvasElement;
+    const w = canvas.width;
+    const h = canvas.height;
+    const t = this.ensureTargets(w, h);
+    const s = this.style;
+    const { viewProj, right, up, forward, eye } = camera.matrices(w / h);
+    const tanHalf = Math.tan((camera.override?.fov ?? camera.fov) / 2);
+
+    // Mean chord of a unit-density sphere field: thickness = sum(chords) / (4/3 pi R^3).
+    const thickScale = 1 / ((4 / 3) * Math.PI * s.radius ** 3);
+    const c = this.camData;
+    c.set(viewProj, 0);
+    c.set([...right, 0], 16);
+    c.set([...up, 0], 20);
+    c.set([...forward, 0], 24);
+    c.set([...eye, 0], 28);
+    c.set([tanHalf, w / h, w, h], 32);
+    // info: x = splat radius (water splats overlap; solid spheres are drawn at true size),
+    //       w = 1 when there is no fluid this frame (composite just shows the scene).
+    c.set([mode.water ? s.radius : 0.52, this.world.count, thickScale, mode.water ? 0 : 1], 36);
+    c.set(sphere, 40);
+    // Sim walls sit 0.5 inside the domain; glass is inset so splats of radius R just touch it.
+    c.set([...this.world.grid, mode.water ? s.radius - 0.5 : 0], 44); // floor sits at y=0 unless water splats poke below it
+    c.set(boat?.enabled ? [boat.x, boat.y, boat.z, boat.yaw] : [0, 0, 0, 0], 48);
+    c.set(boat?.enabled ? boat.dim : [0, 0, 0, 0], 52);
+    c.set([this.world.solidCount, this.showFrame ? 1 : 0, time, this.world.vehicleStart], 56);
+    c.set([this.world.wheelStart, this.softMeshes.length > 0 && !this.showNodes ? 1 : 0, this.cockpit ? 1 : 0, this.hideBondedNodes && !this.showNodes ? 1 : 0], 60);   // veh: first tyre id, hide vehicle nodes, cockpit   // ids below this are drawn as solids, the rest as water
+    c.set([this.studio.mode, ...this.studio.color], 64);
+    this.device.queue.writeBuffer(this.camBuf, 0, c);
+
+    const focal = h / 2 / tanHalf;
+    for (const [buf, dir] of [[this.blurBufH, [1, 0]], [this.blurBufV, [0, 1]]] as const) {
+      const i = new Int32Array(this.blurData);
+      const f = new Float32Array(this.blurData);
+      i.set(dir, 0);
+      f.set([s.blurRadius, s.blurRange, focal, 40, 0, 0], 2);
+      this.device.queue.writeBuffer(buf, 0, this.blurData);
+    }
+
+    const ts = (slot: number) => timer?.writes(slot);
+
+    // Cull + LOD-sort every army for this camera (feeds both the shadow pass and the scene pass).
+    for (const crowd of this.crowds) crowd.cull(encoder, viewProj, eye);
+    for (const sm of this.softMeshes) sm.skin(encoder);
+
+    // 0. Sun shadow map: solid cubes and every crowd draw depth-only from the sun's point of view.
+    {
+      const g = this.world.grid;
+      const focus = this.shadowFocus ?? { center: [g[0] / 2, 0, g[2] / 2] as [number, number, number], radius: Math.max(g[0], g[2]) * 0.85 };
+      this.shadows.update(focus.center, focus.radius, this.world.solidCount);
+      const sp = this.shadows.begin(encoder);
+      if (mode.solids && this.world.count > 0) {
+        sp.setPipeline(this.pShadowSolid);
+        sp.setBindGroup(0, this.bgShadowSolid);
+        sp.draw(36, this.world.count);
+      }
+      for (const crowd of this.crowds) crowd.drawShadow(sp, this.shadows.uniform);
+      for (const sm of this.softMeshes) sm.drawShadow(sp, this.shadows.uniform);
+      sp.end();
+    }
+
+    // 1. Opaque scene -> colour + depth.
+    {
+      const pass = encoder.beginRenderPass({
+        label: 'scene',
+        colorAttachments: [
+          { view: t.sceneColor.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+          { view: t.sceneDepth.createView(), clearValue: { r: 1e9, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+        ],
+        timestampWrites: ts(FLUID_SLOTS.scene),
+      });
+      pass.setPipeline(this.pScene);
+      pass.setBindGroup(0, this.bgSceneCam);
+      pass.setBindGroup(1, this.shadows.bindGroup(this.pScene));
+      pass.draw(3);
+      if (this.showFrame) {
+        pass.setPipeline(this.pLines);
+        pass.setBindGroup(0, this.bgLinesCam);
+        pass.draw(24);
+      }
+      pass.end();
+    }
+
+    // 1b. Solid / grain particles and crowds, lit, into the scene colour + depth (own depth buffer for sorting).
+    if (mode.solids || this.crowds.length > 0 || this.softMeshes.length > 0) {
+      const pass = encoder.beginRenderPass({
+        label: 'solidParticles',
+        colorAttachments: [
+          { view: t.sceneColor.createView(), loadOp: 'load', storeOp: 'store' },
+          { view: t.sceneDepth.createView(), loadOp: 'load', storeOp: 'store' },
+        ],
+        depthStencilAttachment: {
+          view: t.zbuf.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard',
+        },
+      });
+      if (mode.solids) {
+        pass.setPipeline(this.pSolid);
+        pass.setBindGroup(0, this.bgSolid);
+        pass.setBindGroup(1, this.shadows.bindGroup(this.pSolid));
+        pass.draw(36, this.world.count); // a cube per particle
+      }
+      for (const crowd of this.crowds) crowd.draw(pass, this.camBuf, this.shadows);
+      for (const gun of this.guns) gun.draw(pass, this.camBuf);
+      for (const sm of this.softMeshes) sm.draw(pass, this.camBuf, this.shadows);
+      for (const sm of this.softMeshes) sm.drawGlass(pass, this.camBuf);
+      pass.end();
+    }
+
+    // 2. Particle depth (sphere impostors with exact depth).
+    if (mode.water) {
+      const pass = encoder.beginRenderPass({
+        label: 'fluidDepth',
+        colorAttachments: [
+          { view: t.depthRaw.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+        ],
+        depthStencilAttachment: {
+          view: t.zbuf.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard',
+        },
+        timestampWrites: ts(FLUID_SLOTS.depth),
+      });
+      pass.setPipeline(this.pDepth);
+      pass.setBindGroup(0, this.bgDepth);
+      pass.draw(6, this.world.count);
+      pass.end();
+    }
+
+    // 3. Thickness (+ speed for foam), additive.
+    if (mode.water) {
+      const pass = encoder.beginRenderPass({
+        label: 'fluidThickness',
+        colorAttachments: [
+          { view: t.thick.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+        ],
+        timestampWrites: ts(FLUID_SLOTS.thick),
+      });
+      pass.setPipeline(this.pThick);
+      pass.setBindGroup(0, this.bgThick);
+      pass.draw(6, this.world.count);
+      pass.end();
+    }
+
+    // 4. Bilateral blur: raw -> A (H) -> B (V) [-> A (H) -> B (V)]. Result always ends in B.
+    if (mode.water) {
+      const pass = encoder.beginComputePass({ label: 'fluidBlur', timestampWrites: ts(FLUID_SLOTS.blur) });
+      pass.setPipeline(this.pBlur);
+      const gx = Math.ceil(w / 8);
+      const gy = Math.ceil(h / 8);
+      const sequence = s.blurIterations >= 2 ? [0, 1, 2, 1] : [0, 1];
+      for (const bg of sequence) {
+        pass.setBindGroup(0, t.bgBlur[bg]);
+        pass.dispatchWorkgroups(gx, gy);
+      }
+      pass.end();
+    }
+
+    // 5. Shade + composite to the canvas.
+    {
+      const pass = encoder.beginRenderPass({
+        label: 'fluidComposite',
+        colorAttachments: [
+          {
+            view: this.context.getCurrentTexture().createView(),
+            clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store',
+          },
+        ],
+        timestampWrites: ts(FLUID_SLOTS.composite),
+      });
+      pass.setPipeline(this.pComposite);
+      pass.setBindGroup(0, t.bgComposite);
+      pass.draw(3);
+      pass.end();
+    }
+  }
+}

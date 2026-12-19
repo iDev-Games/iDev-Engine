@@ -1,0 +1,145 @@
+// Final shading of the smoothed fluid surface over the opaque scene.
+@group(0) @binding(1) var depthTex: texture_2d<f32>;
+@group(0) @binding(2) var thickTex: texture_2d<f32>;
+@group(0) @binding(3) var sceneTex: texture_2d<f32>;
+@group(0) @binding(4) var sceneDepthTex: texture_2d<f32>;
+
+fn viewPos(p: vec2<i32>, depth: f32) -> vec3<f32> {
+  let ndc = pixelNdc(vec2<f32>(p) + vec2<f32>(0.5));
+  let th = cam.proj.x;
+  return vec3<f32>(ndc.x * th * cam.proj.y * depth, ndc.y * th * depth, depth);
+}
+
+// ---------- post-processing on the opaque scene: anti-aliasing, ambient occlusion, atmosphere ----------
+fn lumaOf(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.299, 0.587, 0.114)); }
+
+/** Edge-aware smoothing of jagged geometry edges (FXAA-style, on the HDR scene). */
+fn fxaaScene(p: vec2<i32>, dims: vec2<i32>) -> vec3<f32> {
+  let mx = dims - vec2<i32>(1);
+  let c = textureLoad(sceneTex, p, 0).rgb;
+  let n = textureLoad(sceneTex, clamp(p + vec2<i32>(0, -1), vec2<i32>(0), mx), 0).rgb;
+  let s = textureLoad(sceneTex, clamp(p + vec2<i32>(0, 1), vec2<i32>(0), mx), 0).rgb;
+  let e = textureLoad(sceneTex, clamp(p + vec2<i32>(1, 0), vec2<i32>(0), mx), 0).rgb;
+  let w = textureLoad(sceneTex, clamp(p + vec2<i32>(-1, 0), vec2<i32>(0), mx), 0).rgb;
+  // Compare in a tone-compressed space so bright highlights do not dominate.
+  let lc = lumaOf(c / (1.0 + c)); let ln = lumaOf(n / (1.0 + n)); let ls = lumaOf(s / (1.0 + s));
+  let le = lumaOf(e / (1.0 + e)); let lw = lumaOf(w / (1.0 + w));
+  let lmax = max(max(max(ln, ls), max(le, lw)), lc);
+  let lmin = min(min(min(ln, ls), min(le, lw)), lc);
+  let range = lmax - lmin;
+  if (range < max(0.04, lmax * 0.12)) { return c; }
+  let avg = (n + s + e + w) * 0.25;
+  return mix(c, avg, clamp((range - 0.04) * 4.0, 0.0, 0.55));
+}
+
+/** Screen-space ambient occlusion from the linear scene depth (12 noisy taps, spiral pattern). */
+fn sceneAO(p: vec2<i32>, sd: f32, dims: vec2<i32>) -> f32 {
+  if (sd > 1.0e8) { return 1.0; }
+  let focal = cam.proj.w * 0.5 / cam.proj.x;
+  let R = 1.7;                                             // world-space radius
+  let rpx = clamp(R * focal / sd, 3.0, 56.0);
+  let ang0 = 0.0;                                          // fixed pattern: no per-pixel noise grain
+  var occ = 0.0;
+  for (var i = 0; i < 12; i++) {
+    let t = (f32(i) + 0.5) / 12.0;
+    let a = ang0 + f32(i) * 2.39996;
+    let off = vec2<i32>(vec2<f32>(cos(a), sin(a)) * (t * t * 0.9 + 0.1) * rpx);
+    let q = clamp(p + off, vec2<i32>(0), dims - vec2<i32>(1));
+    let diff = sd - textureLoad(sceneDepthTex, q, 0).r;   // > 0: the neighbour is nearer the camera
+    if (diff > 0.08 && diff < R * 2.5) { occ += 1.0 - diff / (R * 2.5); }
+  }
+  return 1.0 - clamp(occ / 12.0 * 1.25, 0.0, 0.6);
+}
+
+/** Aerial perspective: distant things fade into the sky colour, warmer towards the sun. */
+fn applyFog(col: vec3<f32>, dist: f32, rdn: vec3<f32>) -> vec3<f32> {
+  if (dist > 1.0e8) { return col; }                        // the sky already carries its own haze
+  let f = min(1.0 - exp(-dist * 0.00042), 0.7);
+  let sunAmt = pow(max(dot(rdn, normalize(SUN)), 0.0), 6.0);
+  let fogCol = mix(vec3<f32>(0.60, 0.70, 0.84), vec3<f32>(1.0, 0.85, 0.62), sunAmt * 0.65);
+  return mix(col, fogCol, f);
+}
+
+@fragment
+fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+  let p = vec2<i32>(frag.xy);
+  let dims = vec2<i32>(textureDimensions(depthTex));
+  let sd = textureLoad(sceneDepthTex, p, 0).r;
+  let rdn = normalize(camRay(pixelNdc(frag.xy)));
+  let scene = fxaaScene(p, dims) * sceneAO(p, sd, dims);
+  if (cam.info.w > 0.5) { return vec4<f32>(tonemap(applyFog(scene, sd, rdn)), 1.0); }   // no fluid this frame
+  let d = textureLoad(depthTex, p, 0).r;
+  if (d <= 0.0 || sd < d) { return vec4<f32>(tonemap(applyFog(scene, sd, rdn)), 1.0); }
+  // Normal from the smoothed depth (pick the smaller one-sided difference at edges).
+  // Stencil width ~ one particle spacing in pixels, so lattice-scale depth lumps average out
+  // instead of turning into noisy normals (and sparkly glints).
+  let focal = cam.proj.w * 0.5 / cam.proj.x;
+  let s = clamp(i32(round(focal / d * 1.2)), 1, 6);
+  let pl = clamp(p + vec2<i32>(-s, 0), vec2<i32>(0), dims - vec2<i32>(1));
+  let pr = clamp(p + vec2<i32>(s, 0), vec2<i32>(0), dims - vec2<i32>(1));
+  let pu = clamp(p + vec2<i32>(0, -s), vec2<i32>(0), dims - vec2<i32>(1));
+  let pd = clamp(p + vec2<i32>(0, s), vec2<i32>(0), dims - vec2<i32>(1));
+  var dl = textureLoad(depthTex, pl, 0).r; if (dl <= 0.0) { dl = d; }
+  var dr = textureLoad(depthTex, pr, 0).r; if (dr <= 0.0) { dr = d; }
+  var du = textureLoad(depthTex, pu, 0).r; if (du <= 0.0) { du = d; }
+  var dd = textureLoad(depthTex, pd, 0).r; if (dd <= 0.0) { dd = d; }
+  let P0 = viewPos(p, d);
+  var ddx = P0 - viewPos(pl, dl);
+  if (abs(dr - d) < abs(d - dl)) { ddx = viewPos(pr, dr) - P0; }
+  var ddy = P0 - viewPos(pd, dd);          // +y is up on screen
+  if (abs(du - d) < abs(d - dd)) { ddy = viewPos(pu, du) - P0; }
+  var nc = -normalize(cross(ddx, ddy));    // camera space, faces the camera (-z)
+  // Depth discontinuity (droplet in front of a wave face, silhouettes): the slope is
+  // meaningless there and gives streaky refraction / glints, so fall back to a flat normal.
+  let jump = max(max(abs(dl - d), abs(dr - d)), max(abs(du - d), abs(dd - d)));
+  let edge = smoothstep(3.0, 7.0, jump);
+  nc = normalize(mix(nc, vec3<f32>(0.0, 0.0, -1.0), edge));
+  let N =normalize(cam.right.xyz * nc.x + cam.up.xyz * nc.y + cam.fwd.xyz * nc.z);
+
+  let rd = camRay(pixelNdc(frag.xy));
+  let V = -normalize(rd);
+  let NdotV = clamp(dot(N, V), 0.0, 1.0);
+  let sun = normalize(SUN);
+
+  let th = textureLoad(thickTex, p, 0).rg;
+  let t = th.x * cam.info.z;                       // thickness in world units
+  let speedAvg = th.y / max(th.x, 1e-4);
+
+  // Refraction: bend the lookup by the surface slope, scaled by thickness.
+  let off = vec2<i32>(vec2<f32>(nc.x, -nc.y) * clamp(t * 1.5, 0.0, 28.0));
+  var q = clamp(p + off, vec2<i32>(0), dims - vec2<i32>(1));
+  if (textureLoad(sceneDepthTex, q, 0).r < d) { q = p; }
+  let behind = textureLoad(sceneTex, q, 0).rgb;
+
+  // Beer-Lambert absorption + in-scattered body colour.
+  let T = exp(-vec3<f32>(0.20, 0.070, 0.028) * t);
+  let lit = 0.35 + 0.65 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+  var body = vec3<f32>(0.010, 0.120, 0.220) * lit * (1.0 - T);
+  // Light scattering through thin or backlit water (glowing crests).
+  let back = pow(clamp(dot(-V, sun) * 0.5 + 0.5, 0.0, 1.0), 4.0);
+  let thin = exp(-t * 0.12) * (1.0 - exp(-t * 0.9));
+  body += vec3<f32>(0.10, 0.62, 0.55) * back * thin * 0.9;
+  var col = behind * T + body;
+
+  // Fresnel reflection of the sky + sun glint.
+  // Normals from a 1-2 pixel droplet are noise, so fade mirror terms in with thickness.
+  let resolved = smoothstep(0.8, 4.0, t);
+  let F = (0.02 + 0.98 * pow(1.0 - NdotV, 5.0)) * (0.3 + 0.7 * resolved);
+  let R = reflect(-V, N);
+  col = mix(col, sky(R), clamp(F, 0.0, 1.0));
+  let H = normalize(sun + V);
+  col += vec3<f32>(1.0, 0.92, 0.8) * pow(max(dot(N, H), 0.0), 220.0) * 1.6 * resolved;
+
+  // Foam: fast water goes white. Thin water (droplets, sheets) scatters light and reads as
+  // milky spray instead of a dark glass shell.
+  let foam = smoothstep(0.62, 0.98, speedAvg) * (1.0 - 0.5 * smoothstep(8.0, 30.0, t));
+  // Thin sheets are shown white only where they are wide enough to resolve; single-pixel
+  // droplets stay subtle so they don't shimmer as noise.
+  let spray = (1.0 - smoothstep(0.3, 3.0, t)) * 0.4;
+  let white = vec3<f32>(0.85, 0.92, 1.0) * (0.5 + 0.5 * lit);
+  col = mix(col, white, max(foam * 0.6, spray));
+
+  // Very thin spray is translucent.
+  let alpha = smoothstep(0.0, 1.6, t);
+  return vec4<f32>(tonemap(applyFog(mix(scene, col, alpha), d, rdn)), 1.0);
+}

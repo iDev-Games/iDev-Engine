@@ -1,0 +1,39 @@
+# iDev Engine
+
+Repository: https://github.com/iDev-Games/iDev-Engine  |  Site and live demos: https://idev-games.github.io/iDev-Engine/
+
+> A code-only WebGPU engine written in TypeScript: GPU physics (destructible bonded solids, grains, water), instanced skinned crowds of thousands, procedural modelling (no model, texture or audio files) and active ragdolls. Designed to be driven by AI coding assistants. v0.1 preview, MIT licensed. Requires a WebGPU browser (recent Chrome/Edge, Safari 26+) on https or localhost.
+
+Install: `npm i idev-engine` (ES module, no runtime dependencies; types need `@webgpu/types`).
+
+Minimal program:
+
+```ts
+import { Engine, STATE } from 'idev-engine';
+const engine = await Engine.create(document.querySelector('canvas')!);
+const legion = await engine.addCrowd('legionary', 2000);   // ids: footman, rifleman, archer, legionary
+legion.spawn([{ x: 64, z: 0, heading: 0, team: 0, state: STATE.march, tx: 64, tz: 120 }]);
+engine.camera.target = [64, 2, 40];
+engine.start();
+```
+
+## Docs
+- [AI guide](docs/AI_GUIDE.md): every subsystem - how to use it, how to look at it (headless GPU browser loop), measured numbers, gotchas. Start here.
+- [Models](docs/MODELS.md): generated list of every unit, part, joint and animation clip.
+- [Documentation page](docs.html): install, quickstart, Engine API, crowds, ragdolls, procedural models.
+- [Examples](examples.html): live demos; [crowd.ts](docs/examples/crowd.ts.txt) and [ragdoll.ts](docs/examples/ragdoll.ts.txt) use only the public API.
+
+## Key entry points (src/index.ts)
+- `Engine` (src/engine.ts): device + physics world + renderer + camera + frame loop. `engine.addCrowd(unit, capacity)`, `engine.onFrame(cb)`, `engine.start()`.
+- `Crowd`, `STATE`, `CLIP`, `UNITS`: skinned instanced soldiers with GPU culling and 2 LODs.
+- `buildModel`, `placeParts`, `filterModel`, `voxelizeModel`: procedural modelling (shapes: box cylinder sphere cone wedge capsule frustum arc lathe) and turning a model into destructible voxels.
+- `ParticleWorld`: GPU physics (`solid` destructible castle/truck, `grains`, `water`, `mixed`).
+- `Ragdoll`, `ArticulatedWorld`, `buildDummy`: active ragdoll (XPBD articulated bodies + muscles + balance controller).
+
+## Working on the engine itself
+- `npm run ai -- shot --page examples/crowd.html --wait 6000 --out ai-out/x.png` opens a page in a headless GPU browser, prints JSON (`errors`, `pageError`) and saves a screenshot. Always check errors, then LOOK at the image.
+- `npm run ai -- inspect --unit legionary --out ai-out/sheet.png` renders a 12-view contact sheet and a proportions report for a unit.
+- `npm run smoke` opens every demo and example and fails on any error. `npm run build:lib` builds dist-lib (ES module + .d.ts).
+
+## Honest limits
+WebGPU only; API not stable before 1.0; only the legionary has realistic proportions so far; performance numbers come from one development GPU.

@@ -1,0 +1,74 @@
+{
+  "name": "idev-engine",
+  "version": "0.1.0",
+  "description": "A code-only WebGPU engine: GPU physics (destructible solids, grains, water), skinned crowds of thousands, procedural modelling and active ragdolls. No asset files.",
+  "license": "MIT",
+  "author": "iDev Games",
+  "homepage": "https://idev-games.github.io/iDev-Engine/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iDev-Games/iDev-Engine.git"
+  },
+  "bugs": {
+    "url": "https://github.com/iDev-Games/iDev-Engine/issues"
+  },
+  "type": "module",
+  "main": "./dist-lib/idev-engine.js",
+  "module": "./dist-lib/idev-engine.js",
+  "types": "./dist-lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist-lib/types/index.d.ts",
+      "import": "./dist-lib/idev-engine.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist-lib",
+    "docs/AI_GUIDE.md",
+    "docs/MODELS.md",
+    "llms.txt",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "webgpu",
+    "game-engine",
+    "physics",
+    "destruction",
+    "ragdoll",
+    "procedural",
+    "crowd",
+    "typescript",
+    "wgsl",
+    "ai"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "prebuild": "node tools/site-sync.mjs",
+    "build": "tsc --noEmit && vite build",
+    "build:lib": "vite build -c vite.lib.config.ts && tsc -p tsconfig.lib.json",
+    "build:all": "npm run build && npm run build:lib",
+    "preview": "vite preview",
+    "smoke": "node tools/smoke.mjs",
+    "site:sync": "node tools/site-sync.mjs",
+    "prepublishOnly": "npm run build:lib && npm run smoke",
+    "ai": "node tools/idev.mjs"
+  },
+  "devDependencies": {
+    "@webgpu/types": "^0.1.40",
+    "typescript": "^5.4.0",
+    "vite": "^5.4.0",
+    "ws": "^8.23.4"
+  },
+  "peerDependencies": {
+    "@webgpu/types": ">=0.1.40"
+  },
+  "peerDependenciesMeta": {
+    "@webgpu/types": {
+      "optional": true
+    }
+  }
+}

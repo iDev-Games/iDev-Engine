@@ -1,0 +1,1048 @@
+import commonWgsl from '../shaders/common.wgsl?raw';
+import pbfCommonWgsl from '../shaders/pbf_common.wgsl?raw';
+import countWgsl from '../shaders/count.wgsl?raw';
+import scanWgsl from '../shaders/scan.wgsl?raw';
+import scanSumsWgsl from '../shaders/scan_sums.wgsl?raw';
+import scanAddWgsl from '../shaders/scan_add.wgsl?raw';
+import scatterWgsl from '../shaders/scatter.wgsl?raw';
+import simWgsl from '../shaders/sim.wgsl?raw';
+import neighboursWgsl from '../shaders/grid_neighbors.wgsl?raw';
+import { RigidChunks } from './rigid';
+import pbfPredictWgsl from '../shaders/pbf_predict.wgsl?raw';
+import pbfLambdaWgsl from '../shaders/pbf_lambda.wgsl?raw';
+import pbfDeltaWgsl from '../shaders/pbf_delta.wgsl?raw';
+import pbfFinalWgsl from '../shaders/pbf_final.wgsl?raw';
+import boatWgsl from '../shaders/boat.wgsl?raw';
+import { castle, crashScene, modelScene, type WheelSpec } from './structures';
+import { UNITS } from '../modeling/registry';
+import explodeWgsl from '../shaders/explode.wgsl?raw';
+import pickWgsl from '../shaders/pick.wgsl?raw';
+import meterWgsl from '../shaders/meter.wgsl?raw';
+import type { BoatState } from './boat';
+import type { GpuTimer } from '../core/timer';
+import { urlParams } from '../core/query';
+
+/** grains = soft-sphere DEM (sand-like); water = position-based fluid (incompressible). */
+export type Material = 'grains' | 'water' | 'solid' | 'mixed';
+
+/** Bonds per particle: 6 face + 12 edge-diagonal lattice neighbours. Must match BOND_SLOTS in sim.wgsl. */
+export const BOND_SLOTS = 18;
+const BOND_NONE = 0xffffffff;
+/** Lattice offsets in slot order: slots 0-5 faces (rest length 1), slots 6-17 edge diagonals (rest sqrt 2). */
+const BOND_OFFSETS: [number, number, number][] = (() => {
+  const faces: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const edges: [number, number, number][] = [];
+  for (const a of [-1, 1]) for (const b of [-1, 1]) { edges.push([a, b, 0], [a, 0, b], [0, a, b]); }
+  return [...faces, ...edges];
+})();
+/** Particle budget for bonded solids (bond buffer = 72 B per particle). */
+const BOND_MAX_PARTICLES = 700_000;
+/** Must match SLEEP_FRAMES in sim.wgsl: consecutive calm substeps before a bonded particle falls asleep. */
+const SLEEP_FRAMES = 24;
+
+export interface SimSettings {
+  material: Material;
+  gravity: number;
+  maxSpeed: number;
+  substeps: number;
+  // grains
+  stiffness: number;
+  damping: number;
+  viscosity: number;
+  restitution: number;
+  friction: number;
+  // water (PBF)
+  iterations: number;
+  relaxation: number;
+  tensileK: number;
+  xsph: number;
+  /**
+   * Simulated seconds per real second. The domain is ~128 particle diameters wide, so 1x looks like
+   * slow motion; raising this lengthens the time step per frame (same GPU cost, coarser time).
+   */
+  timeScale: number;
+  // solid (bonded particles)
+  bondK: number;
+  bondDamp: number;
+  /** A bond snaps when it is stretched beyond this multiple of its rest length. */
+  breakStretch: number;
+  // mixed (solids + water in one world)
+  /** How strongly water drags a submerged solid along with its own velocity. */
+  waterDrag: number;
+  /** Density of the solid relative to water (2.4 = stone): sets how buoyant debris is. */
+  solidDensity: number;
+}
+
+const params = urlParams;
+
+/**
+ * Largest stable simulated time per substep, per solver (sim seconds). Water (PBF) tolerates 1/60 s; the explicit
+ * grains/bond solvers need much smaller steps (omega_max * dt < 2). The substep count follows the time scale so
+ * that ANY time scale stays stable - a faster game costs GPU time instead of blowing the castle up.
+ */
+const STEP_DT: Record<Material, number> = { water: 1 / 60, grains: 1 / 240, solid: 1 / 480, mixed: 1 / 480 };
+
+/** Substeps needed per 60 Hz frame at a given time scale. */
+export function substepsFor(material: Material, timeScale: number): number {
+  return Math.min(32, Math.max(1, Math.round((timeScale / 60) / STEP_DT[material])));
+}
+
+/** Default simulation speed: 2x real time looks like real-world physics at our scale (1 cell ~ 25-50 cm). */
+const DEFAULT_TIME_SCALE = 2;
+
+export function settingsFor(material: Material): SimSettings {
+  const timeScale = Number(params.get('ts')) || DEFAULT_TIME_SCALE;
+  return {
+    material,
+    gravity: 12,
+    maxSpeed: material === 'solid' ? 140 : material === 'mixed' ? 80 : 40, // solids need headroom for impact shocks
+    substeps: Number(params.get('sub')) || substepsFor(material, timeScale),
+    stiffness: 2200,
+    damping: 14,
+    viscosity: 6,
+    restitution: 0.1,
+    friction: material === 'solid' || material === 'mixed' ? 0.75 : 4,   // bonded worlds: Coulomb mu; grains: viscous rate
+    // Mixed worlds run many small steps (bond stability) with a single PBF iteration each.
+    iterations: Number(params.get('iter')) || (material === 'mixed' ? 1 : 3),
+    relaxation: 0.5,
+    tensileK: 0.02,
+    xsph: params.has('xsph') ? Number(params.get('xsph')) : 0.02,
+    // Explicit grains need the small step for stability; PBF tolerates a larger one.
+    timeScale,
+    // Explicit stability: omega_max^2 ~ 36 k per 18-bond node, need omega_max * dt < 2.
+    // k = 12000 is stiff enough that tall thin walls do not buckle under their own weight.
+    bondK: Number(params.get('bk')) || 12000,
+    bondDamp: Number(params.get('bd')) || 40,
+    // Strength-to-weight matters more than raw strength: at 1.3 a hanging tower never fails (the bonds
+    // are ~100x stronger than the load); 3% makes overhangs and undercut walls actually collapse.
+    breakStretch: Number(params.get('bs')) || 1.03,
+    waterDrag: Number(params.get('wd')) || 6,
+    solidDensity: Number(params.get('sd')) || 2.4,
+  };
+}
+
+const WG = Number(params.get('wg')) || 128;
+const SCAN_WG = 256;
+const PARAM_BYTES = 192; // 12 x vec4: see Params in shaders/common.wgsl
+
+
+/** Rest density of a unit-spacing cubic lattice under the poly6 kernel (h = 2, mass = 1). */
+function latticeRestDensity(): number {
+  const h2 = 4;
+  const c = 315 / (64 * Math.PI * 512);
+  let sum = 0;
+  for (let i = -2; i <= 2; i++)
+    for (let j = -2; j <= 2; j++)
+      for (let k = -2; k <= 2; k++) {
+        const r2 = i * i + j * j + k * k;
+        if (r2 < h2) sum += c * (h2 - r2) ** 3;
+      }
+  return sum;
+}
+
+/**
+ * GPU particle world. Particles live in two buffers (pos/vel). Every substep first
+ * sorts particles into a uniform grid (count -> scan -> scatter), then runs a solver
+ * over the cell-sorted arrays so neighbour reads are coherent:
+ *   grains: one soft-sphere force + integrate kernel
+ *   water : predict -> sort -> K x (lambda, delta) -> velocity update   (PBF)
+ * Everything stays on the GPU; the CPU only uploads one small uniform per frame.
+ */
+export class ParticleWorld {
+  readonly pos: GPUBuffer;
+  readonly vel: GPUBuffer;
+  count = 0;
+  settings: SimSettings;
+
+  private params: GPUBuffer;
+  private paramData = new ArrayBuffer(PARAM_BYTES);
+  private sortedPos: GPUBuffer;
+  private sortedPosB: GPUBuffer; // PBF ping-pong partner of sortedPos
+  private sortedVel: GPUBuffer;
+  private lambda: GPUBuffer;
+  private cellRank: GPUBuffer;
+  private counts: GPUBuffer;
+  private offsets: GPUBuffer;
+  private blockSums: GPUBuffer;
+  private numCells: number;
+  private restDensity = latticeRestDensity();
+  /** Depth the pool would have if it lay flat across the tank (used to float the boat at rest level). */
+  get restDepth(): number {
+    const spacing = this.settings.material === 'water' ? 1.0 : 0.95;
+    return (this.count * spacing ** 3) / ((this.grid[0] - 2) * (this.grid[2] - 2));
+  }
+
+  /** Active domain in cells (1 cell = 1 particle diameter). Chosen per particle count in reset(). */
+  grid: [number, number, number];
+
+  /** Smallest preset domain that holds `n` particles (keeps the per-cell scan cheap). */
+  private gridFor(n: number, spacing: number): [number, number, number] {
+    const tiers: [number, number, number][] = [
+      [128, 64, 128],
+      [192, 96, 192],
+      [256, 128, 256],
+    ];
+    for (const t of tiers) {
+      const fits = t[0] <= this.maxGrid[0] && t[1] <= this.maxGrid[1] && t[2] <= this.maxGrid[2];
+      if (fits && n * spacing ** 3 <= t[0] * t[1] * t[2] * 0.85) return t;
+    }
+    return this.maxGrid;
+  }
+
+  private pCount!: GPUComputePipeline;
+  private pScanBlocks!: GPUComputePipeline;
+  private pScanSums!: GPUComputePipeline;
+  private pScanAdd!: GPUComputePipeline;
+  private pScatter!: GPUComputePipeline;
+  private pScatterPbf!: GPUComputePipeline;
+  private pScatterSolid!: GPUComputePipeline; // also fills idMap
+  private pSim!: GPUComputePipeline;
+  private pSimSolid!: GPUComputePipeline;      // sim + bonds
+  private pSimMixed!: GPUComputePipeline;      // sim + bonds, solids only, water as buoyancy/drag
+  private pScatterMixed!: GPUComputePipeline;
+  private pPredict!: GPUComputePipeline;
+  private pLambda!: GPUComputePipeline;
+  private pDelta!: GPUComputePipeline;
+  private pDeltaLast!: GPUComputePipeline; // also accumulates XSPH viscosity
+  private pFinal!: GPUComputePipeline;
+  /** Bind groups indexed by which buffer holds the current iterate: 0 = sortedPos, 1 = sortedPosB. */
+  private bgLambda!: GPUBindGroup[];
+  private bgDelta!: GPUBindGroup[];
+  private bgDeltaLast!: GPUBindGroup[];
+  private bgFinal!: GPUBindGroup[];
+  private xsphAcc: GPUBuffer;
+  private bgCount!: GPUBindGroup;
+  private bgScanBlocks!: GPUBindGroup;
+  private bgScanSums!: GPUBindGroup;
+  private bgScanAdd!: GPUBindGroup;
+  private bgScatter!: GPUBindGroup;
+  private bgScatterPbf!: GPUBindGroup;
+  private bgScatterSolid!: GPUBindGroup;
+  private bgSim!: GPUBindGroup;
+  private bgSimSolid!: GPUBindGroup;
+  private bgSimMixed!: GPUBindGroup;
+  private bgScatterMixed!: GPUBindGroup;
+  /**
+   * Particles with id below this are solid (bonded) / debris; the rest are water. Equals count for
+   * solid and grain worlds (everything is a solid-style particle) and 0 for pure water.
+   */
+  solidCount = 0;
+  private bgPredict!: GPUBindGroup;
+  /** Solid bonds, indexed by permanent particle id: bonds[id * BOND_SLOTS + k] = partner id or BOND_NONE. */
+  private bonds: GPUBuffer;
+  /** Permanent particle id -> index in the current sorted order (rebuilt by every scatter). */
+  private idMap: GPUBuffer;
+  /** Sleep counter per solid id: >= SLEEP_FRAMES means asleep (pinned, no contact scan). See sim.wgsl. */
+  private sleepBuf: GPUBuffer;
+  /** Number of bonds the current solid started with (for "how much broke" stats). */
+  initialBonds = 0;
+  /** Charge positions along the castle's base (set when a solid is spawned): corner towers and wall centres. */
+  blastSpots: [number, number, number][] = [];
+  /**
+   * Soft-body mode: bonds yield plastically past this strain (0 = off, brittle masonry). Used by the crash scene
+   * (?scene=crash): a truck of plastic shells meets a static barrier. See sim.wgsl (bond plasticity).
+   */
+  plasticYield = 0;
+  /** ?scene=crash&drive=1: the wheels are rigid bodies on suspension joints; W / S drive and brake (see rigid_wheel.wgsl). */
+  driveMode = false;
+  private pendingWheels: WheelSpec[] | null = null;
+  /** First particle id of the vehicle / of its wheels in the crash scene (0 = no vehicle); the renderer paints them. */
+  vehicleStart = 0;
+  wheelStart = 0;
+  /** Crash scene info for cameras and tests. */
+  crash: { x0: number; x1: number; z0: number; z1: number } | null = null;
+  /** The crash scene's voxel description (rest positions per id, wheel specs): what soft meshes bind to. */
+  crashVox: ReturnType<typeof crashScene> | null = null;
+  /** Model-drop scene: the model, scale and origin the soft mesh must use (see VehicleRig / main.ts). */
+  dropInfo: { def: import('../modeling/model').ModelDef; scale: number; origin: [number, number, number] } | null = null;
+  /** The castle's voxels (id = index) for the castle render mesh; null in other scenes. */
+  castleVox: { x: Int32Array; y: Int32Array; z: Int32Array; count: number } | null = null;
+  /** GPU buffers a soft (skinned) render mesh reads: id map, positions, velocities, rigid bodies. */
+  get softBuffers() {
+    return { idMap: this.idMap, pos: this.pos, vel: this.vel, bodies: this.rigid.bodies };
+  }
+  /** Rigid chunks (detached clusters simulated as single bodies). See physics/rigid.ts. */
+  rigid!: RigidChunks;
+  private pExplode!: GPUComputePipeline;
+  private bgExplode!: GPUBindGroup;
+  private blastBuf: GPUBuffer;
+  private blastPending = false;
+
+  private pMeter!: GPUComputePipeline;
+  private bgMeter!: GPUBindGroup;
+  private meterOut: GPUBuffer;
+  private meterInfo: GPUBuffer;
+  private meterBusy = false;
+  private pPick!: GPUComputePipeline;
+  private bgPick!: GPUBindGroup;
+  private rayBuf: GPUBuffer;
+  private pickOut: GPUBuffer;
+
+  /**
+   * Destruction meter (GPU reduction, cheap enough to poll a few times a second).
+   * bondsAlive counts intact bonds; free is the number of solid particles with no bonds left.
+   * Returns null if a previous reading is still in flight.
+   */
+  async meter(): Promise<{ bondsAlive: number; free: number } | null> {
+    if (this.meterBusy || !this.isDestructible || this.solidCount === 0) return null;
+    this.meterBusy = true;
+    try {
+      this.device.queue.writeBuffer(this.meterOut, 0, new Uint32Array(4));
+      this.device.queue.writeBuffer(this.meterInfo, 0, new Uint32Array([this.solidCount, 0, 0, 0]));
+      const staging = this.device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const enc = this.device.createCommandEncoder();
+      const pass = enc.beginComputePass({ label: 'meter' });
+      pass.setPipeline(this.pMeter);
+      pass.setBindGroup(0, this.bgMeter);
+      pass.dispatchWorkgroups(Math.ceil(this.solidCount / WG));
+      pass.end();
+      enc.copyBufferToBuffer(this.meterOut, 0, staging, 0, 16);
+      this.device.queue.submit([enc.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      const r = new Uint32Array(staging.getMappedRange().slice(0));
+      staging.destroy();
+      return { bondsAlive: r[0] / 2, free: r[1] };
+    } finally {
+      this.meterBusy = false;
+    }
+  }
+
+  /**
+   * What does this world-space ray hit first? Uses the particle grid from the last sort, so it
+   * works for any material. kind: 'particle' | 'floor' | 'none'. Runs on demand (e.g. on a click).
+   */
+  async pick(
+    origin: [number, number, number],
+    dir: [number, number, number],
+    maxDist = 1500,
+  ): Promise<{ kind: 'particle' | 'floor' | 'none'; point: [number, number, number] }> {
+    this.device.queue.writeBuffer(this.rayBuf, 0, new Float32Array([...origin, maxDist, ...dir, 0]));
+    const staging = this.device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass({ label: 'pick' });
+    pass.setPipeline(this.pPick);
+    pass.setBindGroup(0, this.bgPick);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    enc.copyBufferToBuffer(this.pickOut, 0, staging, 0, 16);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const r = new Float32Array(staging.getMappedRange().slice(0));
+    staging.destroy();
+    return { kind: r[3] === 1 ? 'particle' : r[3] === 2 ? 'floor' : 'none', point: [r[0], r[1], r[2]] };
+  }
+
+  /** True for worlds with bonded solids (castle): solid or mixed. */
+  get isDestructible(): boolean {
+    return this.settings.material === 'solid' || this.settings.material === 'mixed';
+  }
+
+  /** Buffers describing the particle grid from the last sort (the crowd reads them for hit tests). */
+  get gridBuffers() {
+    return { params: this.params, offsets: this.offsets, sortedPos: this.sortedPos, sortedVel: this.sortedVel };
+  }
+
+  /** Footprint of the current structure (lattice cells, end exclusive); null if there is none. */
+  castleBounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
+  /** Dimensions of the current castle (see structures.ts), null outside solid worlds. */
+  castleLayout: import('./structures').Voxels['layout'] | null = null;
+
+  /** Remove all particles (used by model/animation preview scenes that only show crowds). */
+  clearParticles() {
+    this.count = 0;
+    this.solidCount = 0;
+    this.nSolidMixed = 0;
+    this.castleBounds = null;
+    this.castleLayout = null;
+  }
+
+  /** Detonate a charge: severs bonds within `radius` and throws a shock out to 1.5x radius. Runs next frame. */
+  explode(x: number, y: number, z: number, radius: number, impulse = 80) {
+    this.device.queue.writeBuffer(this.blastBuf, 0, new Float32Array([x, y, z, radius, impulse, 0, 0, 0]));
+    this.blastPending = true;
+  }
+
+  private constructor(
+    private device: GPUDevice,
+    readonly maxGrid: [number, number, number],
+    readonly capacity: number,
+    material: Material,
+  ) {
+    this.settings = settingsFor(material);
+    this.grid = maxGrid;
+    const maxCells = maxGrid[0] * maxGrid[1] * maxGrid[2];
+    this.numCells = maxCells;
+    const S = GPUBufferUsage.STORAGE;
+    const mk = (size: number, extra = 0, label = '') =>
+      device.createBuffer({ size, usage: S | extra, label });
+    const vec4s = capacity * 16;
+    this.pos = mk(vec4s, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'pos');
+    this.vel = mk(vec4s, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'vel');
+    this.sortedPos = mk(vec4s, GPUBufferUsage.COPY_SRC, 'sortedPos');
+    this.sortedPosB = mk(vec4s, 0, 'sortedPosB');
+    this.sortedVel = mk(vec4s, GPUBufferUsage.COPY_SRC, 'sortedVel');
+    this.lambda = mk(capacity * 4, 0, 'lambda');
+    this.xsphAcc = mk(vec4s, 0, 'xsphAcc');
+    this.idMap = mk(capacity * 4, 0, 'idMap');
+    this.sleepBuf = mk(Math.min(capacity, BOND_MAX_PARTICLES) * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'sleep');
+    this.rayBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'ray' });
+    this.pickOut = mk(16, GPUBufferUsage.COPY_SRC, 'pickOut');
+    this.meterOut = mk(16, GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, 'meterOut');
+    this.meterInfo = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meterInfo' });
+    this.blastBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'blast' });
+    this.bonds = mk(Math.min(capacity, BOND_MAX_PARTICLES) * BOND_SLOTS * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'bonds');
+    this.cellRank = mk(capacity * 8, 0, 'cellRank');
+    this.counts = mk(maxCells * 4, GPUBufferUsage.COPY_DST, 'counts');
+    this.offsets = mk(maxCells * 4, GPUBufferUsage.COPY_DST, 'offsets'); // COPY_DST: the sparse grid clears its key table here
+    this.blockSums = mk(Math.ceil(maxCells / SCAN_WG) * 4, 0, 'blockSums');
+    this.params = device.createBuffer({
+      size: PARAM_BYTES,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      label: 'params',
+    });
+  }
+
+  static async create(
+    device: GPUDevice,
+    grid: [number, number, number],
+    capacity: number,
+    material: Material = 'grains',
+  ) {
+    const w = new ParticleWorld(device, grid, capacity, material);
+    await w.buildPipelines();
+    return w;
+  }
+
+  /** Switch solver. Call reset() afterwards (spawn spacing and defaults differ). */
+  /**
+   * Grid mode (Params.wrap.x in common.wgsl): 0 = walled box (water, grains, flood), 1 = torus (hash = coordinates wrapped
+   * modulo the grid dims; ?grid=torus), 2 = SPARSE (default for solid worlds): a hash table of occupied 4-cell bricks whose
+   * size follows the particle count, not the world. Both unbounded modes let debris fly anywhere.
+   */
+  get gridMode(): 0 | 1 | 2 {
+    if (this.settings.material !== 'solid') return 0;
+    return params.get('grid') === 'torus' ? 1 : 2;
+  }
+  get unbounded(): boolean { return this.gridMode !== 0; }
+  /** Regions of the sparse grid table (power of two, ~N/32); each region = 64 sub-cells (4x4x4 cells). */
+  private sparseSlots = 1024;
+
+  setMaterial(material: Material) {
+    this.settings = settingsFor(material);
+  }
+
+  private async buildPipelines() {
+    const mkPipe = (
+      code: string,
+      entryPoint: string,
+      label: string,
+      opts: { pbf?: boolean; constants?: Record<string, number> } = {},
+    ) =>
+      this.device.createComputePipelineAsync({
+        label,
+        layout: 'auto',
+        compute: {
+          module: this.device.createShaderModule({
+            label,
+            code: (commonWgsl + '\n' + boatWgsl + '\n' + (opts.pbf ? pbfCommonWgsl + '\n' : '') + code).replaceAll(
+              '@workgroup_size(64)',
+              `@workgroup_size(${WG})`,
+            ),
+          }),
+          entryPoint,
+          constants: { ...opts.constants, ...(params.get('noboat') === '1' ? { BOAT_ENABLED: 0 } : {}) },
+        },
+      });
+    [
+      this.pCount, this.pScanBlocks, this.pScanSums, this.pScanAdd, this.pScatter, this.pScatterPbf,
+      this.pScatterSolid, this.pScatterMixed, this.pSim, this.pSimSolid, this.pSimMixed, this.pPredict, this.pLambda, this.pDelta,
+      this.pDeltaLast, this.pFinal,
+    ] = await Promise.all([
+      mkPipe(countWgsl, 'main', 'count'),
+      mkPipe(scanWgsl, 'scanBlocks', 'scanBlocks'),
+      mkPipe(scanSumsWgsl, 'main', 'scanSums'),
+      mkPipe(scanAddWgsl, 'main', 'scanAdd'),
+      mkPipe(scatterWgsl, 'main', 'scatter'),
+      mkPipe(scatterWgsl, 'main', 'scatterPbf', { constants: { PBF: 1 } }),
+      mkPipe(scatterWgsl, 'main', 'scatterSolid', { constants: { IDMAP: 1 } }),
+      mkPipe(scatterWgsl, 'main', 'scatterMixed', { constants: { PBF: 1, IDMAP: 1, MIXED: 1 } }),
+      mkPipe(neighboursWgsl + '\n' + simWgsl, 'main', 'sim'),
+      mkPipe(neighboursWgsl + '\n' + simWgsl, 'main', 'simSolid', { constants: { BONDS: 1, SLEEP: params.get('sleep') === '0' ? 0 : 1 } }),
+      mkPipe(neighboursWgsl + '\n' + simWgsl, 'main', 'simMixed', { constants: { BONDS: 1, MIXED: 1 } }),
+      mkPipe(pbfPredictWgsl, 'main', 'pbfPredict'),
+      mkPipe(pbfLambdaWgsl, 'main', 'pbfLambda', { pbf: true }),
+      mkPipe(pbfDeltaWgsl, 'main', 'pbfDelta', { pbf: true }),
+      mkPipe(pbfDeltaWgsl, 'main', 'pbfDeltaLast', { pbf: true, constants: { LAST: 1 } }),
+      mkPipe(pbfFinalWgsl, 'main', 'pbfFinal', { pbf: true }),
+    ]);
+
+    const bg = (p: GPUComputePipeline, bufs: GPUBuffer[]) =>
+      this.device.createBindGroup({
+        layout: p.getBindGroupLayout(0),
+        entries: [this.params, ...bufs].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      });
+    const A = this.sortedPos;
+    const B = this.sortedPosB;
+    this.bgCount = bg(this.pCount, [this.pos, this.counts, this.cellRank, this.offsets]);
+    this.bgScanBlocks = bg(this.pScanBlocks, [this.counts, this.offsets, this.blockSums]);
+    this.bgScanSums = bg(this.pScanSums, [this.blockSums]);
+    this.bgScanAdd = bg(this.pScanAdd, [this.offsets, this.blockSums]);
+    const scatterBufs = [this.pos, this.vel, this.cellRank, this.offsets, A, this.sortedVel, this.idMap];
+    this.bgScatter = bg(this.pScatter, scatterBufs);
+    this.bgScatterPbf = bg(this.pScatterPbf, scatterBufs);
+    this.bgScatterSolid = bg(this.pScatterSolid, scatterBufs);
+    this.bgScatterMixed = bg(this.pScatterMixed, scatterBufs);
+    const simBufs = [A, this.sortedVel, this.offsets, this.pos, this.vel, this.bonds, this.idMap, this.sleepBuf];
+    this.bgSim = bg(this.pSim, simBufs);
+    this.bgSimSolid = bg(this.pSimSolid, simBufs);
+    this.bgSimMixed = bg(this.pSimMixed, simBufs);
+    this.pExplode = await mkPipe(explodeWgsl, 'main', 'explode');
+    this.rigid = new RigidChunks({
+      device: this.device, maxIds: Math.min(this.capacity, BOND_MAX_PARTICLES), wg: WG, params: this.params,
+      sortedPos: A, sortedVel: this.sortedVel, offsets: this.offsets, pos: this.pos, vel: this.vel,
+      idMap: this.idMap, bonds: this.bonds, sleepBuf: this.sleepBuf,
+    });
+    await this.rigid.build();
+    this.bgExplode = bg(this.pExplode, [this.blastBuf, this.pos, this.vel, this.bonds, this.rigid.bodies, this.rigid.acc]);
+    this.pMeter = await mkPipe(meterWgsl, 'main', 'meter');
+    // The meter has its own uniform and does not use the shared params (binding 0), so build its group by hand.
+    this.bgMeter = this.device.createBindGroup({
+      layout: this.pMeter.getBindGroupLayout(0),
+      entries: [this.bonds, this.meterOut, this.meterInfo].map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
+    });
+    this.pPick = await mkPipe(neighboursWgsl + '\n' + pickWgsl, 'main', 'pick');
+    this.bgPick = bg(this.pPick, [this.rayBuf, this.offsets, A, this.pickOut]);
+    this.bgPredict = bg(this.pPredict, [this.pos, this.vel]);
+    this.bgLambda = [A, B].map((cur) => bg(this.pLambda, [cur, this.offsets, this.lambda]));
+    const deltaBg = (p: GPUComputePipeline) => [
+      bg(p, [A, this.lambda, this.offsets, B, this.sortedVel, this.xsphAcc]),
+      bg(p, [B, this.lambda, this.offsets, A, this.sortedVel, this.xsphAcc]),
+    ];
+    this.bgDelta = deltaBg(this.pDelta);
+    this.bgDeltaLast = deltaBg(this.pDeltaLast);
+    this.bgFinal = [A, B].map((cur) =>
+      bg(this.pFinal, [cur, this.sortedVel, this.xsphAcc, this.pos, this.vel]),
+    );
+  }
+
+  /** Spawn the initial state for the current material (dam-break block, or a bonded castle for solids). */
+  reset(n: number) {
+    const m = this.settings.material;
+    this.rigid?.reset();
+    if (m === 'solid') this.resetSolid(n);
+    else if (m === 'mixed') this.resetMixed(n);
+    else this.resetFluid(n);
+    // Which particle ids use the solid-style path (renderer + water kernels read this).
+    if (m === 'water') this.solidCount = 0;
+    else if (m === 'mixed') this.solidCount = this.nSolidMixed;
+    else this.solidCount = this.count;
+  }
+
+  /** Number of solid particles in the current mixed world (ids below this are solid, the rest water). */
+  private nSolidMixed = 0;
+
+  /** A castle with a dry courtyard, standing in a pool of water (total ~n particles). */
+  private resetMixed(n: number) {
+    this.resetSolid(n, true);
+  }
+
+  /**
+   * Build a bonded castle of ~n voxels: one particle per lattice cell, tied to its lattice neighbours.
+   * With withWater, n is the TOTAL: ~55% castle, the rest water filling the ground around it.
+   */
+  private resetSolid(n: number, withWater = false) {
+    // Sparse grid: the grid dims only bound where the castle is BUILT (the simulation is unbounded), so big castles get a bigger site.
+    const big = this.gridMode === 2 && !withWater && n > 260_000 && this.maxGrid[0] >= 192;
+    this.grid = big ? [192, 96, 192] : this.maxGrid[0] >= 128 ? [128, 64, 128] : this.maxGrid;
+    this.numCells = this.grid[0] * this.grid[1] * this.grid[2];
+    // Soft-body scenes: crash (truck vs barrier) and model (any registered unit voxelised into a deformable body: ?unit=legionary&scale=3).
+    const isDrop = params.get('scene') === 'model' && !withWater;
+    const isCrash = (params.get('scene') === 'crash' || isDrop) && !withWater;
+    const dropUnit = UNITS.find((u) => u.id === (params.get('unit') ?? 'legionary')) ?? UNITS[0];
+    const crashVox = isDrop ? modelScene(dropUnit.model, Number(params.get('scale')) || 4) : isCrash ? crashScene(params.get('hand') === '1') : null;
+    this.dropInfo = isDrop && crashVox && 'origin' in crashVox ? { def: dropUnit.model, scale: Number(params.get('scale')) || 4, origin: (crashVox as { origin: [number, number, number] }).origin } : null;
+    const vox = crashVox ?? castle(withWater ? Math.round(n * 0.55) : n, this.grid, Math.min(this.capacity, BOND_MAX_PARTICLES));
+    const count = vox.count; // solid particles
+    this.plasticYield = isCrash ? Number(params.get('yield')) || 0.04 : 0;
+    this.vehicleStart = crashVox ? crashVox.barrier : 0;
+    this.wheelStart = crashVox ? crashVox.barrier + crashVox.body : 0;
+    this.crash = crashVox ? crashVox.vehicle : null;
+    this.crashVox = crashVox;
+    if (isCrash) {
+      if (params.has('fric')) this.settings.friction = Number(params.get('fric'));   // ground friction coefficient mu (default 0.75)
+      this.settings.breakStretch = Number(params.get('bs')) || 1.7;  // measured against the NOMINAL length (see sim.wgsl)
+    }
+    this.rigid.enabled = this.rigid.urlEnabled && !isCrash;
+    this.driveMode = isCrash && !isDrop && params.get('drive') === '1';
+    // Drive mode: every wheel is its own group, never bonded to the chassis (they are joined by suspension instead).
+    let groupOf: Int16Array | null = null;
+    if (crashVox && isDrop) {
+      groupOf = new Int16Array(count);                      // the plinth never bonds to the model standing on it
+      for (let i = 0; i < crashVox.barrier; i++) groupOf[i] = 1;
+      this.pendingWheels = null;
+    } else if (crashVox && this.driveMode) {
+      groupOf = new Int16Array(count);
+      crashVox.wheelSpecs.forEach((ws, gi) => { for (const id of ws.ids) groupOf![id] = gi + 1; });
+      this.pendingWheels = crashVox.wheelSpecs;
+    } else {
+      this.pendingWheels = null;
+    }
+    if (!withWater && this.gridMode === 2) {
+      // Sparse grid: table sized by particle count (regions ~ N/32), independent of the world.
+      let regions = 256;
+      while (regions < count / 32) regions *= 2;
+      this.sparseSlots = regions;
+      this.numCells = regions * 64;
+    }
+    let total = count;
+
+    const index = new Map<number, number>();
+    for (let i = 0; i < count; i++) index.set((vox.x[i] * 256 + vox.y[i]) * 256 + vox.z[i], i);
+
+    // Water: whole lattice layers from the floor up, skipping the castle and its courtyard.
+    const water: number[] = [];
+    if (withWater) {
+      const want = Math.min(n, this.capacity) - count;
+      const [gx, , gz] = this.grid;
+      const inn = vox.inner;
+      for (let y = 0; y < this.grid[1] - 2 && water.length / 3 < want; y++) {
+        for (let x = 0; x < gx; x++) {
+          for (let z = 0; z < gz; z++) {
+            if (index.has((x * 256 + y) * 256 + z)) continue;
+            if (x >= inn.x0 && x < inn.x1 && z >= inn.z0 && z < inn.z1) continue;
+            water.push(x, y, z);
+          }
+        }
+      }
+      total = Math.min(this.capacity, count + water.length / 3);
+    }
+    this.count = total;
+    this.nSolidMixed = withWater ? count : 0;
+
+    const data = new Float32Array(total * 4);
+    const ids = new Uint32Array(data.buffer);
+    const bonds = new Uint32Array(count * BOND_SLOTS).fill(BOND_NONE);
+    for (let k = 0; k < total - count; k++) {
+      const i = count + k;
+      data[i * 4] = water[k * 3] + 0.5;
+      data[i * 4 + 1] = water[k * 3 + 1] + 0.5;
+      data[i * 4 + 2] = water[k * 3 + 2] + 0.5;
+      ids[i * 4 + 3] = i;
+    }
+    let nBonds = 0;
+    for (let i = 0; i < count; i++) {
+      const x = vox.x[i], y = vox.y[i], z = vox.z[i];
+      data[i * 4] = x + 0.5;
+      data[i * 4 + 1] = y + 0.5;
+      data[i * 4 + 2] = z + 0.5;
+      ids[i * 4 + 3] = i; // permanent id, stored as raw bits in pos.w
+      for (let k = 0; k < BOND_SLOTS; k++) {
+        const o = BOND_OFFSETS[k];
+        const j = index.get(((x + o[0]) * 256 + (y + o[1])) * 256 + (z + o[2]));
+        if (j !== undefined && (!groupOf || groupOf[i] === groupOf[j])) { bonds[i * BOND_SLOTS + k] = j; nBonds++; }
+      }
+    }
+    this.initialBonds = nBonds / 2; // every bond is stored at both ends
+
+    // Charge positions at the base of the structure: four corner towers, then four wall centres.
+    let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+    for (let i = 0; i < count; i++) {
+      minX = Math.min(minX, vox.x[i]); maxX = Math.max(maxX, vox.x[i]);
+      minZ = Math.min(minZ, vox.z[i]); maxZ = Math.max(maxZ, vox.z[i]);
+    }
+    const mx = (minX + maxX) / 2, mz = (minZ + maxZ) / 2;
+    this.castleLayout = isCrash ? null : vox.layout;
+    this.castleVox = isCrash || withWater ? null : { x: vox.x, y: vox.y, z: vox.z, count: vox.count };
+    this.castleBounds = { minX, maxX: maxX + 1, minZ, maxZ: maxZ + 1 };
+    this.blastSpots = [
+      [minX + 4, 3, minZ + 4], [maxX - 4, 3, minZ + 4], [maxX - 4, 3, maxZ - 4], [minX + 4, 3, maxZ - 4],
+      [mx, 3, minZ + 2], [maxX - 2, 3, mz], [mx, 3, maxZ - 2], [minX + 2, 3, mz],
+    ];
+    this.device.queue.writeBuffer(this.pos, 0, data);
+    const vel0 = new Float32Array(total * 4);
+    if (crashVox) {                                              // launch the truck at the barrier
+      const speed = params.has('cv') ? Number(params.get('cv')) : this.driveMode || isDrop ? 0 : 55;   // drive mode starts at rest
+      for (let i = crashVox.barrier; i < count; i++) vel0[i * 4 + 2] = speed;
+    }
+    this.device.queue.writeBuffer(this.vel, 0, vel0);
+    this.device.queue.writeBuffer(this.bonds, 0, bonds);
+    // Pure solid world: the castle starts asleep (rigid, no sag). Mixed worlds keep everything awake (buoyancy).
+    const sleep0 = new Uint32Array(count).fill(withWater ? 0 : SLEEP_FRAMES);
+    if (crashVox && !isDrop) sleep0.fill(0, crashVox.barrier);    // the barrier starts asleep (static); the truck is awake (a dropped model starts asleep too: a statue until hit)
+    this.device.queue.writeBuffer(this.sleepBuf, 0, sleep0);
+  }
+
+  /**
+   * Read back bond statistics (debug/validation; slow). `alive` bonds are counted per particle end,
+   * so alive/2 is the number of intact bonds.
+   */
+  /** Look for detached chunks and promote them to rigid bodies (call a few times a second in solid worlds). */
+  async promoteChunks() {
+    if (this.settings.material !== 'solid') return null;
+    return this.rigid.scan(this.count, this.count);
+  }
+
+  /** Prepare an EMPTY unbounded solid world for runtime spawning (`addBody`): sizes the sparse grid for up to `maxParticles`. */
+  initEmptySolid(maxParticles: number) {
+    this.clearParticles();
+    this.rigid.reset();
+    this.rigid.enabled = false;
+    this.plasticYield = 0;
+    this.vehicleStart = 0;
+    this.wheelStart = 0;
+    this.crashVox = null;
+    this.castleVox = null;
+    this.initialBonds = 0;
+    this.pendingBodies = [];
+    let regions = 256;
+    while (regions < maxParticles / 32) regions *= 2;
+    this.sparseSlots = regions;
+    this.numCells = regions * 64;
+  }
+
+  /**
+   * Append a bonded body (integer lattice cells, any coordinates) to the running world: positions, bonds between neighbouring
+   * cells, sleep state and initial velocity are uploaded and the particle count grows. Returns the new particle ids
+   * (first .. first + count - 1), or null when the world is full. Combine with `queuePromotion` to make it a rigid body.
+   */
+  addBody(
+    vox: { x: Int32Array; y: Int32Array; z: Int32Array; count: number },
+    opts: { asleep?: boolean; vel?: (x: number, y: number, z: number) => [number, number, number] } = {},
+  ): { first: number; count: number } | null {
+    const n = vox.count;
+    const first = this.count;
+    if (n === 0 || first + n > Math.min(this.capacity, BOND_MAX_PARTICLES)) return null;
+    const data = new Float32Array(n * 4);
+    const ids = new Uint32Array(data.buffer);
+    const vel = new Float32Array(n * 4);
+    const key = (x: number, y: number, z: number) => ((x + 4096) * 8192 + (y + 4096)) * 8192 + (z + 4096);
+    const index = new Map<number, number>();
+    for (let i = 0; i < n; i++) {
+      data[i * 4] = vox.x[i] + 0.5; data[i * 4 + 1] = vox.y[i] + 0.5; data[i * 4 + 2] = vox.z[i] + 0.5;
+      ids[i * 4 + 3] = first + i;
+      index.set(key(vox.x[i], vox.y[i], vox.z[i]), i);
+      if (opts.vel) { const v = opts.vel(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]); vel[i * 4] = v[0]; vel[i * 4 + 1] = v[1]; vel[i * 4 + 2] = v[2]; }
+    }
+    const bonds = new Uint32Array(n * BOND_SLOTS).fill(BOND_NONE);
+    let nBonds = 0;
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < BOND_SLOTS; k++) {
+        const o = BOND_OFFSETS[k];
+        const j = index.get(key(vox.x[i] + o[0], vox.y[i] + o[1], vox.z[i] + o[2]));
+        if (j !== undefined) { bonds[i * BOND_SLOTS + k] = first + j; nBonds++; }
+      }
+    }
+    const q = this.device.queue;
+    q.writeBuffer(this.pos, first * 16, data);
+    q.writeBuffer(this.vel, first * 16, vel);
+    q.writeBuffer(this.bonds, first * BOND_SLOTS * 4, bonds);
+    q.writeBuffer(this.sleepBuf, first * 4, new Uint32Array(n).fill(opts.asleep ? SLEEP_FRAMES : 0));
+    this.count += n;
+    this.solidCount = this.count;
+    this.initialBonds += nBonds / 2;
+    return { first, count: n };
+  }
+
+  /**
+   * Turn groups of particles (already added with `addBody`) into rigid bodies at the start of the next frame (the id map must
+   * be rebuilt first). Returns the first body index; group i becomes body `base + i`.
+   */
+  queuePromotion(groups: { ids: number[]; center: [number, number, number] }[], grip = 1): number {
+    const base = this.rigid.allocBodies(groups.length);
+    this.pendingBodies.push({ groups, grip, base });
+    return base;
+  }
+  private pendingBodies: { groups: { ids: number[]; center: [number, number, number] }[]; grip: number; base: number }[] = [];
+
+  /** Number of solid particles currently asleep (debug; slow readback). */
+  async sleepCount(): Promise<number> {
+    const nSolid = this.settings.material === 'mixed' ? this.nSolidMixed : this.count;
+    const bytes = nSolid * 4;
+    const rb = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.sleepBuf, 0, rb, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const s = new Uint32Array(rb.getMappedRange().slice(0));
+    rb.destroy();
+    let n = 0;
+    for (let i = 0; i < nSolid; i++) if (s[i] >= SLEEP_FRAMES) n++;
+    return n;
+  }
+
+  async solidStats(): Promise<{ bondsInitial: number; bondsAlive: number; brokenPct: number; freeParticles: number; maxY: number; particles: number }> {
+    const nSolid = this.settings.material === 'mixed' ? this.nSolidMixed : this.count;
+    const bytes = nSolid * BOND_SLOTS * 4;
+    const rb = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.bonds, 0, rb, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const b = new Uint32Array(rb.getMappedRange().slice(0));
+    rb.destroy();
+    let ends = 0;
+    let free = 0;
+    for (let i = 0; i < nSolid; i++) {
+      let a = 0;
+      for (let k = 0; k < BOND_SLOTS; k++) if (b[i * BOND_SLOTS + k] !== BOND_NONE) a++;
+      ends += a;
+      if (a === 0) free++;
+    }
+    const { pos } = await this.readback();
+    let maxY = 0;
+    for (let i = 0; i < nSolid; i++) maxY = Math.max(maxY, pos[i * 4 + 1]);
+    const alive = ends / 2;
+    return {
+      bondsInitial: this.initialBonds, bondsAlive: alive,
+      brokenPct: +(100 * (1 - alive / Math.max(1, this.initialBonds))).toFixed(2),
+      freeParticles: free, maxY: +maxY.toFixed(2), particles: nSolid,
+    };
+  }
+
+  /** Fill a dam-break block of `n` particles and zero velocities. */
+  private resetFluid(n: number) {
+    n = Math.min(n, this.capacity);
+    this.count = n;
+    // Water must start at its rest spacing (1 cell); grains are spawned slightly overlapped.
+    const spacing = this.settings.material === 'water' ? 1.0 : 0.95;
+    this.grid = this.gridFor(n, spacing);
+    this.numCells = this.grid[0] * this.grid[1] * this.grid[2];
+    const [gx, , gz] = this.grid;
+    const footZ = gz - 2;
+    const volume = n * spacing ** 3;
+    const targetH = 40;
+    const width = Math.min(gx - 2, Math.max(8, volume / (footZ * targetH)));
+    const nx = Math.max(1, Math.floor(width / spacing));
+    const nz = Math.max(1, Math.floor(footZ / spacing));
+    const data = new Float32Array(n * 4);
+    const ids = new Uint32Array(data.buffer);
+    let seed = 1337;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296 - 0.5) * 0.04;
+    for (let i = 0; i < n; i++) {
+      const ix = i % nx;
+      const iz = Math.floor(i / nx) % nz;
+      const iy = Math.floor(i / (nx * nz));
+      data[i * 4] = 1 + (ix + 0.5) * spacing + rnd();
+      data[i * 4 + 1] = 1 + (iy + 0.5) * spacing + rnd();
+      data[i * 4 + 2] = 1 + (iz + 0.5) * spacing + rnd();
+      ids[i * 4 + 3] = i; // permanent id (used by bonded solids)
+    }
+    this.device.queue.writeBuffer(this.pos, 0, data);
+    this.device.queue.writeBuffer(this.vel, 0, new Float32Array(n * 4));
+  }
+
+  /** Upload per-frame uniforms. Call once before encodeFrame. */
+  writeParams(
+    dt: number,
+    sphere: [number, number, number, number],
+    sphereVel: [number, number, number],
+    boat?: BoatState & { velocity: [number, number, number] },
+  ) {
+    const s = this.settings;
+    const u = new Uint32Array(this.paramData);
+    const f = new Float32Array(this.paramData);
+    u[0] = this.grid[0];
+    u[1] = this.grid[1];
+    u[2] = this.grid[2];
+    u[3] = this.count;
+    f.set([dt, s.gravity, s.stiffness, s.damping], 4);
+    f.set([s.viscosity, s.restitution, s.friction, s.maxSpeed], 8);
+    f.set(sphere, 12);
+    f.set([...sphereVel, 0], 16);
+    f.set([this.restDensity, s.relaxation, s.tensileK, s.xsph], 20);
+    const on = boat?.enabled === true;
+    f.set(on ? [boat.x, boat.y, boat.z, boat.yaw] : [0, 0, 0, 0], 24);
+    f.set(on ? boat.dim : [0, 0, 0, 0], 28); // dim.x <= 0 disables the boat in the shaders
+    f.set(on ? [...boat.velocity, 0] : [0, 0, 0, 0], 32);
+    f.set([s.bondK, s.bondDamp, s.breakStretch, s.waterDrag], 36);
+    f.set([this.solidCount, s.solidDensity, this.plasticYield, 0], 40);
+    u[44] = this.gridMode;
+    u[45] = this.rigid.active ? this.rigid.bodyHigh : 0;
+    u[46] = this.sparseSlots - 1;
+    u[47] = this.sparseSlots * 64;
+    this.device.queue.writeBuffer(this.params, 0, this.paramData);
+  }
+
+  /**
+   * Encode all substeps for one frame. Timer slots: `sortSlot` and `simSlot` are
+   * attached to the first substep only (multiply by substeps for frame cost).
+   */
+  encodeFrame(
+    encoder: GPUCommandEncoder,
+    timer?: GpuTimer,
+    sortSlot = 0,
+    simSlot = 1,
+    mode: 'all' | 'sort' | 'sim' = 'all',
+  ) {
+    const groups = Math.ceil(this.count / WG);
+    const cellGroups = Math.ceil(this.numCells / SCAN_WG);
+    if (this.pendingBodies.length > 0) {
+      // Runtime bodies: sort once so the id map knows the new particles, bring pos / vel into that order, then promote.
+      const list = this.pendingBodies;
+      this.pendingBodies = [];
+      const e1 = this.device.createCommandEncoder({ label: 'bodyInit' });
+      this.encodeSort(e1, undefined, -1, groups, cellGroups);
+      e1.copyBufferToBuffer(this.sortedPos, 0, this.pos, 0, this.count * 16);
+      e1.copyBufferToBuffer(this.sortedVel, 0, this.vel, 0, this.count * 16);
+      this.device.queue.submit([e1.finish()]);
+      for (const b of list) this.rigid.promoteGroups(b.groups, b.grip, b.base);
+    }
+    if (this.pendingWheels) {
+      // First frame of a drive scene: sort once so the id map is valid, then turn the wheel discs into rigid bodies.
+      const specs = this.pendingWheels;
+      this.pendingWheels = null;
+      const e0 = this.device.createCommandEncoder({ label: 'wheelInit' });
+      this.encodeSort(e0, undefined, -1, groups, cellGroups);
+      // pos / vel are still in spawn order while idMap now refers to the sorted order: make them agree (solid sort copies vel as is).
+      e0.copyBufferToBuffer(this.sortedPos, 0, this.pos, 0, this.count * 16);
+      e0.copyBufferToBuffer(this.sortedVel, 0, this.vel, 0, this.count * 16);
+      this.device.queue.submit([e0.finish()]);
+      this.rigid.promoteGroups(specs.map((s) => ({ ids: s.ids, center: s.center })), Number(params.get('grip')) || 120);
+      this.rigid.setWheels(specs.map((s, i) => ({ body: i, anchors: s.anchors, rest: s.rest })));
+    }
+    if (this.blastPending && this.isDestructible) {
+      this.blastPending = false;
+      const p = encoder.beginComputePass({ label: 'explode' });
+      p.setPipeline(this.pExplode);
+      p.setBindGroup(0, this.bgExplode);
+      p.dispatchWorkgroups(groups);
+      p.end();
+    }
+    for (let s = 0; s < this.settings.substeps; s++) {
+      if (mode !== 'sim') this.encodeSort(encoder, timer, s === 0 ? sortSlot : -1, groups, cellGroups);
+      if (mode !== 'sort') this.encodeSim(encoder, timer, s === 0 ? simSlot : -1, groups);
+    }
+  }
+
+  private encodeSim(encoder: GPUCommandEncoder, timer: GpuTimer | undefined, slot: number, groups: number) {
+    const pass = encoder.beginComputePass({
+      label: 'sim',
+      timestampWrites: slot >= 0 ? timer?.writes(slot) : undefined,
+    });
+    const mat = this.settings.material;
+    if (mat === 'water' || mat === 'mixed') {
+      if (mat === 'mixed') {
+        // Solids: explicit bonded solver (water neighbours only give buoyancy + drag).
+        pass.setPipeline(this.pSimMixed);
+        pass.setBindGroup(0, this.bgSimMixed);
+        pass.dispatchWorkgroups(groups);
+      }
+      // Jacobi iterations ping-pong sortedPos <-> sortedPosB; `cur` is the latest iterate.
+      // The last delta pass also gathers the XSPH viscosity sum (no extra neighbour pass).
+      const iters = this.settings.iterations;
+      let cur = 0;
+      for (let it = 0; it < iters; it++) {
+        const last = it === iters - 1;
+        pass.setPipeline(this.pLambda);
+        pass.setBindGroup(0, this.bgLambda[cur]);
+        pass.dispatchWorkgroups(groups);
+        pass.setPipeline(last ? this.pDeltaLast : this.pDelta);
+        pass.setBindGroup(0, (last ? this.bgDeltaLast : this.bgDelta)[cur]);
+        pass.dispatchWorkgroups(groups);
+        cur ^= 1;
+      }
+      pass.setPipeline(this.pFinal);
+      pass.setBindGroup(0, this.bgFinal[cur]);
+      pass.dispatchWorkgroups(groups);
+    } else {
+      const solid = this.settings.material === 'solid';
+      pass.setPipeline(solid ? this.pSimSolid : this.pSim);
+      pass.setBindGroup(0, solid ? this.bgSimSolid : this.bgSim);
+      pass.dispatchWorkgroups(groups);
+      if (solid && this.rigid.active) this.rigid.encode(pass, groups);
+    }
+    pass.end();
+  }
+
+  private encodeSort(
+    encoder: GPUCommandEncoder,
+    timer: GpuTimer | undefined,
+    slot: number,
+    groups: number,
+    cellGroups: number,
+  ) {
+    const mat = this.settings.material;
+    const water = mat === 'water' || mat === 'mixed'; // runs the PBF predict step
+    encoder.clearBuffer(this.counts, 0, this.numCells * 4); // active domain only
+    if (this.gridMode === 2) encoder.clearBuffer(this.offsets, this.numCells * 4, this.sparseSlots * 4); // hash table keys
+
+    const sort = encoder.beginComputePass({
+      label: 'sort',
+      timestampWrites: slot >= 0 ? timer?.writes(slot) : undefined,
+    });
+    if (water) {
+      // Gravity + prediction first, so the grid is built from predicted positions x*.
+      sort.setPipeline(this.pPredict);
+      sort.setBindGroup(0, this.bgPredict);
+      sort.dispatchWorkgroups(groups);
+    }
+    sort.setPipeline(this.pCount);
+    sort.setBindGroup(0, this.bgCount);
+    sort.dispatchWorkgroups(groups);
+    sort.setPipeline(this.pScanBlocks);
+    sort.setBindGroup(0, this.bgScanBlocks);
+    sort.dispatchWorkgroups(cellGroups);
+    sort.setPipeline(this.pScanSums);
+    sort.setBindGroup(0, this.bgScanSums);
+    sort.dispatchWorkgroups(1);
+    sort.setPipeline(this.pScanAdd);
+    sort.setBindGroup(0, this.bgScanAdd);
+    sort.dispatchWorkgroups(cellGroups);
+    const mixed = mat === 'mixed';
+    const solid = mat === 'solid';
+    sort.setPipeline(mixed ? this.pScatterMixed : water ? this.pScatterPbf : solid ? this.pScatterSolid : this.pScatter);
+    sort.setBindGroup(0, mixed ? this.bgScatterMixed : water ? this.bgScatterPbf : solid ? this.bgScatterSolid : this.bgScatter);
+    sort.dispatchWorkgroups(groups);
+    sort.end();
+  }
+
+  /**
+   * Profiling aid: one water substep with every kernel in its own timed pass.
+   * Slots: 0 predict, 1 count, 2 scan, 3 scatter, 4 lambda, 5 delta, 6 delta (last, +XSPH), 7 final.
+   */
+  encodeProfile(encoder: GPUCommandEncoder, timer: GpuTimer) {
+    const groups = Math.ceil(this.count / WG);
+    const cellGroups = Math.ceil(this.numCells / SCAN_WG);
+    encoder.clearBuffer(this.counts, 0, this.numCells * 4);
+    const run = (slot: number, fn: (p: GPUComputePassEncoder) => void) => {
+      const p = encoder.beginComputePass({ timestampWrites: timer.writes(slot) });
+      fn(p);
+      p.end();
+    };
+    const one = (p: GPUComputePassEncoder, pipe: GPUComputePipeline, bg: GPUBindGroup, n: number) => {
+      p.setPipeline(pipe);
+      p.setBindGroup(0, bg);
+      p.dispatchWorkgroups(n);
+    };
+    run(0, (p) => one(p, this.pPredict, this.bgPredict, groups));
+    run(1, (p) => one(p, this.pCount, this.bgCount, groups));
+    run(2, (p) => {
+      one(p, this.pScanBlocks, this.bgScanBlocks, cellGroups);
+      one(p, this.pScanSums, this.bgScanSums, 1);
+      one(p, this.pScanAdd, this.bgScanAdd, cellGroups);
+    });
+    run(3, (p) => one(p, this.pScatterPbf, this.bgScatterPbf, groups));
+    run(4, (p) => one(p, this.pLambda, this.bgLambda[0], groups));
+    run(5, (p) => one(p, this.pDelta, this.bgDelta[0], groups));
+    run(6, (p) => one(p, this.pDeltaLast, this.bgDeltaLast[0], groups));
+    run(7, (p) => one(p, this.pFinal, this.bgFinal[1], groups));
+  }
+
+  /** Debug/validation: read back positions + velocities (slow, not for the hot path). */
+  async readback(): Promise<{ pos: Float32Array; vel: Float32Array }> {
+    const bytes = this.count * 16;
+    const mk = () =>
+      this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const rp = mk();
+    const rv = mk();
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.pos, 0, rp, 0, bytes);
+    enc.copyBufferToBuffer(this.vel, 0, rv, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await Promise.all([rp.mapAsync(GPUMapMode.READ), rv.mapAsync(GPUMapMode.READ)]);
+    const out = { pos: new Float32Array(rp.getMappedRange().slice(0)), vel: new Float32Array(rv.getMappedRange().slice(0)) };
+    rp.destroy();
+    rv.destroy();
+    return out;
+  }
+}

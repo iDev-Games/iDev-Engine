@@ -1,0 +1,74 @@
+import { lookAt, mul, normalize, ortho, type Vec3 } from '../core/math';
+
+/** Must equal SUN in shaders/fluid_common.wgsl (direction TOWARDS the sun, roughly unit length). */
+const SUN: Vec3 = [0.5, 0.69, 0.44];
+
+/**
+ * Sun shadow map: one depth texture rendered from the sun, sampled by every receiver (terrain, masonry, soldiers...)
+ * through `sunVisibility()` in shaders/shadow.wgsl. Casters (solid cubes, crowds) draw depth-only into it each frame.
+ *
+ * Receivers bind it as GROUP 1 (uniform + depth texture + comparison sampler); casters bind the same uniform buffer
+ * as group 0 to read the light matrix. Use `bindGroup(pipeline)` to get the receiver group for a pipeline.
+ */
+export class ShadowMap {
+  readonly size: number;
+  readonly texture: GPUTexture;
+  readonly view: GPUTextureView;
+  readonly sampler: GPUSampler;
+  /** Uniform: lightViewProj (16 floats) + params (x = depth bias, y = 1/size, z = enabled, w = solid particle count). */
+  readonly uniform: GPUBuffer;
+  enabled = true;
+
+  private data = new Float32Array(20);
+  private groups = new Map<GPURenderPipeline, GPUBindGroup>();
+
+  constructor(private device: GPUDevice, size = 4096) {
+    this.size = size;
+    this.texture = device.createTexture({
+      label: 'sunShadow',
+      size: [size, size],
+      format: 'depth32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.view = this.texture.createView();
+    this.sampler = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+    this.uniform = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'shadowU' });
+  }
+
+  /** Fit the light's orthographic box around a sphere (centre, radius in world units) and upload it. */
+  update(center: Vec3, radius: number, solidCount: number) {
+    const l = normalize(SUN);
+    const eye: Vec3 = [center[0] + l[0] * radius * 1.8, center[1] + l[1] * radius * 1.8, center[2] + l[2] * radius * 1.8];
+    const { view } = lookAt(eye, center, [0, 1, 0]);
+    const proj = ortho(-radius, radius, -radius, radius, 0.1, radius * 3.8);
+    this.data.set(mul(proj, view), 0);
+    this.data.set([0.0006, 1 / this.size, this.enabled ? 1 : 0, solidCount], 16);
+    this.device.queue.writeBuffer(this.uniform, 0, this.data);
+  }
+
+  /** Begin the depth-only pass that casters draw into. */
+  begin(encoder: GPUCommandEncoder): GPURenderPassEncoder {
+    return encoder.beginRenderPass({
+      label: 'shadowMap',
+      colorAttachments: [],
+      depthStencilAttachment: { view: this.view, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+    });
+  }
+
+  /** Group-1 bind group for a receiver pipeline (cached per pipeline). */
+  bindGroup(pipeline: GPURenderPipeline): GPUBindGroup {
+    let g = this.groups.get(pipeline);
+    if (!g) {
+      g = this.device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(1),
+        entries: [
+          { binding: 0, resource: { buffer: this.uniform } },
+          { binding: 1, resource: this.view },
+          { binding: 2, resource: this.sampler },
+        ],
+      });
+      this.groups.set(pipeline, g);
+    }
+    return g;
+  }
+}

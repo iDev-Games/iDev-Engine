@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Docs - iDev Engine</title>
+  <meta name="description" content="Install and use iDev Engine: Engine, crowds, procedural models, GPU physics, active ragdolls, the demo runner and the headless AI loop." />
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="./">iDev <b>Engine</b></a>
+    <a class="link" href="examples.html">Examples</a>
+    <a class="link on" href="docs.html">Docs</a>
+    <a class="link" href="docs/AI_GUIDE.md">AI guide</a>
+    <a class="link" href="https://github.com/iDev-Games/iDev-Engine">GitHub</a>
+    <span class="sp"></span>
+    <a class="btn primary" href="app.html">Live demo</a>
+  </div>
+</nav>
+
+<div class="wrap doc">
+  <aside>
+    <a href="#install">Install</a>
+    <a href="#quickstart">Quickstart</a>
+    <a href="#engine">The Engine object</a>
+    <a href="#crowds">Crowds</a>
+    <a href="#ragdoll">Ragdolls</a>
+    <a href="#modelling">Procedural models</a>
+    <a href="#physics">Physics world</a>
+    <a href="#demos">Demo runner</a>
+    <a href="#ai">Working with AI</a>
+    <a href="#examples">Example source</a>
+    <a href="#trouble">Troubleshooting</a>
+  </aside>
+
+  <main>
+    <h1>Documentation</h1>
+    <p class="note">v0.1 preview. The API will change before 1.0. The complete, always-current reference for assistants and humans is the <a href="docs/AI_GUIDE.md">AI guide</a>.</p>
+
+    <h2 id="install">Install</h2>
+<pre><code>npm i idev-engine
+npm i -D typescript @webgpu/types      # types for the GPU objects in the API</code></pre>
+    <p>The package is a single ES module with no runtime dependencies. Add <code>"types": ["@webgpu/types"]</code> to your <code>tsconfig.json</code>. You need a WebGPU browser (recent Chrome or Edge, Safari 26+) and a page served over https or <code>http://localhost</code>.</p>
+
+    <h2 id="quickstart">Quickstart</h2>
+<pre><code>&lt;canvas id="c" style="width:100vw;height:100vh;display:block"&gt;&lt;/canvas&gt;
+&lt;script type="module"&gt;
+  import { Engine, STATE } from 'idev-engine';
+
+  const engine = await Engine.create(document.getElementById('c'));
+  const legion = await engine.addCrowd('legionary', 2000);
+  legion.spawn([{ x: 64, z: 0, heading: 0, team: 0, state: STATE.march, tx: 64, tz: 120 }]);
+  engine.camera.target = [64, 2, 40];
+  engine.start();
+&lt;/script&gt;</code></pre>
+    <p>With Vite: <code>npm create vite@latest</code>, pick vanilla-ts, install <code>idev-engine</code> and put the code above in <code>main.ts</code>.</p>
+
+    <h2 id="engine">The Engine object</h2>
+    <p><code>Engine.create(canvas, options?)</code> requests a GPU, configures the canvas and builds a physics world, the PBR renderer and an orbit camera. It throws a readable error if WebGPU is missing.</p>
+    <table>
+      <tr><th>Member</th><th>What it is</th></tr>
+      <tr><td>engine.addCrowd(unit, capacity)</td><td>Create a <code>Crowd</code> of a built-in unit id (<code>footman</code>, <code>rifleman</code>, <code>archer</code>, <code>legionary</code>) or your own <code>UnitSpec</code>.</td></tr>
+      <tr><td>engine.onFrame(cb)</td><td>Call <code>cb(dt, time)</code> every frame before drawing. Returns an unsubscribe function.</td></tr>
+      <tr><td>engine.start() / stop()</td><td>Run or halt the loop. Physics ticks at a fixed 60 Hz; <code>engine.paused</code> freezes it.</td></tr>
+      <tr><td>engine.camera</td><td>Orbit camera: <code>target</code>, <code>distance</code>, <code>yaw</code>, <code>pitch</code>. Drag to orbit, wheel to zoom.</td></tr>
+      <tr><td>engine.world</td><td>The GPU <code>ParticleWorld</code> (destructible solids, grains, water).</td></tr>
+      <tr><td>engine.fluid</td><td>The renderer: <code>shadowFocus</code> (what the sun shadow covers), <code>softMeshes</code>, <code>crowds</code>.</td></tr>
+      <tr><td>engine.device</td><td>The raw <code>GPUDevice</code>, for your own passes.</td></tr>
+    </table>
+    <p>Options: <code>grid</code> (domain size in cells, 1 cell = 0.5 m), <code>maxParticles</code>, <code>material</code> (<code>'solid' | 'grains' | 'water' | 'mixed'</code>), <code>tick</code>.</p>
+
+    <h2 id="crowds">Crowds</h2>
+    <p>A <code>Crowd</code> is thousands of skinned, animated soldiers drawn with instancing, GPU frustum culling and two levels of detail. Each soldier gets a deterministic variation (height, colours, equipment). Spawn them with <code>crowd.spawn(SoldierInit[])</code>: position <code>x, z</code> (and <code>y</code> for a wall top), <code>heading</code>, <code>team</code>, <code>state</code> (<code>STATE.march | fight | dead | preview | hold</code>), a march target <code>tx, tz</code>, <code>clip</code> (<code>CLIP.idle | walk | run | attack | die</code>) and <code>speedMul</code>. Debris from the physics world can kill soldiers it hits.</p>
+
+    <h2 id="ragdoll">Ragdolls</h2>
+<pre><code>import { Engine, Ragdoll } from 'idev-engine';
+
+const engine = await Engine.create(canvas);
+const dummy = await Ragdoll.create(engine.device, engine.world, engine.fluid, engine.camera);
+engine.onFrame((dt) =&gt; dummy.update(dt));
+engine.start();
+
+dummy.shove(1, [0.4, 0.1, 1], 150);   // body 1 (spine), direction, impulse: one step, then recovers
+dummy.shove(1, [0.4, 0.1, 1], 330);   // harder: it falls</code></pre>
+    <p>Joints are muscles driven by a controller (capture-point balance, leg IK, stepping, bracing); the solver is an XPBD articulated-body solver (<code>ArticulatedWorld</code>) that runs on a fixed internal 480 Hz step, so behaviour does not depend on the frame rate. Click-to-shove, <code>Space</code> to go limp and <code>R</code> to reset are built in.</p>
+
+    <h2 id="modelling">Procedural models</h2>
+<pre><code>import { buildModel, type ModelDef } from 'idev-engine';
+
+const crate: ModelDef = {
+  name: 'crate',
+  joints: [{ name: 'root', offset: [0, 0.5, 0] }],
+  parts: [
+    { name: 'box',  shape: 'box', size: [1, 1, 1], joint: 'root', color: 0x8a5a2b, pattern: 'wood' },
+    { name: 'band', shape: 'box', size: [1.04, 0.1, 1.04], joint: 'root', color: 0x3a3a3a, metal: 0.9 },
+  ],
+};
+const mesh = buildModel(crate);   // GPU-ready vertices, indices and skeleton</code></pre>
+    <p>Shapes: <code>box, cylinder, sphere, cone, wedge, capsule, frustum, arc, lathe</code>. Patterns (procedural, evaluated in the shader): <code>cloth, leather, wood, mail, stone, foliage, bark, emissive, glass, camo</code>. A model can be turned into destructible physics with <code>voxelizeModel</code>, or into a skinned crowd unit by pairing it with animation clips. The complete list of built-in units, parts, joints and clips is in <a href="docs/MODELS.md">MODELS.md</a>, generated from the code.</p>
+    <p>The repo also contains a model inspector (<code>npm run ai -- inspect --unit legionary</code>): contact sheets, a proportions check against real human ranges, and a silhouette comparison with a reference image.</p>
+
+    <h2 id="physics">Physics world</h2>
+    <p><code>ParticleWorld</code> runs on the GPU. <code>solid</code> is a bonded-particle material that cracks and collapses (castle, truck), <code>grains</code> is soft-sphere sand, <code>water</code> is position-based fluid, and <code>mixed</code> puts a castle in a flood. A large world uses a sparse hashed grid, sleeps when at rest and promotes detached chunks to rigid bodies. See the AI guide sections "Soft bodies", "Unbounded world", "Sleeping solids" and "Rigid chunks" for the details and measurements.</p>
+
+    <h2 id="demos">Demo runner</h2>
+    <p>The repository's <code>app.html</code> wires the large demos. Useful parameters:</p>
+    <table>
+      <tr><th>URL</th><th>Opens</th></tr>
+      <tr><td>app.html</td><td>Castle siege (same as <code>?demo=battle</code>); <code>&amp;era=modern</code>, <code>&amp;n=3000</code> attackers, <code>&amp;def=320</code> defenders, <code>&amp;au=legionary</code>, <code>&amp;bombard=14</code></td></tr>
+      <tr><td>?demo=models</td><td>Every unit playing every clip</td></tr>
+      <tr><td>?demo=army&amp;n=20000</td><td>An army marching on a castle</td></tr>
+      <tr><td>?demo=forest&amp;trees=60000&amp;half=1000</td><td>First-person forest with an axe</td></tr>
+      <tr><td>?demo=ragdoll</td><td>Active ragdoll</td></tr>
+      <tr><td>?demo=inspect&amp;unit=legionary</td><td>Model inspector (studio backdrop)</td></tr>
+      <tr><td>?mat=water|grains|solid|mixed&amp;n=262144</td><td>Raw physics sandbox</td></tr>
+    </table>
+
+    <h2 id="ai">Working with AI coding assistants</h2>
+    <p>Point your assistant at <a href="docs/AI_GUIDE.md">AI_GUIDE.md</a> and <a href="llms.txt">llms.txt</a>. In a checkout of the repository an assistant can run the engine itself:</p>
+<pre><code>npm run ai -- shot --page examples/crowd.html --wait 6000 --out ai-out/crowd.png   # JSON with errors + a screenshot to look at
+npm run ai -- inspect --unit legionary --out ai-out/sheet.png                     # contact sheet + proportions
+npm run ai -- eval "window.__engine.world.count" --query "?mat=solid" --wait 3000
+npm run smoke                                                                       # every demo and example, fails on any error</code></pre>
+
+    <h2 id="examples">Example source</h2>
+    <p>The two library examples are short enough to read in full: <a href="docs/examples/crowd.ts.txt">crowd.ts</a> (marching legion) and <a href="docs/examples/ragdoll.ts.txt">ragdoll.ts</a>. They import only from the package entry point.</p>
+
+    <h2 id="trouble">Troubleshooting</h2>
+    <ul class="tick warn">
+      <li><b>"WebGPU is not available"</b> - use a current Chrome, Edge or Safari 26+, and serve the page over https or localhost; plain <code>http://</code> sites do not get WebGPU.</li>
+      <li><b>Black canvas, no error</b> - check the browser console for a shader or GPU message; the library throws a readable error for the common cases.</li>
+      <li><b>Low frame rate</b> - reduce crowd sizes or <code>maxParticles</code>; the numbers on the home page come from one development GPU.</li>
+      <li><b>TypeScript cannot find GPUDevice</b> - install <code>@webgpu/types</code> and list it under <code>compilerOptions.types</code>.</li>
+    </ul>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <div><b>iDev Engine</b> - MIT licence. Made by iDev Games.</div>
+    <div><a href="https://github.com/iDev-Games/iDev-Engine">GitHub</a> &nbsp; <a href="./">Home</a> &nbsp; <a href="examples.html">Examples</a> &nbsp; <a href="docs/AI_GUIDE.md">AI guide</a></div>
+  </div>
+</footer>
+</body>
+</html>

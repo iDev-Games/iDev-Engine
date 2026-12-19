@@ -1,0 +1,22 @@
+# Type-check and build the site and the npm library on every push and pull request.
+# (The GPU smoke test needs a GPU browser, so run "npm run smoke" locally before a release.)
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build:all
+      - run: node -e "import('./dist-lib/idev-engine.js').then(m => { if (Object.keys(m).length < 50) process.exit(1); console.log(Object.keys(m).length + ' exports'); })"
+      - run: npm pack --dry-run

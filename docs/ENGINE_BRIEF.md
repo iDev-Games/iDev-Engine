@@ -1,0 +1,223 @@
+# iDev Games Engine - Brief
+
+Status: draft v1 (2026-12-19). Owner: iDev Games. This is the direction document; keep it short and change it deliberately.
+
+## 1. Vision
+
+An **AI-first game engine for the web** (and Electron for desktop). The test of success: an AI agent, given a game
+idea in plain language, produces a *playable, good-looking, performant* game in one shot - and can then keep
+improving it by itself, because the engine lets it **see, measure and verify** what it built.
+
+Engine reveal: **Engine.iDev.Games**. First commercial game: sold on **iDev.Games**, partially playable for free,
+with in-game shop purchases. The game is the proof of the engine; the engine is built for that game first.
+
+## 2. Principles
+
+1. **Code is the only asset format.** Models, animations, materials, audio and levels are *programs* (parametric,
+   deterministic, diffable, reviewable by an AI). No texture/model files required. Importers (glTF, images, audio)
+   exist as an escape hatch, never as the default path.
+2. **Instant start, tiny download.** No loading screen: everything is generated on the GPU or synthesised at startup.
+3. **GPU-resident by default.** Simulation, animation skinning, particles, fluids, destruction and rendering stay on
+   the GPU; the CPU orchestrates and reads back only what gameplay needs (async, small).
+4. **Small, declarative, typed API.** One obvious way to do each thing. An AI should rarely need to read engine source.
+   Errors are written for an AI reader: say what was wrong, what is valid, and show a fix.
+5. **Closed feedback loop.** The engine can run headless, take screenshots, record metrics (frame time per pass, GPU
+   memory), assert on game state and replay deterministic input. Verification is a first-class feature, not a test
+   bolt-on. (The prototype already works this way: headless Edge + timestamp queries + stats hooks.)
+6. **Deterministic where it matters.** Seeded randomness, fixed timestep, replayable runs. Enables AI debugging,
+   automated balance testing and anti-cheat on the server.
+7. **Measure before optimising.** Every performance claim comes with a benchmark that can be re-run.
+
+## 3. What would make it a generational leap
+
+Not "another engine with a nicer API". The bets, in priority order:
+
+| Bet | Why traditional engines don't have it | State today |
+|---|---|---|
+| **AI verification loop** (headless run, screenshot, assert, bench, replay) | Editors are GUI-first; AI can't see or test | Prototype loop exists, ad hoc |
+| **Procedural everything in one language** (modeler + animator + materials + audio as code) | Asset pipelines are file/DCC based | Only the SDF boat so far |
+| **GPU-native physics/fluids/destruction at multi-million scale in a browser** | Web engines use CPU/WASM rigid bodies | Done: 1M-particle PBF water, 5M grains |
+| **Zero-asset instant start + a tiny bundle** | Content-heavy by design | Done for the prototype (~68 kB JS) |
+| **Spec-driven games** (a game is a typed spec + systems; AI edits the spec) | Scenes/prefabs are editor artifacts | Not started |
+
+## 4. Architecture (target layers; lower layers never import higher ones)
+
+```
+ games/            the commercial game, samples                      (uses everything below)
+ ai/               CLI + MCP server: build, run-headless, screenshot, assert, bench, replay, docs-for-AI
+ commerce/         entitlements, shop, purchases, save-sync          (client SDK + tiny server)
+ framework/        game loop, ECS-lite, state, input, audio, UI/HUD, camera, save/load, scenes-as-spec
+ modeling/         procedural modeler (SDF + parametric meshes) -> GPU render form, collision form
+ animation/        procedural animator (skeletons, IK, procedural gaits, keyframes-as-code, blending)
+ physics/          particles/PBF fluid, grains, SDF colliders, rigid bodies (next), coupling
+ render/           frame graph, scene pass, SSFR fluids, materials, lighting, post
+ core/             WebGPU device/limits, buffers, shader modules (WGSL composition), timers, deterministic RNG
+```
+
+Today's prototype code is `core/` + `physics/` + `render/` fused in `src/engine/`. Milestone 1 splits it along these lines.
+
+## 5. Modeler and animator (for AI, via code)
+
+- **Modeler:** shapes are signed-distance functions combined with booleans/smooth blends, plus parametric
+  extrusion/lathe/sweep for hard-surface and plants. One definition yields: a render form (ray-marched or
+  meshed for rasterisation), a collision SDF for physics, and bounds. The procedural boat is the first example.
+- **Animator:** skeleton described in code; procedural motion (gaits, springs, IK, look-at), keyframes as arrays in
+  code, blend trees. Skinning on GPU. AI can preview by rendering contact sheets / turntables headlessly.
+- **Human-readable ids and parameters everywhere** (`boat.hull.beam`, `walk.stride`) so an AI can tweak and re-render.
+- Open question: SDF-only characters are hard; likely need a hybrid (SDF/implicit blobs + skinned parametric meshes).
+
+## 6. Commercial game path (partial playability + shop)
+
+- Free partial game (a demo/first chapter) plus purchases in an in-game shop on iDev.Games.
+- Purchases and entitlements must be **server-validated** (a small backend: accounts/guest id, entitlement store,
+  payment provider webhook). Never trust the client for ownership.
+- The shop UI needs real HUD/UI primitives (text, buttons, layout, accessibility) - the demo's "no UI" claim does not
+  apply to us. Plan a minimal GPU-friendly UI layer in `framework/`.
+- Procedural **audio** (WebAudio synthesis) is needed for a sellable game.
+- Electron build is a packaging target of the same code, not a separate product.
+
+## 6b. Proving game: destruction sandbox (decided 2026-12-19)
+
+A sandbox where the player builds and destroys. It shows off exactly what the engine is uniquely good at: millions
+of GPU particles, fluids, grains and breakable structures, with no asset files. Working shape:
+
+- **Toolbox:** wrecking ball, cannon, explosives, flood, bulldozer, builder blocks; materials such as water, sand,
+  wood, concrete, glass.
+- **Free partial play:** a small sandbox and a few tools at a modest particle budget.
+- **Paid (in-game shop):** bigger worlds (multi-million particles), extra tools, materials, maps, cosmetics.
+- **Look:** stylised voxel/particle aesthetic, which is native to the tech and to procedural art.
+- **Key new engineering:** breakable solids. Plan = *bonded particles*: each solid particle holds a few bonds
+  (stable ids, rest length, strength) that snap above a stress threshold; broken chunks become debris that the
+  existing grain/fluid solver already handles. Needs persistent particle ids + an id->index map, because the grid
+  sort reorders particles every step. Risk to retire first with a spike (tower + wrecking ball at ~200k particles).
+
+## 6a. Flagship game: BATTLE SIEGE SIMULATOR (decided 2026-12-20, supersedes 6b as the main product)
+
+Gigantic armies assaulting fully destructible fortifications, in both **medieval** (swords, shields, trebuchets,
+catapults, siege towers, castles) and **modern** (rifles, tanks, artillery, helicopters, concrete bunkers, buildings)
+settings. It is the ultimate showcase of the engine's two strengths at once: tens/hundreds of thousands of animated
+units, and structures that really break (bonded particles) with water, debris and crowds interacting.
+The demolition sandbox (6b) stays as the first playable proof and as the "build/destroy" half of the siege game.
+
+**Therefore the modeler and animator come first** (everything in the game - soldiers, siege engines, vehicles,
+weapons, banners, props - is a model + animation made in code):
+- **Modeler** (`src/modeling/`): a model = named joint tree + primitive parts (box, cylinder, sphere, cone, wedge),
+  each part rigidly attached to one joint, hex colours, optional team-colour tint and left/right mirroring.
+  `buildModel()` produces GPU-ready flat-shaded meshes. Rigid single-joint skinning keeps rendering to one matrix fetch
+  per vertex. One shared humanoid rig drives the medieval Footman and the modern Rifleman (parts differ, clips are shared).
+- **Animator** (`src/animation/clips.ts`): a clip is a table of oscillator channels per joint
+  (`angle = base + amp * sin(2 pi (harm * cycle + phase))`), blendable between two clips; the whole pose of every
+  soldier is evaluated on the GPU each frame (`crowd_pose.wgsl`), nothing baked, nothing per-soldier on the CPU.
+  Clips: idle, walk, run, attack (per unit), die.
+- **Crowd** (`src/crowd/`): per-army GPU buffers; `crowd_update.wgsl` marches soldiers in formation, makes them fight at
+  the wall, and **kills any soldier struck by fast flying debris** by querying the same particle grid the destruction
+  physics just sorted - so collapses really crush armies. `crowd_mesh.wgsl` draws instanced meshes into the lit scene.
+- **Measured (2026-12-20):** footman 1116 verts / 372 tris, rifleman 1368 / 456; 20k soldiers 3.0 ms/frame, 50k 6.4 ms,
+  100k 12.7 ms (79 fps), 200k 23.7 ms (42 fps) on the dev GPU - roughly linear, no LOD/culling yet.
+- **Preview scenes** for AI/human inspection: `?demo=models` (every unit x every clip) and `?demo=army&n=20000&cn=150000`.
+
+Next for the siege game: LOD + frustum culling for 500k+ armies; more units (archer, knight, cavalry, siege tower,
+trebuchet/catapult/cannon, tank, helicopter, bunker) and defenders on the walls; weapon fire and projectiles; soldiers
+that interact with terrain/obstacles and each other; a second structure language (modern: concrete, glass, steel
+frames, floors/rooms) for buildings; commander-level controls (order armies, place siege engines); AI-authored
+"modeler contact sheet" tooling and animation editing by code with turntable previews.
+
+Status (siege sim): PBR + sun shadows + AO + fog + procedural terrain/masonry done; detailed soldiers (mail, camo, tabards,
+kit) with GPU frustum culling and 2 LODs done (100k soldiers + 100k-voxel castle ~14 ms). Castle sleeping done (rigid at rest, -29% sim kernel idle). Castle is an authored mesh skinned onto the nodes (battlements, towers, stone courses, tears with the physics). voxelizeModel done (any modeler mesh -> physics nodes -> skinned render mesh). Soft meshes done (render mesh skinned to invisible physics nodes, first-person / chase cameras, Coulomb ground friction). Soft-body prototype done (plastic bonds + crash-test truck: permanent crumpling, 100% bonds intact), now driveable (rigid wheels, suspension joints, motor, W/S controls). Unbounded solid world done, now on a TRUE SPARSE hashed grid (table follows particle count, not world size; castles up to ~540k particles; frame cost within ~8% of the dense grid). Modeler v2 done (arc + lathe shapes, grouped assemblies, reference-driven legionary); rigid-chunk promotion done (detached slabs move as single rigid bodies, shatter on hard impact; +~1 ms/frame on a 147k wreck). (The sparse table was built right after; see AI_GUIDE.) Battle v0 done (2026-12-20): archers + defenders on the walls,
+GPU projectiles (arrows, rifle tracers), enemy cannon, army counts in the HUD, siege levels 1 and 4 in game mode. Next: melee damage /
+ladders / battering rams, dust/smoke/fire FX, more units (knight, cavalry, tank, siege engines), commander controls, bloom/TAA, shadow cascades.
+
+## 6c. UI: build on the iDev libraries (decided 2026-12-19)
+
+HUD, menus and the shop are **HTML/CSS overlays** driven by State.js (data -> CSS variables, declarative HUD logic,
+procedural UI sounds, persist, events), Motion.js (CSS time engine, 4.7 kB) and Cursor.js (menu/card hover effects).
+Rules: the engine writes UI state to `data-*` attributes at a throttled rate (<= ~20 Hz, never per particle);
+UI never owns ownership/entitlements (server-validated); in-world labels and damage numbers stay in the renderer;
+the headless screenshot loop captures the DOM overlay too.
+
+### Spike result (2026-12-19): bonded particles WORK
+
+A castle of ~200k particles (1.65M bonds; up to ~300k / 2.56M bonds tried) stands still for 18+ s, then one explosive
+at the base of a corner tower brings down the tower and the front wall: tumbling connected chunks plus a rubble field
+of free grains, no NaNs. Cost ~3 ms/frame at 200k (8 substeps), ~4.3 ms at 300k. Key findings:
+1. Explicit stability limit `omega_max*dt < 2` forces stiffer bonds to use more substeps (k = 12000 at 8 substeps).
+2. Soft lattices buckle under their own weight (k = 3000 collapsed a 54-tall wall unaided).
+3. Strength-to-weight decides everything: at 30% break stretch nothing ever failed; 3% gives believable collapse.
+4. A ball only "punches a tunnel" (it breaks ~0.2-1% of bonds) unless faster than the lattice wave speed; explosives
+   are the demolition tool. 5. Kinematic ball/sphere gives no recoil; real tools need two-way coupling.
+### Follow-up (2026-12-19, same day): playable tools + water coupled
+- Mouse tools: GPU ray-pick (`pick.wgsl`), explosive / cannonball / cutter, orbit-pan-zoom camera with click detection.
+- Solids and grains render lit, in the same scene as the water (sky, floor, tank), so water refracts debris.
+- **Mixed world works:** castle standing in a pool; a charge at the base floods the courtyard, walls collapse into the
+  water and debris sinks, ~300k particles (161k solid + 142k water), ~5 ms calm, up to ~19 ms at the blast peak, no NaNs.
+  Coupling is deliberately simple: water pushes on solids via buoyancy + drag, solids push water as PBF boundary.
+Still open: rigid-chunk promotion for speed, per-material bond strengths, true two-way force from water on solids
+(pressure), lighting/shadows.
+
+### Game layer v0 (2026-12-19): a playable vertical slice skeleton
+Two levels (The Moat = flood level, free; Dry Fortress = locked behind the shop), limited explosive/cannonball ammo,
+a GPU destruction meter, win/lose, 1-3 stars and score. HUD is declarative HTML on State.js (CSS-variable bars, text
+templates, class conditions) - this validated the "use the iDev libraries for UI" decision (bundle incl. State.js is
+42 kB gzipped). Procedural Web Audio sound (explosion, cannon, rumble that follows the breaking rate, win/lose jingles).
+Shop skeleton: items (level unlock, +2 charges, +3 cannonballs), modal UI, `EntitlementProvider` interface with a
+DEV-ONLY local stub. **Before launch:** a real server-validated provider (payment webhook -> entitlement store),
+accounts or guest ids, receipts, and never trusting the client.
+Balance (measured): one charge at a wall base ~6-8% of bonds, three well-placed charges ~23-25%; goals 18% / 20%.
+
+## 7. Roadmap (each milestone has an exit test)
+
+| # | Milestone | Exit test |
+|---|---|---|
+| 0 | **Direction + repo shape** (this doc, package split, lint/build, docs-for-AI) | Fresh checkout builds; an AI reads `docs/` and can add a sample |
+| 1 | **AI loop v1:** `idev run --headless`, screenshot, metrics JSON, asserts, replay | An AI changes a sample and proves it works without a human |
+| 2 | **Framework core:** game loop, ECS-lite, input, camera, scenes-as-spec, save | A 3-file game (spec + 2 systems) runs, tested headlessly |
+| 3 | **Modeler v1 + animator v1** with turntable/contact-sheet previews | AI builds and animates a creature from a text brief |
+| 0-1 | DONE: AI loop v1 (`tools/idev.mjs`, `docs/AI_GUIDE.md`), repo split into core/physics/render | An AI can shoot, eval and bench headlessly |
+| 3b | **DONE (except water coupling):** bonded particles + ball + explosive | 200k castle collapses at ~3 ms/frame; debris-into-water still open |
+| 4 | **Physics v2:** rigid bodies, two-way boat buoyancy, SDF colliders from modeler | Floating boat in waves; stacking boxes; one SDF shared by render+physics |
+| 5 | **UI + audio + shop primitives, entitlement server (stub)** | Demo-gated content unlockable by a test purchase |
+| 6 | **Proving game** vertical slice | Playable, ~60 fps on a mid-range GPU, 5 min of fun |
+| 7 | Launch game on iDev.Games, then reveal Engine.iDev.Games | - |
+
+## 8. Risks and honest constraints
+
+- **Scope.** A full engine + modeler + animator + game + shop is years of work for one team. The mitigation is the
+  order above: the game drives priorities; build only what the game and the AI loop need.
+- **Reach.** WebGPU is good on desktop Chrome/Edge/Safari 26+, patchy on mobile and Firefox. We need a clear support
+  matrix and a graceful "not supported" page (already in place). A WebGL2 fallback is *not* planned for physics.
+- **GPU performance varies a lot.** Quality tiers (particle counts, solver iterations) must be adaptive.
+- **Procedural art ceiling.** Stylised/abstract looks are natural; realistic characters are hard. Pick the game's art
+  direction to fit what code-made assets do best.
+- **Commerce/legal.** Payments, taxes, age ratings, privacy, refunds: use a payment provider; get proper advice.
+- **Open-source decision (undecided).** Options: fully open (MIT/Apache); open core (engine open, AI toolchain/commerce
+  paid); source-available. Recommendation: keep the code structured so any option stays open, decide after the game
+  ships. Secure the name, domain and trademark early either way.
+
+## 9. Open decisions
+
+1. ~~The proving game's genre/concept~~ -> destruction sandbox (see 6b); still needs a name and a first-level design.
+2. Open source or not, and which licence model (see above).
+3. Target hardware floor (e.g. integrated GPUs yes/no) and whether mobile is in scope for the commercial game.
+4. Payments provider and backend hosting.
+
+## Engine-first direction (owner, 2026-12-20)
+
+The engine must make many kinds of game possible (Teardown-style voxel destruction, BeamNG-style soft-body vehicles, siege sims), not just the siege game. Prefer general mechanisms over game-specific ones: a true sparse spatial table (worth doing for world size/density), plastic/soft bonds for deformable vehicles, a generic rigid-body and destruction coupling API, and a modeler that works from reference images (the first soldiers were not Steam quality because the modeler lacked curved/revolved shapes AND had no reference - always use a reference photo for new units).
+
+## Demo strategy (owner, 2026-12-20)
+
+Treat everything built so far as DEMOS of engine capabilities, not one game; add more demos instead of polishing one. Done: siege, truck / crash, model drop, forest (first person, 100k instanced trees, every tree choppable into a real physics body). Next candidates: Euphoria-style procedural animation (active ragdolls: needs an articulated joint solver with motors on top of the rigid-body system), terrain heightfield, destructible city, vehicles on terrain.
+
+- **Ragdoll demo (done)**: CPU XPBD articulated bodies + muscles + capture-point balance/stepping/falls (`?demo=ragdoll`, see AI_GUIDE). Next: walking, get-up, GPU-batched ragdoll crowds.
+
+- **Ragdoll demo (done)**: CPU XPBD articulated bodies + muscles + capture-point balance/stepping/falls (`?demo=ragdoll`, see AI_GUIDE). Next: walking, get-up, GPU-batched ragdoll crowds.
+
+- **Model inspector (done)**: `idev.mjs inspect` contact sheets, proportions report, reference silhouette comparison (see AI_GUIDE). Next: GPU ragdoll port, fix legionary proportions/helmet using the inspector, release prep.
+
+- **Legionary re-modelled** from the user reference with its own human-proportion skeleton (inspector-verified). Footman/rifleman/archer still to do.
+
+## Release preparation (done 2026-12-20): v0.1.0 preview
+- The siege game layer (levels, rules, shop, State.js HUD) was removed; its features live on as demos. `app.html` is the demo runner (no query = castle siege).
+- New: `src/engine.ts` (`Engine` facade) + `src/index.ts` (public API) -> `npm run build:lib` (dist-lib ES module + .d.ts, 367 kB tarball), `examples/` (crowd, ragdoll use only the public API), static website in `public/` (landing, examples, docs; screenshots in `public/img`), `llms.txt`, README, LICENSE (MIT), CHANGELOG, `tools/smoke.mjs` (every page must load without errors + library imports in Node).
+- Library hygiene: URL tuning knobs are opt-in (`src/core/query.ts`); no top-level DOM access.
+- Still to do before/after publishing: choose the real repository URL / homepage for package.json, publish to npm (name `idev-engine` was free on the registry), host `dist/`, re-model footman/rifleman/archer with the inspector, GPU ragdoll port, hit-triggered ragdoll for crowd soldiers.
