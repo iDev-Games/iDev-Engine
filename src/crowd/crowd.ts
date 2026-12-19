@@ -13,9 +13,13 @@ import { buildModel, VERTEX_STRIDE, type BuiltModel, type ModelDef } from '../mo
 import { packClips, MAX_CLIPS, MAX_JOINTS, type ClipDef } from '../animation/clips';
 import type { ParticleWorld } from '../physics/particles';
 import type { ShadowMap } from '../render/shadows';
+import { CrowdRagdolls } from './ragdolls';
+import { HUMAN_JOINTS } from '../modeling/humanoid';
 
 /** Soldier states (shared with crowd_update.wgsl). */
 export const STATE = { march: 0, fight: 1, dead: 2, preview: 3, hold: 4 } as const;
+/** Ragdolled soldiers keep `STATE.dead` (so guns, the census and the fall logic need no changes) and carry clipA >= this marker. */
+export const RAGDOLL_MARK = 100;
 
 export interface SoldierInit {
   x: number; z: number;
@@ -74,6 +78,13 @@ export class Crowd {
   maxDistance = 1200;
   /** Extra frustum margin so soldiers just off-screen still cast shadows into view. */
   cullMargin = 30;
+  /** Soldiers killed by flying debris or by losing the masonry under their feet become GPU ragdolls (needs the human skeleton). */
+  autoRagdoll = true;
+  /** The GPU ragdolls of this crowd (null for non-human models such as trees). */
+  ragdolls: CrowdRagdolls | null = null;
+
+  /** Ragdoll slots to allocate (memory: 750 bytes each; default 4096). Set with `Crowd.create(..., { ragdollSlots })`. */
+  ragdollSlots = 4096;
 
   private soldiers: GPUBuffer;
   private jointMats: GPUBuffer;
@@ -137,8 +148,10 @@ export class Crowd {
     cheap: ModelDef,
     clips: ClipDef[],
     capacity: number,
+    opts: { ragdollSlots?: number } = {},
   ): Promise<Crowd> {
     const c = new Crowd(device, world, detailed, cheap, clips, capacity);
+    if (opts.ragdollSlots !== undefined) c.ragdollSlots = opts.ragdollSlots;
     await c.build();
     return c;
   }
@@ -196,6 +209,9 @@ export class Crowd {
       }),
     ]);
 
+    if (m.jointNames.join() === HUMAN_JOINTS.map((j) => j.name).join()) {
+      this.ragdolls = await CrowdRagdolls.create(d, this.soldiers, this.jointMats, m.jointNames.length, Math.min(this.capacity, this.ragdollSlots));
+    }
     const entries = (bufs: GPUBuffer[], start = 0) => bufs.map((buffer, i) => ({ binding: start + i, resource: { buffer } }));
     this.bgPose = d.createBindGroup({
       layout: this.pPose.getBindGroupLayout(0),
@@ -231,6 +247,7 @@ export class Crowd {
       f[o + 12] = s.tx ?? s.x; f[o + 13] = s.tz ?? s.z; f[o + 14] = s.speedMul ?? 1; f[o + 15] = 0;
     }
     this.device.queue.writeBuffer(this.soldiers, 0, buf);
+    this.ragdolls?.reset();
     this.device.queue.writeBuffer(this.poseMeta, 0, new Uint32Array([n, this.model.jointNames.length, 0, 0]));
   }
 
@@ -244,12 +261,14 @@ export class Crowd {
     f.set(this.castle, 4);
     f.set([this.walkSpeed, this.runSpeed, this.runDistance, this.hitRadius], 8);
     u[12] = this.world.count > 0 && this.world.solidCount > 0 ? 1 : 0; // particle grid usable for hit tests
+    u[13] = this.ragdolls && this.autoRagdoll ? 1 : 0;
     this.device.queue.writeBuffer(this.updateU, 0, buf);
     const pass = encoder.beginComputePass({ label: 'crowdUpdate' });
     pass.setPipeline(this.pUpdate);
     pass.setBindGroup(0, this.bgUpdate);
     pass.dispatchWorkgroups(Math.ceil(this.count / 64));
     pass.end();
+    this.ragdolls?.update(encoder, this.count, simDt, time);
   }
 
   /** Evaluate every soldier's skeleton from the clip tables. Call once per frame before drawing. */
@@ -260,7 +279,29 @@ export class Crowd {
     pass.setBindGroup(0, this.bgPose);
     pass.dispatchWorkgroups(Math.ceil(this.count / 64));
     pass.end();
+    this.ragdolls?.emit(encoder);
   }
+
+  /**
+   * Explosion: every living soldier within `radius` cells of `center` becomes a GPU ragdoll and is thrown outwards
+   * (`strength` = speed in cells/s at the centre, falling off to 0 at the edge; `up` = extra upward speed). Takes effect on the next tick.
+   */
+  blast(center: [number, number, number], radius: number, strength = 14, up = 7) {
+    this.ragdolls?.blast(center, radius, strength, up);
+  }
+
+  /** Turn one soldier into a ragdoll with this initial velocity (cells/s). */
+  knock(index: number, velocity: [number, number, number]) {
+    if (!this.ragdolls) return;
+    const b = index * SOLDIER_FLOATS * 4;
+    const st = new Uint32Array([STATE.dead]);
+    this.device.queue.writeBuffer(this.soldiers, b + 6 * 4, st);
+    this.device.queue.writeBuffer(this.soldiers, b + 9 * 4, new Uint32Array([RAGDOLL_MARK, 4]));            // clipA = pending, clipB = die
+    this.device.queue.writeBuffer(this.soldiers, b + 12 * 4, new Float32Array([velocity[0], velocity[2], velocity[1]]));   // tx, tz, speedMul = x, z, y
+  }
+
+  /** Ragdoll statistics (slow readback): allocated slots, how many are still moving. */
+  async ragdollStats() { return this.ragdolls ? this.ragdolls.stats() : { allocated: 0, awake: 0, capacity: 0 }; }
 
   /** Frustum-cull and LOD-sort the soldiers for this frame's camera (fills the visible lists + indirect args). */
   cull(encoder: GPUCommandEncoder, viewProj: Float32Array, eye: [number, number, number]) {

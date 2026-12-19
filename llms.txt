@@ -4,7 +4,8 @@ Repository: https://github.com/iDev-Games/iDev-Engine  |  Site and live demos: h
 
 > A code-only WebGPU engine written in TypeScript: GPU physics (destructible bonded solids, grains, water), instanced skinned crowds of thousands, procedural modelling (no model, texture or audio files) and active ragdolls. Designed to be driven by AI coding assistants. v0.1 preview, MIT licensed. Requires a WebGPU browser (recent Chrome/Edge, Safari 26+) on https or localhost.
 
-Install: `npm i idev-engine` (ES module, no runtime dependencies; types need `@webgpu/types`).
+CDN, no build: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.js'` (pin the version; extras in .../dist-lib/advanced.js). Full page: cdn-example.html.
+Install: `npm i idev-engine` (ES module, no runtime dependencies; recent TypeScript has the WebGPU types built in; older versions need `@webgpu/types`, and installing it on a new one causes duplicate-identifier errors).
 
 Minimal program:
 
@@ -23,12 +24,15 @@ engine.start();
 - [Documentation page](docs.html): install, quickstart, Engine API, crowds, ragdolls, procedural models.
 - [Examples](examples.html): live demos; [crowd.ts](docs/examples/crowd.ts.txt) and [ragdoll.ts](docs/examples/ragdoll.ts.txt) use only the public API.
 
+## Destructible world recipe (tested in examples/tower.ts)
+`world.initEmptySolid(max); world.rigid.enabled = true;` (initEmptySolid turns chunk promotion off) then `world.addBody({x,y,z: Int32Array, count}, {asleep:true})` for bonded voxels, `await world.pick(origin, dir)` to aim, `world.explode(x,y,z,radius,impulse)` to cut bonds and push (small radius = push one brick), `world.promoteChunks()` a few times a second (detached pieces become rigid bodies once they settle). Not a general engine: no scene graph, no per-object rigid bodies; the player does not collide with rubble (supply `collide(x,z)` to FpsController).
+
 ## Key entry points (src/index.ts)
 - `Engine` (src/engine.ts): device + physics world + renderer + camera + frame loop. `engine.addCrowd(unit, capacity)`, `engine.onFrame(cb)`, `engine.start()`.
-- `Crowd`, `STATE`, `CLIP`, `UNITS`: skinned instanced soldiers with GPU culling and 2 LODs.
+- `Crowd`, `STATE`, `CLIP`, `UNITS`: skinned instanced soldiers with GPU culling and 2 LODs. `crowd.blast(center, radius)` turns soldiers into GPU ragdolls (thousands at once, passive).
 - `buildModel`, `placeParts`, `filterModel`, `voxelizeModel`: procedural modelling (shapes: box cylinder sphere cone wedge capsule frustum arc lathe) and turning a model into destructible voxels.
 - `ParticleWorld`: GPU physics (`solid` destructible castle/truck, `grains`, `water`, `mixed`).
-- `Ragdoll`, `ArticulatedWorld`, `buildDummy`: active ragdoll (XPBD articulated bodies + muscles + balance controller).
+- `Ragdoll` (stable) / `ArticulatedWorld` (experimental): active CPU ragdoll (XPBD articulated bodies + muscles + balance controller). Extras live in `idev-engine/advanced`.
 
 ## Working on the engine itself
 - `npm run ai -- shot --page examples/crowd.html --wait 6000 --out ai-out/x.png` opens a page in a headless GPU browser, prints JSON (`errors`, `pageError`) and saves a screenshot. Always check errors, then LOOK at the image.
@@ -36,4 +40,4 @@ engine.start();
 - `npm run smoke` opens every demo and example and fails on any error. `npm run build:lib` builds dist-lib (ES module + .d.ts).
 
 ## Honest limits
-WebGPU only; API not stable before 1.0; only the legionary has realistic proportions so far; performance numbers come from one development GPU.
+WebGPU only; API not stable before 1.0 (main entry = supported, `idev-engine/advanced` = no promise); crowd ragdolls are passive and ground-only; performance numbers come from one development GPU.

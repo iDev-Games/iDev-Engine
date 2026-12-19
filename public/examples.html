@@ -24,13 +24,13 @@
 <section style="border-bottom:0">
   <div class="wrap">
     <h2>Examples</h2>
-    <p class="sub">Everything runs live in your browser and needs WebGPU (recent Chrome or Edge, or Safari 26+). The first two use only the public <code>idev-engine</code> API; the rest are the engine's larger demos, opened through the demo runner <code>app.html</code> with a URL parameter.</p>
+    <p class="sub">Everything runs live in your browser and needs WebGPU (recent Chrome or Edge, or Safari 26+). The first three use only the public <code>idev-engine</code> API (and <a href="cdn-example.html">one page loads it from a CDN</a>); the rest are the engine's larger demos, opened through the demo runner <code>app.html</code> with a URL parameter.</p>
 
     <div class="grid">
       <div class="card">
         <img src="img/legion.jpg" alt="Marching legion" loading="lazy" />
         <div class="body"><span class="tag">Library example</span><h3>Marching legion</h3>
-          <p>1,200 individually varied, animated soldiers on the public <code>Engine</code> API. About 30 lines.</p>
+          <p>1,200 individually varied, animated soldiers on the public <code>Engine</code> API. <b>Click the ground</b> to explode: every soldier in the blast becomes a GPU ragdoll. About 40 lines.</p>
           <div class="row"><a class="btn primary" href="examples/crowd.html">Run</a><a href="docs.html#examples">Source</a></div></div>
       </div>
       <div class="card">
@@ -38,6 +38,12 @@
         <div class="body"><span class="tag">Library example</span><h3>Active ragdoll</h3>
           <p>Click to shove the dummy. It balances, steps, braces and falls using muscles and a controller; nothing is keyframed. Space goes limp, R resets.</p>
           <div class="row"><a class="btn primary" href="examples/ragdoll.html">Run</a><a href="docs.html#examples">Source</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/tower.jpg" alt="A collapsed voxel tower with tumbling chunks" loading="lazy" />
+        <div class="body"><span class="tag">Library example</span><h3>Destructible tower</h3>
+          <p>A hollow voxel tower built with <code>world.addBody</code>. Click the canvas, WASD to walk, left-click to blast where you aim, R for a fresh tower. Chunks that break off become rigid bodies.</p>
+          <div class="row"><a class="btn primary" href="examples/tower.html">Run</a><a href="docs/examples/tower.ts.txt">Source</a></div></div>
       </div>
       <div class="card">
         <img src="img/castle.jpg" alt="Castle siege" loading="lazy" />

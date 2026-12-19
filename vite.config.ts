@@ -14,6 +14,7 @@ export default defineConfig({
         app: resolve(__dirname, 'app.html'),                         // demo runner: ?demo=battle|models|army|forest|ragdoll|inspect, ?mat=...
         crowd: resolve(__dirname, 'examples/crowd.html'),
         ragdoll: resolve(__dirname, 'examples/ragdoll.html'),
+        tower: resolve(__dirname, 'examples/tower.html'),
       },
     },
   },

@@ -7,49 +7,52 @@
  *   const legions = await engine.addCrowd('legionary', 2000);
  *   engine.start();
  *
- * Docs: https://github.com/idevgames/idev-engine  (docs/AI_GUIDE.md is written for AI coding assistants)
+ * API STABILITY (before 1.0)
+ *   STABLE        what this file exports under "stable": changes only with a deprecation period and a CHANGELOG entry.
+ *   EXPERIMENTAL  exported here for convenience but still moving: expect breaking changes in minor versions.
+ *   ADVANCED      `import ... from 'idev-engine/advanced'` (src/advanced.ts): renderer internals, demo classes, extra models.
+ *                 No stability promise.
+ * The full list with notes is in docs/AI_GUIDE.md ("API stability").
  */
 
-// ---- the one-stop facade -------------------------------------------------------------------------
+// ================================================================================================
+//  STABLE
+// ================================================================================================
+
+// ---- the one-stop facade ---------------------------------------------------------------------------
 export { Engine, type EngineOptions } from './engine';
-
-// ---- physics ---------------------------------------------------------------------------------------
-export { ParticleWorld, substepsFor, type Material } from './physics/particles';
-export { ArticulatedWorld, Body, qmul, qconj, qnorm, qrot, qaxis, qfromto, qlog, type Joint, type Sphere, type Contact, type V3, type Q } from './physics/articulated';
-export { Boat } from './physics/boat';
-
-// ---- rendering ---------------------------------------------------------------------------------------
-export { FluidRenderer } from './render/fluidRenderer';
-export { ParticleRenderer } from './render/renderer';
-export { OrbitCamera } from './render/camera';
-export { SoftMesh, type SkinBinding, type SoftBuffers } from './render/softMesh';
-export { GpuTimer } from './core/timer';
 
 // ---- crowds and animation ---------------------------------------------------------------------------
 export { Crowd, STATE, type SoldierInit } from './crowd/crowd';
-export { CLIP, packClips, FOOTMAN_CLIPS, RIFLEMAN_CLIPS, ARCHER_CLIPS, LEGIONARY_CLIPS, type ClipDef, type JointAnim } from './animation/clips';
-export { Siege, type SiegeConfig, type Era } from './battle/siege';
+export { CLIP, type ClipDef, type JointAnim } from './animation/clips';
+export { UNITS, type UnitSpec } from './modeling/registry';
+export { FOOTMAN, FOOTMAN_LOW, RIFLEMAN, RIFLEMAN_LOW, ARCHER, ARCHER_LOW, LEGIONARY, LEGIONARY_LOW } from './modeling/humanoid';
+export { FOOTMAN_CLIPS, RIFLEMAN_CLIPS, ARCHER_CLIPS, LEGIONARY_CLIPS } from './animation/clips';
 
-// ---- procedural modelling -----------------------------------------------------------------------------
+// ---- procedural modelling ---------------------------------------------------------------------------
 export {
-  buildModel, buildRestModel, placeParts, filterModel, transformMesh,
+  buildModel, placeParts, filterModel,
   type ModelDef, type Part, type JointDef, type BuiltModel, type Shape, type Pattern, type Vec3,
 } from './modeling/model';
 export { voxelizeModel, type VoxelSet, type VoxelizeOptions } from './modeling/voxelize';
-export { UNITS, type UnitSpec } from './modeling/registry';
-export {
-  FOOTMAN, FOOTMAN_LOW, RIFLEMAN, RIFLEMAN_LOW, ARCHER, ARCHER_LOW, LEGIONARY, LEGIONARY_LOW, LEGIONARY_JOINTS, HUMANOID_JOINTS,
-} from './modeling/humanoid';
-export { CONIFER, CONIFER_LOW, OAK, OAK_LOW, TREE_CLIPS } from './modeling/trees';
-export { truckModel, wheelModel } from './modeling/vehicles';
-export { castleModel } from './modeling/castle';
-export { DUMMY, DUMMY_JOINTS, buildDummy } from './modeling/dummy';
-export { describeModels } from './modeling/describe';
 
-// ---- ready-made demos you can embed or read as examples ---------------------------------------------
+// ---- active ragdoll --------------------------------------------------------------------------------
 export { Ragdoll } from './demos/ragdoll';
-export { Inspector } from './demos/inspect';
-export { Forest } from './demos/forest';
-export { Felling } from './demos/felling';
+
+// ---- first person -----------------------------------------------------------------------------------
 export { FpsController } from './game/fps';
-export { VehicleRig } from './vehicle/rig';
+
+// ================================================================================================
+//  EXPERIMENTAL (exported for convenience, still changing)
+// ================================================================================================
+
+/** @experimental GPU physics world: destructible solids, grains, water. The surface will be tidied before 1.0. */
+export { ParticleWorld, substepsFor, type Material } from './physics/particles';
+/** @experimental the CPU articulated-body solver under Ragdoll, and its quaternion helpers. */
+export { ArticulatedWorld, Body, qmul, qconj, qnorm, qrot, qaxis, qfromto, qlog, type Joint, type Sphere, type Contact, type V3, type Q } from './physics/articulated';
+/** @experimental skinned render meshes that follow physics nodes or bones. */
+export { SoftMesh, type SkinBinding, type SoftBuffers } from './render/softMesh';
+/** @experimental the orbit camera (also exposes `override` for first-person cameras). */
+export { OrbitCamera } from './render/camera';
+/** @experimental castle siege coordinator (armies, defenders, guns). */
+export { Siege, type SiegeConfig, type Era } from './battle/siege';

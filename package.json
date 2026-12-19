@@ -1,6 +1,6 @@
 {
   "name": "idev-engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A code-only WebGPU engine: GPU physics (destructible solids, grains, water), skinned crowds of thousands, procedural modelling and active ragdolls. No asset files.",
   "license": "MIT",
   "author": "iDev Games",
@@ -16,10 +16,16 @@
   "main": "./dist-lib/idev-engine.js",
   "module": "./dist-lib/idev-engine.js",
   "types": "./dist-lib/types/index.d.ts",
+  "jsdelivr": "./dist-lib/idev-engine.js",
+  "unpkg": "./dist-lib/idev-engine.js",
   "exports": {
     ".": {
       "types": "./dist-lib/types/index.d.ts",
       "import": "./dist-lib/idev-engine.js"
+    },
+    "./advanced": {
+      "types": "./dist-lib/types/advanced.d.ts",
+      "import": "./dist-lib/advanced.js"
     },
     "./package.json": "./package.json"
   },

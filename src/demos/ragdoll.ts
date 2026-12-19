@@ -70,7 +70,11 @@ export class Ragdoll {
     this.w.joints.push(...this.d.joints);
   }
 
-  static async create(device: GPUDevice, world: ParticleWorld, fluid: FluidRenderer, camera: OrbitCamera): Promise<Ragdoll> {
+  /** `Ragdoll.create(engine)` (preferred) or `Ragdoll.create(device, world, renderer, camera)`. */
+  static async create(engine: { device: GPUDevice; world: ParticleWorld; renderer: FluidRenderer; camera: OrbitCamera }): Promise<Ragdoll>;
+  static async create(device: GPUDevice, world: ParticleWorld, renderer: FluidRenderer, camera: OrbitCamera): Promise<Ragdoll>;
+  static async create(a: GPUDevice | { device: GPUDevice; world: ParticleWorld; renderer: FluidRenderer; camera: OrbitCamera }, w?: ParticleWorld, f?: FluidRenderer, c?: OrbitCamera): Promise<Ragdoll> {
+    const [device, world, fluid, camera] = 'world' in a ? [a.device, a.world, a.renderer, a.camera] as const : [a, w!, f!, c!] as const;
     const r = new Ragdoll(device, world, fluid, camera);
     r.mesh = await SoftMesh.create(device, world.softBuffers, DUMMY, { kind: 'bones', base: BONE_BASE }, 'dummy');
     fluid.softMeshes.push(r.mesh);

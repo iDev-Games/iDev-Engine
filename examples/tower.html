@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Example: destructible tower - iDev Engine</title>
+  <link rel="stylesheet" href="./example.css" />
+  <style>
+    #cross { position: fixed; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid rgba(255,255,255,.85); border-radius: 50%; pointer-events: none; box-shadow: 0 0 4px #000; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="cross"></div>
+  <div id="caption"><b>Destructible tower</b> - a hollow voxel tower built with <code>world.addBody</code>, first-person walking, click-to-blast.<br>
+    <span>Click the canvas to capture the mouse. WASD walk, Shift run, left-click blasts where you aim, R adds a fresh tower. Source: <code>examples/tower.ts</code>.</span></div>
+  <a id="back" href="../examples.html">&larr; all examples</a>
+  <div id="err"></div>
+  <script type="module" src="./tower.ts"></script>
+</body>
+</html>

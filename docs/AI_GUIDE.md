@@ -37,17 +37,41 @@ engine.start();
 ```
 
 - `Engine` (`src/engine.ts`) owns the fixed 60 Hz tick, GPU physics world, crowds and rendering. Everything it wraps is public:
-  `engine.device`, `.world` (ParticleWorld), `.fluid` (FluidRenderer: `shadowFocus`, `softMeshes`, `crowds`), `.camera`, `.crowds`.
+  `engine.device`, `.world` (ParticleWorld), `.renderer` (FluidRenderer: `shadowFocus`, `softMeshes`, `crowds`; `.fluid` is the deprecated alias), `.camera`, `.crowds`.
 - Examples that use ONLY the public API: `examples/crowd.ts` (30 lines), `examples/ragdoll.ts` (10 lines). The heavy demos
   (castle, forest, inspector...) are wired in `src/main.ts` and open from `app.html`.
 - Procedural modelling: `buildModel(def)`, `placeParts`, `filterModel`, `voxelizeModel` (turn any model into destructible physics
   voxels), the ready-made units in `docs/MODELS.md`. Physics: `ParticleWorld` (destructible solids/grains/water on the GPU),
   `ArticulatedWorld` (CPU ragdoll solver). All exports: `src/index.ts`.
-- Needs a WebGPU browser (recent Chrome/Edge, Safari 26+) on https or localhost. Types need `@webgpu/types`.
+- Needs a WebGPU browser (recent Chrome/Edge, Safari 26+) on https or localhost. Types: recent TypeScript includes WebGPU types; older versions need `@webgpu/types` (installing it on a new TypeScript gives "Duplicate identifier GPUBufferUsage"). Verified by installing the packed tarball into an empty project (Node import + strict type-check).
+- **First person:** `new FpsController(canvas, engine.camera, collide)`, then `fps.update(dt)` every frame (it takes over `camera.override`). Yaw 0 looks along +Z and the camera's right-hand side is -X, so `fps.right = (-cos yaw, sin yaw)` (0.1.0 had this mirrored: D strafed left). `fps.ray()` is the crosshair ray (use `engine.world.pick` / `explode` for destruction); `collide(x, z)` returns a corrected position.
 - URL tuning knobs (`?ts=`, `?sub=`, `?bk=`...) are OFF in the library (an app's own query parameters must never change the
   engine); only `app.html` turns them on with `window.__IDEV_URL_PARAMS__ = true` (`src/core/query.ts`).
 - Build/test: `npm run build` (site + examples into dist/), `npm run build:lib` (dist-lib/ ES module + .d.ts), `npm run smoke`
   (opens every demo/example headlessly, fails on any page/console/GPU error, and checks the library imports in Node).
+
+### Building something destructible (verified in `examples/tower.ts`)
+
+1. `engine.world.initEmptySolid(maxParticles)` (<= the `maxParticles` you gave `Engine.create`), then **`engine.world.rigid.enabled = true`**: `initEmptySolid` switches chunk promotion off and nothing switches it back on.
+2. `world.addBody({ x, y, z: Int32Array, count }, { asleep: true, vel? })`: integer lattice cells, any coordinates (sparse unbounded grid); bonds form between face / edge neighbours. `asleep` keeps it standing until hit. Returns `{ first, count }` or `null` when full.
+3. Aim with `await world.pick(origin, dir)` (`kind`: particle | floor | none, `point`) and detonate with `world.explode(x, y, z, radius, impulse = 80)` (severs bonds inside `radius`, shock to 1.5 x radius, applied next frame). A small radius (1.5 to 2 cells) with a small impulse is the way to push or knock out ONE brick; there is no per-brick API.
+4. `setInterval(() => world.promoteChunks(), 400)`: detached clusters become rigid bodies only once they have stopped moving, so promotion lags a blast by a few seconds (measured: 0 bodies at 4 s in one run, 3 bodies / 386 particles a few seconds later). `world.rigid.stats()` shows the bodies.
+5. `world.queuePromotion([{ ids, center }], grip)` makes particle groups YOU added into rigid bodies (trees, props).
+6. The player: `new FpsController(canvas, camera, collide)`; `collide(x, z)` returns the allowed position. The voxel world is not queried: players walk through rubble unless your function prevents it.
+7. Check destruction with `await world.solidStats()` (`brokenPct`, `freeParticles`); `npm run smoke` runs this recipe headlessly.
+8. From a CDN: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.js'` (see `public/cdn-example.html`; verified loading 0.1.0 from jsDelivr in the headless browser). `package.json` has `jsdelivr` / `unpkg` fields so the bare package URL resolves to the entry.
+
+## API stability (before 1.0)
+
+Two entry points. `import ... from 'idev-engine'` is the supported surface; `'idev-engine/advanced'` has no promise.
+
+| Tier | Where | What | Promise |
+|---|---|---|---|
+| **Stable** | `idev-engine` | `Engine`, `Crowd`, `STATE`, `CLIP`, `UNITS`, the unit models and clips, `buildModel` / `placeParts` / `filterModel` / `voxelizeModel` and the model types, `Ragdoll`, `FpsController` | changes only with a deprecation period and a CHANGELOG entry |
+| **Experimental** | `idev-engine` (marked `@experimental` in the types) | `ParticleWorld`, `ArticulatedWorld` + quaternion helpers, `SoftMesh`, `OrbitCamera`, `Siege` | may break in any minor version |
+| **Advanced** | `idev-engine/advanced` | `FluidRenderer`, `ParticleRenderer`, `GpuTimer`, `Boat`, demo classes (`Inspector`, `Forest`, `Felling`, `VehicleRig`), tree / truck / castle / dummy models, `describeModels` | none |
+
+Renamed in 0.2: `engine.fluid` -> `engine.renderer` (alias kept), `Ragdoll.create(engine)` shorthand. Moved to `/advanced` in 0.2 (they were exported from the root in 0.1.x): the renderer classes, `GpuTimer`, `Boat`, `packClips`, the demo classes and the extra models.
 
 ## Running the demos (app.html)
 
@@ -377,7 +401,28 @@ Use this whenever you create or change a unit/model: one command gives a contact
 - **Close-ups**: the inspector uses an override camera with near = 0.04 (the normal orbit camera clips at 1 cell, which made faces look hollow). `--refcrop x0,y0,x1,y1` (fractions) picks one figure out of a turnaround sheet. `--only/--hide` still frame the whole unit.
 - **Lathe shells are single-sided**: add an inner shell (profile reversed, radii x0.96) for anything seen from inside (helmets).
 - **Case study (legionary)**: first inspector run found head 1.7x, shoulders 1.7x, short legs, see-through helmet. Fixed by giving the legionary its OWN skeleton (`LEGIONARY_JOINTS` in humanoid.ts: same joint names/hierarchy so every clip still works, real human proportions: 1.8 m, head 0.15 of height, shoulders 0.36 m apart, hip at 0.5, knee 0.28) and re-authoring every part to it. All checks pass; reference width bands within ~10-20%. A model may use its own `joints` as long as names/hierarchy match (the crowd poses with the detailed model's skeleton, so the LOW model must use the same joints).
-- **TODO**: footman, rifleman, archer and the dummy still use the old chunky shared rig (`HUMANOID_JOINTS`, ~2.1 m, big heads). Re-do each with the inspector the same way (they look toy-like next to the new legionary).
+- **All four soldiers are on the realistic skeleton** (0.2): `HUMAN_JOINTS` (`LEGIONARY_JOINTS` is an alias) is shared by footman, rifleman, archer and legionary; `humanFace()`, `humanLegs()`, `humanArms()`, `humanLow()` in `humanoid.ts` author the common parts. Every unit passes the inspector's proportion checks (archer: head 0.166 / 0.27 m, marginally over for the hood). The old `HUMANOID_JOINTS` rig and the CPU ragdoll dummy are still chunky (the dummy is a stylised crash-test dummy on purpose).
+
+## GPU ragdolls for crowds (`crowd.blast()`, `examples/crowd.ts`)
+
+Thousands of soldiers can become articulated ragdolls at once. These are the *passive* (limp) kind: a death animation made of physics. The
+*active* balancing ragdoll below stays a CPU solver for hero characters.
+- **What triggers one**: (1) `crowd.blast(center, radius, strength = 14, up = 7)` (explosion API; strength = knock speed in cells/s at the centre, linear falloff);
+  (2) `crowd.knock(index, [vx, vy, vz])`; (3) automatically (`crowd.autoRagdoll = true`): a soldier killed by flying debris is knocked along the debris velocity
+  (x0.55, capped 24 cells/s), and one standing on a wall that loses its masonry falls as a ragdoll. Arrow / bullet kills still play the "die" clip.
+- **How**: `src/crowd/ragdolls.ts` (`CrowdRagdolls`, created by `Crowd` when the skeleton is `HUMAN_JOINTS`; trees get none) +
+  `shaders/crowd_ragdoll.wgsl` with four kernels: `blast` (mark soldiers), `spawn` (allocate a slot, initialise the 11 bodies from last frame's animated pose, so a
+  running soldier keeps running momentum), `step` (ONE THREAD PER RAGDOLL runs the whole XPBD substep loop at ~300 Hz on private arrays: gravity, joint position
+  constraints, hinge / cone limits, ground-plane sphere contacts with Coulomb friction, joint damping), `emit` (writes bone matrices into the crowd's `jointMats`, so
+  the normal crowd mesh draws it, weapon and shield stay in the hand). Physical spec (masses, spheres, limits): `modeling/ragdollSpec.ts`.
+- **Soldier record markers** (state stays 2 = dead so guns, census and fall logic need no change): `clipA = 100` pending, `101` active (slot index in the bits of `speed`);
+  knock velocity of a pending one rides in `tx` (x), `speedMul` (y), `tz` (z). The pose pass skips ragdolls.
+- **Sleep**: a ragdoll below 0.25 cells/s for 0.8 s sleeps; `emit` writes its final pose once and then skips it, so settled battlefields cost almost nothing.
+- **Slots**: `Crowd.create(..., { ragdollSlots })` (default 4096, 750 bytes each; `engine.addCrowd(unit, cap, { ragdollSlots })`). When full, extra deaths play the die clip.
+- **Measured** (dev GPU, headless): 4,000 soldiers blasted at once: about +2 ms/frame while moving, +1.4 ms with all asleep; 2,095 attackers + 214 defenders ragdolled in a castle blast.
+- **Limits**: ground plane only (no collision with rubble or other ragdolls, so piles overlap), passive only (no balance, no getting up), 11 bodies (hands follow the forearms), no gun-kill hook yet.
+- **Look / test**: `shot --page examples/crowd.html --eval "(async()=>{const e=__example;await new Promise(s=>setTimeout(s,3000));e.legion.blast([64,0,-30],10,16,8);await new Promise(s=>setTimeout(s,1500));return JSON.stringify(await e.legion.ragdollStats())})()"` (add `e.engine.camera.override={eye:[96,13,-8],target:[64,1.5,-30],fov:0.9}` to frame it). `npm run smoke` asserts that a blast allocates ragdolls.
+- **Gotchas learned**: a readback from a buffer without `COPY_SRC` fails silently (GPU validation errors are invisible unless the page listens: `Engine` now logs them); the headless GPU queue lags by seconds, so time-based screenshots of fast events show the end state.
 
 ## Active ragdoll / procedural animation (`?demo=ragdoll`, `examples/ragdoll.ts`)
 
@@ -386,11 +431,11 @@ A Euphoria-style dummy: nothing is animated, the motion comes from muscles + a c
 - **Rig** `src/modeling/dummy.ts`: yellow crash dummy (ModelDef `DUMMY`), masses and collision spheres (`SPECS`), `buildDummy()`. Units are lattice cells (0.5 m); total mass 77.8 units.
 - **Controller** `src/demos/ragdoll.ts`: capture-point balance (com + v/omega0, low-passed), 2-bone leg IK, stance legs commanded to full length at a limited rate (this holds the pelvis up without catapulting it), swing-foot stepping with lift, re-centring steps once settled, a clamped pelvis assist force + root stabiliser, arm spread, a 0.9 s startup grace period, fall detection -> limp with arms bracing towards the fall.
 - **Rendering**: SoftMesh `{kind:'bones', base}` binding; vertex joint index is `u[vi*8+7]&255`; bone transforms are written every frame into slots `BONE_BASE (1500) + body` of the rigid-body buffer (pivot position + quaternion).
-- **Use it**: `const r = await Ragdoll.create(engine.device, engine.world, engine.fluid, engine.camera); engine.onFrame((dt) => r.update(dt));`
+- **Use it**: `const r = await Ragdoll.create(engine); engine.onFrame((dt) => r.update(dt));`
 - **Controls**: click = shove (impulse along the view ray at the hit body), Shift+click = hard, Space = go limp / recover, R = reset, drag/wheel = camera. API: `.info`, `.state`, `.steps`, `.shove(body, dir, impulse)`, `.reset()`, `.w.bodies`.
 - **Measured**: stands indefinitely (60 s runs at 144/90/60/40 fps all stable, tilt < 3 deg); impulse 100 is absorbed, 150 (~1 m/s) -> one step and recovery, 300 falls, braces and lies down - identical at 30/60/144 fps because the controller and solver run on a fixed internal step fed by an accumulator. Test at any frame rate with `__engine.ragdoll().update(dt)` in a loop.
 - **Gotchas learned**: (1) hinge muscles must be given a pure hinge-axis target (compute the angle), anything off-axis fights the hinge constraint and explodes; (2) a pelvis with three stiff constraints pitches unless the root stabiliser is on; (3) do not re-latch planted foot targets to the actual foot every frame; (4) IK to the actual hip only gives a crouch - command the stance leg length; (5) body speeds are clamped (30 / 40) as a safety net; (6) stiff muscles on light bodies (feet) make the whole figure chatter - keep foot k ~3000; (7) tune on the fixed step: tuning at 2 ms frames hid instabilities that appeared at 16 ms; (8) pelvis assist PD gains matter (kp 15, kd 8 per mass): too stiff gives a slow limit cycle that topples it after ~10 s.
-- **Next**: walking gait, getting up, grabbing, more characters, hits from physics bodies/projectiles, GPU-batched ragdoll crowds.
+- **Next**: walking gait, getting up, grabbing, a balancing controller on the GPU (the crowd ragdolls above are passive), ragdoll-vs-ragdoll and rubble collision.
 
 ## Rendering pipeline (realism)
 

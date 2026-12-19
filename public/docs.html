@@ -28,6 +28,9 @@
     <a href="#engine">The Engine object</a>
     <a href="#crowds">Crowds</a>
     <a href="#ragdoll">Ragdolls</a>
+    <a href="#cdn">No build step (CDN)</a>
+    <a href="#world">Controlling the world</a>
+    <a href="#scope">What it is / is not</a>
     <a href="#modelling">Procedural models</a>
     <a href="#physics">Physics world</a>
     <a href="#demos">Demo runner</a>
@@ -42,8 +45,8 @@
 
     <h2 id="install">Install</h2>
 <pre><code>npm i idev-engine
-npm i -D typescript @webgpu/types      # types for the GPU objects in the API</code></pre>
-    <p>The package is a single ES module with no runtime dependencies. Add <code>"types": ["@webgpu/types"]</code> to your <code>tsconfig.json</code>. You need a WebGPU browser (recent Chrome or Edge, Safari 26+) and a page served over https or <code>http://localhost</code>.</p>
+npm i -D typescript                     # recent TypeScript already includes the WebGPU types</code></pre>
+    <p>The package is a single ES module with no runtime dependencies. If your TypeScript reports <code>Cannot find name 'GPUDevice'</code>, run <code>npm i -D @webgpu/types</code> and add <code>"types": ["@webgpu/types"]</code> to your <code>tsconfig.json</code> (do not do this on a TypeScript that already has the types: the two clash). You need a WebGPU browser (recent Chrome or Edge, Safari 26+) and a page served over https or <code>http://localhost</code>.</p>
 
     <h2 id="quickstart">Quickstart</h2>
 <pre><code>&lt;canvas id="c" style="width:100vw;height:100vh;display:block"&gt;&lt;/canvas&gt;
@@ -58,6 +61,17 @@ npm i -D typescript @webgpu/types      # types for the GPU objects in the API</c
 &lt;/script&gt;</code></pre>
     <p>With Vite: <code>npm create vite@latest</code>, pick vanilla-ts, install <code>idev-engine</code> and put the code above in <code>main.ts</code>.</p>
 
+    <h2 id="cdn">No build step: load it from a CDN</h2>
+<pre><code>&lt;canvas id="c" style="width:100vw;height:100vh;display:block"&gt;&lt;/canvas&gt;
+&lt;script type="module"&gt;
+  import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.js';
+  const engine = await Engine.create(document.getElementById('c'));
+  const legion = await engine.addCrowd('legionary', 600);
+  legion.spawn([{ x: 64, z: 0, heading: 0, state: STATE.march, tx: 64, tz: 120 }]);
+  engine.start();
+&lt;/script&gt;</code></pre>
+    <p>The package is plain ES modules with no dependencies, so <a href="https://www.jsdelivr.com/package/npm/idev-engine">jsDelivr</a> (or unpkg) serves it as it is. A complete page you can copy: <a href="cdn-example.html">cdn-example.html</a> (<a href="https://github.com/iDev-Games/iDev-Engine/blob/main/public/cdn-example.html">source</a>). Notes: pin the version (<code>@0.2</code>) so a new release cannot change your page; the extras are a second file, <code>.../dist-lib/advanced.js</code>; serve the page over https or <code>http://localhost</code> (WebGPU does not run from <code>file://</code>); there is no minified build, the files are readable on purpose so stack traces make sense.</p>
+
     <h2 id="engine">The Engine object</h2>
     <p><code>Engine.create(canvas, options?)</code> requests a GPU, configures the canvas and builds a physics world, the PBR renderer and an orbit camera. It throws a readable error if WebGPU is missing.</p>
     <table>
@@ -67,25 +81,64 @@ npm i -D typescript @webgpu/types      # types for the GPU objects in the API</c
       <tr><td>engine.start() / stop()</td><td>Run or halt the loop. Physics ticks at a fixed 60 Hz; <code>engine.paused</code> freezes it.</td></tr>
       <tr><td>engine.camera</td><td>Orbit camera: <code>target</code>, <code>distance</code>, <code>yaw</code>, <code>pitch</code>. Drag to orbit, wheel to zoom.</td></tr>
       <tr><td>engine.world</td><td>The GPU <code>ParticleWorld</code> (destructible solids, grains, water).</td></tr>
-      <tr><td>engine.fluid</td><td>The renderer: <code>shadowFocus</code> (what the sun shadow covers), <code>softMeshes</code>, <code>crowds</code>.</td></tr>
+      <tr><td>engine.renderer</td><td>The scene renderer: <code>shadowFocus</code> (what the sun shadow covers), <code>softMeshes</code>, <code>crowds</code>. (<code>engine.fluid</code> is the deprecated old name.)</td></tr>
       <tr><td>engine.device</td><td>The raw <code>GPUDevice</code>, for your own passes.</td></tr>
     </table>
     <p>Options: <code>grid</code> (domain size in cells, 1 cell = 0.5 m), <code>maxParticles</code>, <code>material</code> (<code>'solid' | 'grains' | 'water' | 'mixed'</code>), <code>tick</code>.</p>
 
     <h2 id="crowds">Crowds</h2>
     <p>A <code>Crowd</code> is thousands of skinned, animated soldiers drawn with instancing, GPU frustum culling and two levels of detail. Each soldier gets a deterministic variation (height, colours, equipment). Spawn them with <code>crowd.spawn(SoldierInit[])</code>: position <code>x, z</code> (and <code>y</code> for a wall top), <code>heading</code>, <code>team</code>, <code>state</code> (<code>STATE.march | fight | dead | preview | hold</code>), a march target <code>tx, tz</code>, <code>clip</code> (<code>CLIP.idle | walk | run | attack | die</code>) and <code>speedMul</code>. Debris from the physics world can kill soldiers it hits.</p>
+    <h3>Explosions and GPU ragdolls</h3>
+<pre><code>legion.blast([64, 0, -30], 10, 16, 8);          // centre, radius (cells), knock speed at the centre, extra upward speed
+legion.knock(42, [4, 6, 0]);                    // one soldier
+const { allocated, awake } = await legion.ragdollStats();</code></pre>
+    <p>Every soldier in the blast becomes an articulated ragdoll solved on the GPU (one thread per ragdoll), is thrown outwards and comes to rest; resting ragdolls sleep and cost almost nothing. Soldiers killed by flying debris from the physics world, or standing on a wall that collapses, become ragdolls automatically (<code>crowd.autoRagdoll</code>). Crowd ragdolls are passive and collide with the ground only. <code>Crowd.create(..., { ragdollSlots })</code> sets how many can exist at once (default 4096).</p>
 
     <h2 id="ragdoll">Ragdolls</h2>
 <pre><code>import { Engine, Ragdoll } from 'idev-engine';
 
 const engine = await Engine.create(canvas);
-const dummy = await Ragdoll.create(engine.device, engine.world, engine.fluid, engine.camera);
+const dummy = await Ragdoll.create(engine);
 engine.onFrame((dt) =&gt; dummy.update(dt));
 engine.start();
 
 dummy.shove(1, [0.4, 0.1, 1], 150);   // body 1 (spine), direction, impulse: one step, then recovers
 dummy.shove(1, [0.4, 0.1, 1], 330);   // harder: it falls</code></pre>
     <p>Joints are muscles driven by a controller (capture-point balance, leg IK, stepping, bracing); the solver is an XPBD articulated-body solver (<code>ArticulatedWorld</code>) that runs on a fixed internal 480 Hz step, so behaviour does not depend on the frame rate. Click-to-shove, <code>Space</code> to go limp and <code>R</code> to reset are built in.</p>
+
+    <h2 id="world">Controlling the physics world</h2>
+    <p>The destructible world is made of <b>bonded voxels</b> ("particles", one per lattice cell, 1 cell = 0.5 m). You build things from integer cells, aim with a ray, and detonate. The whole recipe, tested in <a href="docs/examples/tower.ts.txt">examples/tower.ts</a>:</p>
+<pre><code>const world = engine.world;
+world.initEmptySolid(120_000);        // 1. prepare an empty destructible world (capacity = engine's maxParticles)
+world.rigid.enabled = true;           //    initEmptySolid() turns chunk promotion OFF; turn it back on
+
+world.addBody(                        // 2. add a bonded body: any integer cells, bonds form between neighbours
+  { x: Int32Array.from(xs), y: Int32Array.from(ys), z: Int32Array.from(zs), count: xs.length },
+  { asleep: true });                  //    asleep = it stands until something hits it
+
+const hit = await world.pick(origin, dir);              // 3. what does this ray hit? { kind: 'particle' | 'floor' | 'none', point }
+if (hit.kind !== 'none') world.explode(x, y, z, 7, 120); //    sever bonds within radius 7 and throw a shock out to 10.5 (applied next frame)
+
+setInterval(() =&gt; void world.promoteChunks(), 400);     // 4. pieces that break off become rigid bodies once they settle</code></pre>
+    <table>
+      <tr><th>Call</th><th>What it does</th></tr>
+      <tr><td>world.addBody(voxels, {asleep, vel})</td><td>Append bonded cells to the running world. Returns <code>{first, count}</code> (the particle ids) or <code>null</code> if the world is full.</td></tr>
+      <tr><td>world.explode(x, y, z, radius, impulse = 80)</td><td>Cut bonds and push everything near a point. <b>This is also how you push or knock out a single brick:</b> a small radius (1.5 to 2 cells) with a small impulse (10 to 30) affects only the cells around that point.</td></tr>
+      <tr><td>await world.pick(origin, dir)</td><td>GPU ray march through the particle grid (any material). Use it for crosshairs and mouse clicks.</td></tr>
+      <tr><td>world.promoteChunks()</td><td>Finds detached clusters and turns them into rigid bodies. A cluster is only promoted once it has stopped moving, so expect a few seconds after a blast. Call it a couple of times a second. Needs <code>world.rigid.enabled = true</code> in worlds made with <code>initEmptySolid</code>.</td></tr>
+      <tr><td>world.queuePromotion(groups, grip)</td><td>Turn particle groups you added yourself (<code>{ids, center}[]</code>) into rigid bodies from the next frame: a falling tree, a wheel, a prop. Used by the forest demo.</td></tr>
+      <tr><td>await world.meter() / solidStats()</td><td>Destruction progress (<code>bondsAlive</code>, <code>brokenPct</code>, <code>freeParticles</code>); poll a few times a second, not per frame.</td></tr>
+    </table>
+    <h3>The player and the world</h3>
+    <p><code>FpsController</code> walks on flat ground and asks <b>your</b> function <code>collide(x, z)</code> where the player may stand (return the corrected position). The engine does not collide the player with the voxel world, so a player walks through rubble unless your function says otherwise; for static structures test their footprint (as the tower example does), for rubble you would query the world yourself. Collision of the player with rubble is on the roadmap.</p>
+
+    <h2 id="scope">What it is, and what it is not</h2>
+    <ul class="tick warn">
+      <li><b>Not a general game engine.</b> There is no scene graph, no per-object rigid bodies you can create at will, no editor and no asset pipeline. What it has is: GPU voxel / particle destruction, water and grains, skinned crowds, procedural models and ragdolls.</li>
+      <li><b>You work in voxels and explosions</b> for destruction, in crowds and soldiers for armies, and in <code>ModelDef</code> parts for anything you want to look at.</li>
+      <li><b>WebGPU only.</b> No WebGL fallback; old browsers cannot run it, and some headless Chrome setups lack a GPU backend.</li>
+      <li><b>Early (v0.2).</b> The API changes before 1.0; the main entry point is the supported surface and <code>idev-engine/advanced</code> carries no promise.</li>
+    </ul>
 
     <h2 id="modelling">Procedural models</h2>
 <pre><code>import { buildModel, type ModelDef } from 'idev-engine';
@@ -126,14 +179,14 @@ npm run ai -- eval "window.__engine.world.count" --query "?mat=solid" --wait 300
 npm run smoke                                                                       # every demo and example, fails on any error</code></pre>
 
     <h2 id="examples">Example source</h2>
-    <p>The two library examples are short enough to read in full: <a href="docs/examples/crowd.ts.txt">crowd.ts</a> (marching legion) and <a href="docs/examples/ragdoll.ts.txt">ragdoll.ts</a>. They import only from the package entry point.</p>
+    <p>The library examples are short enough to read in full: <a href="docs/examples/crowd.ts.txt">crowd.ts</a> (marching legion, click to explode), <a href="docs/examples/ragdoll.ts.txt">ragdoll.ts</a> and <a href="docs/examples/tower.ts.txt">tower.ts</a> (a destructible tower you can walk around, with first-person controls). They import only from the package entry point.</p>
 
     <h2 id="trouble">Troubleshooting</h2>
     <ul class="tick warn">
       <li><b>"WebGPU is not available"</b> - use a current Chrome, Edge or Safari 26+, and serve the page over https or localhost; plain <code>http://</code> sites do not get WebGPU.</li>
       <li><b>Black canvas, no error</b> - check the browser console for a shader or GPU message; the library throws a readable error for the common cases.</li>
       <li><b>Low frame rate</b> - reduce crowd sizes or <code>maxParticles</code>; the numbers on the home page come from one development GPU.</li>
-      <li><b>TypeScript cannot find GPUDevice</b> - install <code>@webgpu/types</code> and list it under <code>compilerOptions.types</code>.</li>
+      <li><b>TypeScript cannot find GPUDevice</b> - your TypeScript is older than its built-in WebGPU types: install <code>@webgpu/types</code> and list it under <code>compilerOptions.types</code>. <b>"Duplicate identifier GPUBufferUsage"</b> means the opposite: remove <code>@webgpu/types</code>.</li>
     </ul>
   </main>
 </div>

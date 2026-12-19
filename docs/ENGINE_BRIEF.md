@@ -221,3 +221,7 @@ Treat everything built so far as DEMOS of engine capabilities, not one game; add
 - New: `src/engine.ts` (`Engine` facade) + `src/index.ts` (public API) -> `npm run build:lib` (dist-lib ES module + .d.ts, 367 kB tarball), `examples/` (crowd, ragdoll use only the public API), static website in `public/` (landing, examples, docs; screenshots in `public/img`), `llms.txt`, README, LICENSE (MIT), CHANGELOG, `tools/smoke.mjs` (every page must load without errors + library imports in Node).
 - Library hygiene: URL tuning knobs are opt-in (`src/core/query.ts`); no top-level DOM access.
 - Still to do before/after publishing: choose the real repository URL / homepage for package.json, publish to npm (name `idev-engine` was free on the registry), host `dist/`, re-model footman/rifleman/archer with the inspector, GPU ragdoll port, hit-triggered ragdoll for crowd soldiers.
+
+## 0.2.0 (2026-12-20)
+- Done: API tiers (main / advanced entry points), all four soldiers re-modelled on HUMAN_JOINTS, GPU crowd ragdolls with debris / blast / wall-collapse triggers (passive, ground only, sleeping).
+- Next: ragdoll-vs-ragdoll and rubble collision, gun-kill hook, GPU balancing controller (active ragdolls for crowds), re-model the CPU dummy, publish 0.2.0.

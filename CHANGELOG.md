@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0
+
+- **GPU ragdolls for crowds:** `crowd.blast(center, radius)`, `crowd.knock(i, v)`, `crowd.ragdollStats()`. Thousands of soldiers become articulated ragdolls solved on the GPU (one thread per ragdoll); soldiers killed by flying debris or by a collapsing wall ragdoll automatically (`crowd.autoRagdoll`). 4,000 at once cost about 2 ms per frame. The crowd example now explodes where you click.
+- **Re-modelled footman, rifleman and archer** to realistic human proportions on the shared `HUMAN_JOINTS` skeleton (all four soldiers now pass the inspector's proportion checks).
+- **API tiers (breaking, pre-1.0):** the main entry point is now the supported surface (37 exports); renderer classes, `GpuTimer`, `Boat`, `packClips`, demo classes (`Inspector`, `Forest`, `Felling`, `VehicleRig`) and extra models moved to `idev-engine/advanced`. New: `engine.renderer` (`engine.fluid` kept as a deprecated alias), `Ragdoll.create(engine)`, `Crowd.create(..., { ragdollSlots })`.
+- `Engine` now logs GPU validation errors and device loss to the console.
+- **New example:** `examples/tower.ts`, a destructible voxel tower you can walk around and blast, using only the public API (`initEmptySolid`, `addBody`, `pick`, `explode`, `promoteChunks`, `FpsController`).
+- **Docs:** CDN usage (jsDelivr; `jsdelivr` / `unpkg` fields in package.json; `public/cdn-example.html`), a verified "controlling the physics world" recipe, and an explicit "what it is and is not" section.
+
+## 0.1.1
+
+- **Fixed:** `FpsController` strafing was mirrored (D moved left, A moved right). `FpsController.right` now matches the camera's right-hand side. `npm run smoke` now asserts this on every run. Affects the forest demo and anything built on `FpsController` (found by a first-person tower demo built with the npm package).
+- Install docs: recent TypeScript already includes the WebGPU types; `@webgpu/types` is only needed on older versions (installing both causes duplicate-identifier errors).
+- Repository, homepage and bugs URLs added to the package; GitHub Pages deploy workflow.
+
 ## 0.1.0 - first public preview
 
 - **Library:** `idev-engine` npm package (ES module, no runtime dependencies, `.d.ts` types). `Engine` facade: GPU device, physics world, renderer, camera, frame loop, `addCrowd`.

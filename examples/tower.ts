@@ -1,0 +1,68 @@
+import { Engine, FpsController } from '../src/index';
+
+// A hollow stone tower you can walk around and blow up, built with the public API only:
+//   world.initEmptySolid()  prepare an empty destructible world
+//   world.addBody()         add bonded voxels (integer cells)         -> the tower
+//   world.pick() + explode  aim and detonate                          -> the destruction
+//   world.promoteChunks()   turn pieces that break off into rigid bodies (they then tumble as solid chunks)
+// Click the canvas to capture the mouse, WASD / Shift to walk and run, left-click to blast the tower, R to add a fresh tower.
+async function main() {
+  const engine = await Engine.create(document.getElementById('c') as HTMLCanvasElement, { maxParticles: 120_000 });
+  const world = engine.world;
+  world.initEmptySolid(120_000);
+  world.rigid.enabled = true;                  // initEmptySolid() switches chunk promotion off; this turns it back on
+
+  const CX = 64, CZ = 64, SIZE = 15, WALL = 2, HEIGHT = 36;
+  function addTower(): void {
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+    const x0 = CX - (SIZE >> 1), z0 = CZ - (SIZE >> 1);
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let i = 0; i < SIZE; i++) {
+        for (let k = 0; k < SIZE; k++) {
+          const wall = i < WALL || k < WALL || i >= SIZE - WALL || k >= SIZE - WALL;
+          const floor = y < 2 || y % 12 === 0;                                   // ground slab and a floor every 12 cells
+          const window = y % 9 >= 4 && y % 9 <= 6 && ((i >= 6 && i <= 8) || (k >= 6 && k <= 8)) && y > 2;
+          if ((wall && !window) || floor) { xs.push(x0 + i); ys.push(y); zs.push(z0 + k); }
+        }
+      }
+    }
+    // asleep = it stands still until something hits it
+    world.addBody({ x: Int32Array.from(xs), y: Int32Array.from(ys), z: Int32Array.from(zs), count: xs.length }, { asleep: true });
+  }
+  addTower();
+
+  // first person: the controller only needs a function that keeps the player out of solid things (here: the tower's footprint)
+  const half = SIZE / 2 + 1.5;
+  const collide = (x: number, z: number): [number, number] => {
+    const dx = x - CX, dz = z - CZ;
+    if (Math.abs(dx) < half && Math.abs(dz) < half) {
+      if (half - Math.abs(dx) < half - Math.abs(dz)) x = CX + Math.sign(dx || 1) * half;
+      else z = CZ + Math.sign(dz || 1) * half;
+    }
+    return [x, z];
+  };
+  const fps = new FpsController(engine.canvas, engine.camera, collide);
+  fps.x = CX; fps.z = CZ - 40; fps.yaw = 0;
+  engine.renderer.shadowFocus = { center: [CX, 10, CZ], radius: 60 };
+  engine.onFrame((dt) => fps.update(dt));
+
+  // left click: aim the crosshair ray at the first solid thing and detonate a little inside it
+  fps.clicks.push(async () => {
+    const { origin, dir } = fps.ray();
+    const hit = await world.pick(origin, dir);
+    if (hit.kind === 'none') return;
+    world.explode(hit.point[0] + dir[0] * 1.5, hit.point[1] + dir[1] * 1.5, hit.point[2] + dir[2] * 1.5, 7, 120);
+  });
+  setInterval(() => void world.promoteChunks(), 400);
+  window.addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') addTower(); });
+
+  engine.start();
+  (window as unknown as { __started: boolean }).__started = true;
+  (window as unknown as { __example: unknown }).__example = { engine, fps };
+}
+
+main().catch((e) => {
+  const el = document.getElementById('err')!;
+  el.style.display = 'grid';
+  el.textContent = String(e?.message ?? e);
+});

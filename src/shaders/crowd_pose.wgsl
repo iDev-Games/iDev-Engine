@@ -59,6 +59,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
   if (i >= poseInfo.count) { return; }
   let s = soldiers[i];
+  if (s.state == 2u && s.clipA >= 100u) { return; }      // ragdoll: crowd_ragdoll.wgsl writes these bones
 
   let ch = cos(s.heading); let sh = sin(s.heading);
   // Ry(heading) maps local +Z to (sin h, 0, cos h)

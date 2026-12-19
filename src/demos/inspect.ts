@@ -77,7 +77,7 @@ export class Inspector {
     this.world.clearParticles();
     this.fluid.studio = { mode: 1, color: [0.22, 0.23, 0.25] };
     this.fluid.shadowFocus = { center: [ORIGIN[0], 2, ORIGIN[1]], radius: 14 };
-    const hud = document.getElementById('hud'); if (hud) hud.style.display = 'none';
+    for (const id of ['hud', 'back']) { const el = document.getElementById(id); if (el) el.style.display = 'none'; }
     this.view('front');
   }
 

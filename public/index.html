@@ -34,6 +34,7 @@
       <a class="btn primary" href="app.html">Blow up a castle</a>
       <a class="btn" href="examples.html">All examples</a>
       <span class="install"><span>$</span> npm i idev-engine</span>
+      <a class="btn" href="docs.html#cdn">or from a CDN, no build</a>
     </div>
   </div>
 </header>
@@ -56,7 +57,7 @@
       <a class="card" href="examples/ragdoll.html" style="color:inherit;text-decoration:none">
         <img src="img/ragdoll.jpg" alt="A yellow crash-test dummy falling after a shove" loading="lazy" />
         <div class="body"><span class="tag">Procedural animation</span><h3>Active ragdolls</h3>
-          <p>Nothing is keyframed. Muscles, a capture-point balance controller and foot stepping keep the dummy upright; push it hard enough and it braces and falls.</p></div>
+          <p>Nothing is keyframed. Muscles, a capture-point balance controller and foot stepping keep the dummy upright; push it hard enough and it braces and falls. Blow up a crowd and thousands of soldiers become GPU ragdolls.</p></div>
       </a>
       <a class="card" href="app.html?demo=inspect&unit=legionary" style="color:inherit;text-decoration:none">
         <img src="img/inspector.png" alt="A contact sheet of a procedurally modelled Roman legionary" loading="lazy" />
@@ -121,7 +122,7 @@ engine.start();</code></pre>
       <tr><td>Soldiers alone</td><td>20,000: 3.0 ms, 50,000: 6.4 ms, 100,000: 12.7 ms, 200,000: 23.7 ms (roughly linear).</td></tr>
       <tr><td>Destruction</td><td>A castle of about 200,000 particles and 1.65 million bonds stands still, then collapses after one explosive at about 3 ms per frame of physics.</td></tr>
       <tr><td>Water / grains</td><td>1,048,576 water particles and up to 5,000,000 grains are supported (see the AI guide for per-kernel timings).</td></tr>
-      <tr><td>Ragdoll</td><td>Stable for 60 seconds at 40 to 144 fps; absorbs a 1 m/s shove with one step.</td></tr>
+      <tr><td>Ragdolls</td><td>The balancing dummy is stable for 60 seconds at 40 to 144 fps and absorbs a 1 m/s shove with one step. 4,000 crowd soldiers blasted into GPU ragdolls at once cost about 2 ms per frame.</td></tr>
     </table>
   </div>
 </section>
@@ -129,13 +130,14 @@ engine.start();</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.1 preview</h2>
+      <h2>Status: v0.2 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
         <li>WebGPU only: recent Chrome or Edge, or Safari 26+, on https or localhost. There is no WebGL fallback.</li>
-        <li>Only the legionary has been re-modelled to realistic proportions; the footman, rifleman and archer are still chunky.</li>
-        <li>The ragdoll is a CPU solver with one character; a GPU port for crowds of ragdolls is planned.</li>
-        <li>The API is not stable yet and will change before 1.0.</li>
+        <li>Not a general game engine: no scene graph, no editor, no per-object rigid bodies you create at will. It does GPU voxel destruction, water, crowds, procedural models and ragdolls (<a href="docs.html#scope">details</a>).</li>
+        <li>The player does not collide with rubble: you supply the collision function.</li>
+        <li>Crowd ragdolls run on the GPU by the thousand but are passive: they fall and lie down, collide with the ground only, and do not get up. The balancing ragdoll is a CPU solver for one hero character.</li>
+        <li>The API is not stable yet and will change before 1.0 (the main entry point is the supported surface; <code>idev-engine/advanced</code> has no promise).</li>
         <li>Numbers above come from one development GPU, not a hardware survey.</li>
       </ul>
     </div>

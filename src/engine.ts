@@ -46,6 +46,7 @@ export class Engine {
     readonly device: GPUDevice,
     readonly canvas: HTMLCanvasElement,
     readonly world: ParticleWorld,
+    /** @deprecated old name of `renderer`; kept as an alias until 1.0. */
     readonly fluid: FluidRenderer,
     readonly camera: OrbitCamera,
     private tick: number,
@@ -55,6 +56,9 @@ export class Engine {
     fluid.crowds = this.crowds;
     fluid.showFrame = false;
   }
+
+  /** The scene renderer: PBR, sun shadows, SSAO, crowds, soft meshes. `shadowFocus` sets what the sun shadow covers. */
+  get renderer(): FluidRenderer { return this.fluid; }
 
   /** Request a GPU, configure the canvas and build the world + renderer. Throws a readable Error if WebGPU is unavailable. */
   static async create(canvas: HTMLCanvasElement, opts: EngineOptions = {}): Promise<Engine> {
@@ -70,6 +74,9 @@ export class Engine {
         maxBufferSize: Math.min(adapter.limits.maxBufferSize, 1 << 28),
       },
     });
+    // GPU validation / out-of-memory problems are otherwise silent: surface them in the console
+    device.addEventListener('uncapturederror', (e) => console.error('[idev-engine] GPU error:', (e as GPUUncapturedErrorEvent).error.message));
+    void device.lost.then((i) => console.error('[idev-engine] GPU device lost:', i.message));
     const context = canvas.getContext('webgpu')!;
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device, format, alphaMode: 'opaque' });
@@ -83,10 +90,10 @@ export class Engine {
   }
 
   /** Create a crowd of up to `capacity` animated soldiers of a built-in unit (see UNITS / docs/MODELS.md) or of your own UnitSpec. */
-  async addCrowd(unit: string | UnitSpec, capacity = 1024): Promise<Crowd> {
+  async addCrowd(unit: string | UnitSpec, capacity = 1024, opts: { ragdollSlots?: number } = {}): Promise<Crowd> {
     const spec = typeof unit === 'string' ? UNITS.find((u) => u.id === unit) : unit;
     if (!spec) throw new Error(`Unknown unit "${unit}". Available: ${UNITS.map((u) => u.id).join(', ')}`);
-    const crowd = await Crowd.create(this.device, this.world, spec.model, spec.lowModel, spec.clips, capacity);
+    const crowd = await Crowd.create(this.device, this.world, spec.model, spec.lowModel, spec.clips, capacity, opts);
     this.crowds.push(crowd);
     return crowd;
   }

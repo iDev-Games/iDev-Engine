@@ -7,13 +7,14 @@ struct Soldier {
   blend: f32, clipA: u32, clipB: u32, scale: f32,
   tx: f32, tz: f32, speedMul: f32, hitTime: f32,
 };
+// A dead soldier with clipA >= 100 is a RAGDOLL (100 pending, 101 active; see crowd_ragdoll.wgsl): its own kernels move it.
 // state: 0 march, 1 fight, 2 dead, 3 preview (animate in place, never move or die), 4 hold (stand on a post, face
 // `heading`, play the attack clip for 0.9 s after each shot; `hitTime` of a living soldier = time of its last shot)
 struct U {
   simDt: f32, time: f32, count: u32, hitSpeed: f32,
   castle: vec4<f32>,     // x0, x1, z0, z1 of the structure (soldiers in "fight" face its centre)
   tuning: vec4<f32>,     // walk speed, run speed, run distance, hit radius
-  hitEnabled: vec4<u32>, // x = 1 when the particle grid is valid
+  hitEnabled: vec4<u32>, // x = 1 when the particle grid is valid, y = 1 when deaths by debris / falling become ragdolls
 };
 
 @group(0) @binding(1) var<storage, read_write> soldiers: array<Soldier>;
@@ -34,8 +35,8 @@ fn angleLerp(a: f32, b: f32, t: f32) -> f32 {
 
 /// Is there a solid particle within sqrt(r2) of `probe` that moves faster than sqrt(minSpeed2)?
 /// (minSpeed2 = 0 asks "is there any masonry here" = support test.) Water never counts.
-fn solidNear(probe: vec3<f32>, r2: f32, minSpeed2: f32) -> bool {
-  if (params.wrap.x == 0u && !(all(probe >= vec3<f32>(1.0)) && all(probe < vec3<f32>(params.grid.xyz) - vec3<f32>(1.0)))) { return false; }
+fn solidHit(probe: vec3<f32>, r2: f32, minSpeed2: f32) -> vec4<f32> {
+  if (params.wrap.x == 0u && !(all(probe >= vec3<f32>(1.0)) && all(probe < vec3<f32>(params.grid.xyz) - vec3<f32>(1.0)))) { return vec4<f32>(0.0); }
   let ci = pointCell(probe);
   beginNeighbours(ci);
   for (var dz = -1; dz <= 1; dz++) {
@@ -50,20 +51,29 @@ fn solidNear(probe: vec3<f32>, r2: f32, minSpeed2: f32) -> bool {
           let d = probe - pj.xyz;
           if (dot(d, d) < r2) {
             let v = sortedVel[j].xyz;
-            if (dot(v, v) >= minSpeed2) { return true; }
+            if (dot(v, v) >= minSpeed2) { return vec4<f32>(v, 1.0); }
           }
         }
       }
     }
   }
-  return false;
+  return vec4<f32>(0.0);
 }
-fn kill(s: ptr<function, Soldier>) {
+fn solidNear(probe: vec3<f32>, r2: f32, minSpeed2: f32) -> bool { return solidHit(probe, r2, minSpeed2).w > 0.5; }
+/// Kill a soldier. With ragdolls enabled it is marked "pending ragdoll" and knocked along `vel` (the debris that hit it).
+fn kill(s: ptr<function, Soldier>, vel: vec3<f32>) {
   (*s).state = 2u;
   (*s).clipB = DIE;
   (*s).blend = 0.0;
   (*s).hitTime = u.time;
   (*s).speed = 0.0;
+  if (u.hitEnabled.y == 1u) {
+    var k = vel * 0.55;
+    let l = length(k);
+    if (l > 24.0) { k = k * (24.0 / l); }
+    (*s).clipA = 100u;
+    (*s).tx = k.x; (*s).tz = k.z; (*s).speedMul = k.y + 3.0;
+  }
 }
 
 @compute @workgroup_size(64)
@@ -79,6 +89,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   if (s.state == 2u) {                                   // dead: finish the fall (and drop if the floor under it is gone)
+    if (s.clipA >= 100u) { return; }                     // ragdoll: crowd_ragdoll.wgsl moves it
     s.blend = min(1.0, s.blend + dt * 2.4);
     if (s.pos.y > 0.05 && u.hitEnabled.x == 1u && !solidNear(s.pos + vec3<f32>(0.0, -0.5, 0.0), 1.44, 0.0)) {
       s.speed += FALL_G * dt;                            // while dead, `speed` is the fall speed
@@ -93,14 +104,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (u.hitEnabled.x == 1u) {
     // Hit test: a fast solid particle (flying debris) near the body kills the soldier.
     let probe = vec3<f32>(s.pos.x, s.pos.y + 1.9 * s.scale, s.pos.z);
-    if (solidNear(probe, u.tuning.w * u.tuning.w, u.hitSpeed * u.hitSpeed)) {
-      kill(&s);
+    let hit = solidHit(probe, u.tuning.w * u.tuning.w, u.hitSpeed * u.hitSpeed);
+    if (hit.w > 0.5) {
+      kill(&s, hit.xyz);
       soldiers[i] = s;
       return;
     }
     // Support test for anyone standing on the structure: no masonry under the feet means they fall.
     if (s.pos.y > 0.05 && !solidNear(s.pos + vec3<f32>(0.0, -0.5, 0.0), 1.44, 0.0)) {
-      kill(&s);
+      kill(&s, vec3<f32>(0.0));
       soldiers[i] = s;
       return;
     }

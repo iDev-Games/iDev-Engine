@@ -34,9 +34,9 @@ export class FpsController {
     });
   }
 
-  /** Forward and right unit vectors on the ground plane. Yaw 0 looks along +Z. */
+  /** Forward and right unit vectors on the ground plane. Yaw 0 looks along +Z, where the camera's RIGHT-hand side is -X (checked against the camera in smoke.mjs). */
   get forward(): [number, number] { return [Math.sin(this.yaw), Math.cos(this.yaw)]; }
-  get right(): [number, number] { return [Math.cos(this.yaw), -Math.sin(this.yaw)]; }
+  get right(): [number, number] { return [-Math.cos(this.yaw), Math.sin(this.yaw)]; }
 
   update(dt: number) {
     const k = this.keys;
