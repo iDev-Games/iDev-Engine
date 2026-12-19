@@ -59,7 +59,7 @@ engine.start();
 5. `world.queuePromotion([{ ids, center }], grip)` makes particle groups YOU added into rigid bodies (trees, props).
 6. The player: `new FpsController(canvas, camera, collide)`; `collide(x, z)` returns the allowed position. The voxel world is not queried: players walk through rubble unless your function prevents it.
 7. Check destruction with `await world.solidStats()` (`brokenPct`, `freeParticles`); `npm run smoke` runs this recipe headlessly.
-8. From a CDN: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.js'` (see `public/cdn-example.html`; verified loading 0.1.0 from jsDelivr in the headless browser). `package.json` has `jsdelivr` / `unpkg` fields so the bare package URL resolves to the entry.
+8. From a CDN: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js'` (see `public/cdn-example.html`; verified loading from jsDelivr in the headless browser). jsDelivr generates `.min.js` for any file on the fly (entry 113 kB vs 154 kB; the shared model chunk `dummy-*.js` is imported relatively and served unminified); the bare `idev-engine@0.2` URL resolves to the minified entry via the `jsdelivr` field. `package.json` has `jsdelivr` / `unpkg` fields so the bare package URL resolves to the entry.
 
 ## API stability (before 1.0)
 

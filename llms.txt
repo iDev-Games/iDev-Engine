@@ -4,7 +4,7 @@ Repository: https://github.com/iDev-Games/iDev-Engine  |  Site and live demos: h
 
 > A code-only WebGPU engine written in TypeScript: GPU physics (destructible bonded solids, grains, water), instanced skinned crowds of thousands, procedural modelling (no model, texture or audio files) and active ragdolls. Designed to be driven by AI coding assistants. v0.1 preview, MIT licensed. Requires a WebGPU browser (recent Chrome/Edge, Safari 26+) on https or localhost.
 
-CDN, no build: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.js'` (pin the version; extras in .../dist-lib/advanced.js). Full page: cdn-example.html.
+CDN, no build: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js'` (pin the version; `.min.js` is minified by jsDelivr on the fly; extras in .../dist-lib/advanced.min.js). Full page: cdn-example.html.
 Install: `npm i idev-engine` (ES module, no runtime dependencies; recent TypeScript has the WebGPU types built in; older versions need `@webgpu/types`, and installing it on a new one causes duplicate-identifier errors).
 
 Minimal program:

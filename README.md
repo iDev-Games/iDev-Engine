@@ -40,11 +40,11 @@ engine.onFrame((dt) => dummy.update(dt));
 engine.start();
 ```
 
-No bundler? Load it from a CDN (pin the version):
+No bundler? Load it from a CDN (pin the version; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
 
 ```html
 <script type="module">
-  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.js';
+  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js';
   const engine = await Engine.create(document.getElementById('c'));
   // ...
 </script>

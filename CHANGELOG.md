@@ -7,7 +7,7 @@
 - **API tiers (breaking, pre-1.0):** the main entry point is now the supported surface (37 exports); renderer classes, `GpuTimer`, `Boat`, `packClips`, demo classes (`Inspector`, `Forest`, `Felling`, `VehicleRig`) and extra models moved to `idev-engine/advanced`. New: `engine.renderer` (`engine.fluid` kept as a deprecated alias), `Ragdoll.create(engine)`, `Crowd.create(..., { ragdollSlots })`.
 - `Engine` now logs GPU validation errors and device loss to the console.
 - **New example:** `examples/tower.ts`, a destructible voxel tower you can walk around and blast, using only the public API (`initEmptySolid`, `addBody`, `pick`, `explode`, `promoteChunks`, `FpsController`).
-- **Docs:** CDN usage (jsDelivr; `jsdelivr` / `unpkg` fields in package.json; `public/cdn-example.html`), a verified "controlling the physics world" recipe, and an explicit "what it is and is not" section.
+- **Docs:** CDN usage (`.min.js` URLs) (jsDelivr; `jsdelivr` / `unpkg` fields in package.json; `public/cdn-example.html`), a verified "controlling the physics world" recipe, and an explicit "what it is and is not" section.
 
 ## 0.1.1
 

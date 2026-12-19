@@ -17,8 +17,8 @@
   <canvas id="c"></canvas>
   <div id="msg"></div>
   <script type="module">
-    import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.js';
-    // the extras live in a second file: import { FluidRenderer } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/advanced.js';
+    import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js';
+    // the extras live in a second file: import { FluidRenderer } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/advanced.min.js';
 
     try {
       const engine = await Engine.create(document.getElementById('c'));

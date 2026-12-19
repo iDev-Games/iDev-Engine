@@ -64,13 +64,13 @@ npm i -D typescript                     # recent TypeScript already includes the
     <h2 id="cdn">No build step: load it from a CDN</h2>
 <pre><code>&lt;canvas id="c" style="width:100vw;height:100vh;display:block"&gt;&lt;/canvas&gt;
 &lt;script type="module"&gt;
-  import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.js';
+  import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js';
   const engine = await Engine.create(document.getElementById('c'));
   const legion = await engine.addCrowd('legionary', 600);
   legion.spawn([{ x: 64, z: 0, heading: 0, state: STATE.march, tx: 64, tz: 120 }]);
   engine.start();
 &lt;/script&gt;</code></pre>
-    <p>The package is plain ES modules with no dependencies, so <a href="https://www.jsdelivr.com/package/npm/idev-engine">jsDelivr</a> (or unpkg) serves it as it is. A complete page you can copy: <a href="cdn-example.html">cdn-example.html</a> (<a href="https://github.com/iDev-Games/iDev-Engine/blob/main/public/cdn-example.html">source</a>). Notes: pin the version (<code>@0.2</code>) so a new release cannot change your page; the extras are a second file, <code>.../dist-lib/advanced.js</code>; serve the page over https or <code>http://localhost</code> (WebGPU does not run from <code>file://</code>); there is no minified build, the files are readable on purpose so stack traces make sense.</p>
+    <p>The package is plain ES modules with no dependencies, so <a href="https://www.jsdelivr.com/package/npm/idev-engine">jsDelivr</a> (or unpkg) serves it as it is. A complete page you can copy: <a href="cdn-example.html">cdn-example.html</a> (<a href="https://github.com/iDev-Games/iDev-Engine/blob/main/public/cdn-example.html">source</a>). Notes: pin the version (<code>@0.2</code>) so a new release cannot change your page; the extras are a second file, <code>.../dist-lib/advanced.min.js</code>; serve the page over https or <code>http://localhost</code> (WebGPU does not run from <code>file://</code>); use <code>.min.js</code> (jsDelivr minifies on the fly: 113 kB instead of 154 kB for the entry file) and drop the <code>.min</code> when you want readable stack traces. The bare <code>https://cdn.jsdelivr.net/npm/idev-engine@0.2</code> also resolves to the minified entry.</p>
 
     <h2 id="engine">The Engine object</h2>
     <p><code>Engine.create(canvas, options?)</code> requests a GPU, configures the canvas and builds a physics world, the PBR renderer and an orbit camera. It throws a readable error if WebGPU is missing.</p>
