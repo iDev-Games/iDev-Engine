@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- **General rendering layer (experimental):** your own meshes in the same world as the crowds and the voxels. `Geometry` (+ `boxGeometry`, `planeGeometry`, `sphereGeometry`, `cylinderGeometry`, `torusGeometry`, `geometryFromModel`), `Material` (PBR colour / roughness / metalness / emissive / texture / alpha cut-out), `Texture` (images or pixels, mipmaps), `Mesh`, `InstancedMesh`, `PointLight` (up to 8, meshes only), `engine.scene`.
+- **glTF import:** `loadGLTF(device, urlOrBytes)` (GLB and .gltf; node hierarchy, PBR factors, base-colour textures, vertex colours, cut-out alpha; unsupported features are reported in `warnings`).
+- Meshes get the world's sun shadows, SSAO and fog. 100k instanced boxes cost about 1.8 ms per frame on the dev GPU.
+- **Breaking:** the physics material type is exported as `PhysicsMaterial` (it was `Material`), so that `Material` is the new render class.
+- New example `examples/scene.ts`; smoke test asserts it.
+
 ## 0.2.1
 
 - **Push a single brick:** `world.pushBrick(origin, dir, speed)` and `world.knock(x, y, z, radius, velocity)` (a directional mode in the explode kernel): free one cell (or a few) and fling it, without a blast.

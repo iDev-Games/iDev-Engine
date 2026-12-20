@@ -31,6 +31,7 @@
     <a href="#cdn">No build step (CDN)</a>
     <a href="#world">Controlling the world</a>
     <a href="#scope">What it is / is not</a>
+    <a href="#meshes">Meshes, materials, glTF</a>
     <a href="#modelling">Procedural models</a>
     <a href="#physics">Physics world</a>
     <a href="#demos">Demo runner</a>
@@ -64,18 +65,18 @@ npm i -D typescript                     # recent TypeScript already includes the
     <h2 id="cdn">No build step: load it from a CDN</h2>
     <p>Copy this URL (always the latest release, minified by <a href="https://www.jsdelivr.com/package/npm/idev-engine">jsDelivr</a>):</p>
 <pre><code>https://cdn.jsdelivr.net/npm/idev-engine/dist-lib/idev-engine.min.js</code></pre>
-    <p>For a page you want to keep working, <b>pin the version</b> by adding <code>@0.2</code> after the package name:</p>
-<pre><code>https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js</code></pre>
+    <p>For a page you want to keep working, <b>pin the version</b> by adding <code>@0.3</code> after the package name:</p>
+<pre><code>https://cdn.jsdelivr.net/npm/idev-engine@0.3/dist-lib/idev-engine.min.js</code></pre>
     <p>Then use it from a module script:</p>
 <pre><code>&lt;canvas id="c" style="width:100vw;height:100vh;display:block"&gt;&lt;/canvas&gt;
 &lt;script type="module"&gt;
-  import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js';
+  import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.3/dist-lib/idev-engine.min.js';
   const engine = await Engine.create(document.getElementById('c'));
   const legion = await engine.addCrowd('legionary', 600);
   legion.spawn([{ x: 64, z: 0, heading: 0, state: STATE.march, tx: 64, tz: 120 }]);
   engine.start();
 &lt;/script&gt;</code></pre>
-    <p>The package is plain ES modules with no dependencies, so <a href="https://www.jsdelivr.com/package/npm/idev-engine">jsDelivr</a> (or unpkg) serves it as it is. A complete page you can copy: <a href="cdn-example.html">cdn-example.html</a> (<a href="https://github.com/iDev-Games/iDev-Engine/blob/main/public/cdn-example.html">source</a>). Notes: pin the version (<code>@0.2</code>) so a new release cannot change your page; the extras are a second file, <code>.../dist-lib/advanced.min.js</code>; serve the page over https or <code>http://localhost</code> (WebGPU does not run from <code>file://</code>); use <code>.min.js</code> (jsDelivr minifies on the fly: 113 kB instead of 154 kB for the entry file) and drop the <code>.min</code> when you want readable stack traces. The bare <code>https://cdn.jsdelivr.net/npm/idev-engine@0.2</code> also resolves to the minified entry.</p>
+    <p>The package is plain ES modules with no dependencies, so <a href="https://www.jsdelivr.com/package/npm/idev-engine">jsDelivr</a> (or unpkg) serves it as it is. A complete page you can copy: <a href="cdn-example.html">cdn-example.html</a> (<a href="https://github.com/iDev-Games/iDev-Engine/blob/main/public/cdn-example.html">source</a>). Notes: pin the version (<code>@0.3</code>) so a new release cannot change your page; the extras are a second file, <code>.../dist-lib/advanced.min.js</code>; serve the page over https or <code>http://localhost</code> (WebGPU does not run from <code>file://</code>); use <code>.min.js</code> (jsDelivr minifies on the fly: 113 kB instead of 154 kB for the entry file) and drop the <code>.min</code> when you want readable stack traces. The bare <code>https://cdn.jsdelivr.net/npm/idev-engine@0.3</code> also resolves to the minified entry.</p>
 
     <h2 id="engine">The Engine object</h2>
     <p><code>Engine.create(canvas, options?)</code> requests a GPU, configures the canvas and builds a physics world, the PBR renderer and an orbit camera. It throws a readable error if WebGPU is missing.</p>
@@ -146,11 +147,39 @@ engine.onFrame((dt) =&gt; { fps.update(dt); pc.update(fps.x, fps.z); });</code><
 
     <h2 id="scope">What it is, and what it is not</h2>
     <ul class="tick warn">
-      <li><b>Not a general game engine.</b> There is no scene graph, no per-object rigid bodies you can create at will, no editor and no asset pipeline. What it has is: GPU voxel / particle destruction, water and grains, skinned crowds, procedural models and ragdolls.</li>
+      <li><b>Not a full general-purpose engine yet.</b> You can now render your own meshes, materials, point lights and glTF models, but there is no scene-graph hierarchy, no editor, no per-object rigid bodies you can create at will, no transparency and no skeletal animation for imported models. What it is strongest at is GPU voxel / particle destruction, water and grains, skinned crowds, procedural models and ragdolls.</li>
       <li><b>You work in voxels, bricks and explosions</b> for destruction, in crowds and soldiers for armies, and in <code>ModelDef</code> parts for anything you want to look at.</li>
       <li><b>WebGPU only.</b> No WebGL fallback; old browsers cannot run it, and some headless Chrome setups lack a GPU backend.</li>
       <li><b>Early (v0.2).</b> The API changes before 1.0; the main entry point is the supported surface and <code>idev-engine/advanced</code> carries no promise.</li>
     </ul>
+
+    <h2 id="meshes">Your own meshes, materials, lights and glTF</h2>
+    <p>The general rendering layer (new in 0.3, experimental) puts your own geometry in the <b>same world</b> as the crowds and the destructible voxels: meshes are lit by the same sun, cast and receive the same shadows, and get the same fog and ambient occlusion. Units are lattice cells (1 cell = 0.5 m).</p>
+<pre><code>import { Engine, Mesh, Material, PointLight, boxGeometry, sphereGeometry, loadGLTF } from 'idev-engine';
+
+const engine = await Engine.create(canvas);
+
+const ball = new Mesh(sphereGeometry(1.5), new Material({ color: 0xd8dde4, roughness: 0.2, metalness: 1 }));
+ball.position = [0, 1.5, 0];
+const crate = new Mesh(boxGeometry(2, 2, 2), new Material({ color: 0xc0583a, roughness: 0.9 }));
+crate.position = [4, 1, 0]; crate.setEuler(0, 0.6, 0);
+
+const lamp = new PointLight([0, 5, 3], 0xffa050, 120, 20);          // position, colour, intensity, range
+engine.scene.add(ball, crate, lamp);
+
+const model = await loadGLTF(engine.device, 'model.glb', { position: [8, 0, 0] });   // URL or bytes
+engine.scene.add(...model.meshes);                                  // model.warnings lists what the file used that we do not support
+engine.start();</code></pre>
+    <table>
+      <tr><th>Piece</th><th>What it does</th></tr>
+      <tr><td>Geometry, boxGeometry, planeGeometry, sphereGeometry, cylinderGeometry, torusGeometry</td><td>Triangle meshes. Build one from arrays with <code>new Geometry({ positions, normals?, uvs?, colors?, indices? })</code> (normals are computed when missing). <code>geometryFromModel(def)</code> turns any procedural <code>ModelDef</code> (a unit, a prop) into one static mesh with its part colours as vertex colours.</td></tr>
+      <tr><td>Material</td><td>PBR: <code>color</code> (sRGB hex), <code>roughness</code>, <code>metalness</code>, <code>emissive</code> + <code>emissiveIntensity</code>, <code>map</code> (a <code>Texture</code>), <code>alphaCutoff</code> (cut-out leaves and fences). Change any property at any time.</td></tr>
+      <tr><td>Texture</td><td><code>Texture.fromImage(device, urlOrBlobOrBitmap)</code> or <code>Texture.fromPixels(device, w, h, rgba)</code>; mipmaps are generated for you.</td></tr>
+      <tr><td>Mesh / InstancedMesh</td><td><code>position</code>, <code>quaternion</code>, <code>scale</code> (or <code>setEuler</code> / <code>setMatrix</code>), <code>castShadow</code>, <code>visible</code>. <code>InstancedMesh(geometry, material, count)</code> draws many copies in one call: <code>setTRSAt(i, position, quaternion, scale)</code> or <code>setMatrixAt(i, matrix)</code>.</td></tr>
+      <tr><td>PointLight</td><td>Up to 8 point lights, shining on <b>meshes</b> (the sun, sky and ambient are the world's and are not configurable yet).</td></tr>
+      <tr><td>loadGLTF(device, urlOrBytes, options)</td><td>glTF 2.0 (<code>.glb</code> or <code>.gltf</code>): node hierarchy, PBR factors, base-colour textures, vertex colours, cut-out alpha. <b>Not supported</b> (listed in <code>warnings</code>): skinning, animation, morph targets, blended transparency, normal / occlusion / metallic-roughness textures. glTF is in metres; the default <code>scale: 2</code> converts to cells.</td></tr>
+    </table>
+    <p>Measured on our development GPU: 100,000 instanced boxes (1.2 million triangles) cost about 1.8 ms per frame, 250,000 boxes 3.4 ms, 20,000 sphere instances (15 million triangles) 3.3 ms. A complete scene using all of it: <a href="docs/examples/scene.ts.txt">examples/scene.ts</a> (<a href="examples/scene.html">run it</a>). <b>Not there yet:</b> transparency, a raycaster for meshes, normal maps, skeletal animation of imported models, configurable sun and environment, post-processing.</p>
 
     <h2 id="modelling">Procedural models</h2>
 <pre><code>import { buildModel, type ModelDef } from 'idev-engine';

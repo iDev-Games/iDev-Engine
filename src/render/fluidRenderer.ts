@@ -66,6 +66,8 @@ export class FluidRenderer {
   guns: Gun[] = [];
   /** Skinned render meshes that follow the physics (vehicles). While any exist the vehicle's physics cubes are hidden unless showNodes. */
   softMeshes: SoftMesh[] = [];
+  /** General-purpose meshes (see render/sceneMesh.ts); `Engine` sets this. Drawn with the crowds, shadowed and fogged like them. */
+  meshPass: { hasContent(): boolean; draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void; drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer): void } | null = null;
   /** Debug: draw the physics nodes (cubes) of vehicles as well, like BeamNG's node view. */
   showNodes = false;
   /** The camera is inside the vehicle: glass panels are skipped. */
@@ -355,6 +357,7 @@ export class FluidRenderer {
       }
       for (const crowd of this.crowds) crowd.drawShadow(sp, this.shadows.uniform);
       for (const sm of this.softMeshes) sm.drawShadow(sp, this.shadows.uniform);
+      this.meshPass?.drawShadow(sp, this.shadows.uniform);
       sp.end();
     }
 
@@ -381,7 +384,7 @@ export class FluidRenderer {
     }
 
     // 1b. Solid / grain particles and crowds, lit, into the scene colour + depth (own depth buffer for sorting).
-    if (mode.solids || this.crowds.length > 0 || this.softMeshes.length > 0) {
+    if (mode.solids || this.crowds.length > 0 || this.softMeshes.length > 0 || this.meshPass?.hasContent()) {
       const pass = encoder.beginRenderPass({
         label: 'solidParticles',
         colorAttachments: [
@@ -401,6 +404,7 @@ export class FluidRenderer {
       for (const crowd of this.crowds) crowd.draw(pass, this.camBuf, this.shadows);
       for (const gun of this.guns) gun.draw(pass, this.camBuf);
       for (const sm of this.softMeshes) sm.draw(pass, this.camBuf, this.shadows);
+      this.meshPass?.draw(pass, this.camBuf, this.shadows);
       for (const sm of this.softMeshes) sm.drawGlass(pass, this.camBuf);
       pass.end();
     }

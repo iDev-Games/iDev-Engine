@@ -5,6 +5,7 @@ import { OrbitCamera } from './render/camera';
 import { Crowd } from './crowd/crowd';
 import { UNITS, type UnitSpec } from './modeling/registry';
 import { GpuTimer } from './core/timer';
+import { MeshPass, Scene } from './render/sceneMesh';
 
 export interface EngineOptions {
   /** Voxel / particle domain (cells; 1 cell = 0.5 m). Default [128, 64, 128]. Bigger = more GPU memory. */
@@ -33,6 +34,8 @@ export class Engine {
   readonly crowds: Crowd[] = [];
   readonly boat = new Boat();
   readonly timer: GpuTimer;
+  /** Meshes and point lights you add yourself: `engine.scene.add(new Mesh(boxGeometry(), new Material({ color: 0xff8800 })))`. */
+  readonly scene = new Scene();
   /** Simulation time in seconds. */
   time = 0;
   paused = false;
@@ -55,6 +58,7 @@ export class Engine {
     this.boat.enabled = false;
     fluid.crowds = this.crowds;
     fluid.showFrame = false;
+    fluid.meshPass = new MeshPass(device, this.scene);
   }
 
   /** The scene renderer: PBR, sun shadows, SSAO, crowds, soft meshes. `shadowFocus` sets what the sun shadow covers. */

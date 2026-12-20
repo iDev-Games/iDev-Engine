@@ -29,6 +29,12 @@ export { UNITS, type UnitSpec } from './modeling/registry';
 export { FOOTMAN, FOOTMAN_LOW, RIFLEMAN, RIFLEMAN_LOW, ARCHER, ARCHER_LOW, LEGIONARY, LEGIONARY_LOW } from './modeling/humanoid';
 export { FOOTMAN_CLIPS, RIFLEMAN_CLIPS, ARCHER_CLIPS, LEGIONARY_CLIPS } from './animation/clips';
 
+// ---- general rendering: meshes, materials, lights, glTF (new in 0.3, experimental) ---------------------
+export { Geometry, boxGeometry, planeGeometry, sphereGeometry, cylinderGeometry, torusGeometry, geometryFromModel, type GeometryData } from './render/geometry';
+export { Material, Texture, type MaterialOptions } from './render/material';
+export { Mesh, InstancedMesh, PointLight, Scene } from './render/sceneMesh';
+export { loadGLTF, type GltfOptions, type GltfResult } from './render/gltf';
+
 // ---- procedural modelling ---------------------------------------------------------------------------
 export {
   buildModel, placeParts, filterModel,
@@ -47,7 +53,7 @@ export { FpsController } from './game/fps';
 // ================================================================================================
 
 /** @experimental GPU physics world: destructible solids, grains, water. The surface will be tidied before 1.0. */
-export { ParticleWorld, substepsFor, type Material } from './physics/particles';
+export { ParticleWorld, substepsFor, type Material as PhysicsMaterial } from './physics/particles';
 /** @experimental keeps a first-person player out of walls and rubble and lets them climb low rubble (reads solids back from the GPU). */
 export { PlayerCollider, type PlayerColliderOptions } from './physics/playerCollider';
 /** @experimental the CPU articulated-body solver under Ragdoll, and its quaternion helpers. */

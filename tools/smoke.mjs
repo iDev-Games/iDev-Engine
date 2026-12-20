@@ -31,6 +31,9 @@ const PAGES = [
     // a blast must turn the soldiers in its radius into ragdolls (GPU solver, spawn + step kernels), and they must come to rest
     assert: "(async()=>{const e=__example;await new Promise(s=>setTimeout(s,1500));e.legion.blast([64,0,-20],40);await new Promise(s=>setTimeout(s,2500));const st=await e.legion.ragdollStats();return st.allocated>50})()" },
   { name: 'example: ragdoll', page: 'examples/ragdoll.html', query: '' },
+  { name: 'example: scene (meshes, materials, lights, glTF)', page: 'examples/scene.html', query: '',
+    // 8 meshes in the scene; the generated GLB loads as 1 mesh with its embedded texture and no warnings; an instanced cube's normal matrix is the inverse transpose (1/scale on y)
+    assert: "(async()=>{const e=__example;await new Promise(s=>setTimeout(s,1500));const i=10,sy=1+0.6*Math.sin(i*0.17);const nm=e.field.matrices[i*32+16+5];return e.engine.scene.meshes.length===8&&e.loaded.meshes.length===1&&e.loaded.textures.length===1&&e.loaded.warnings.length===0&&Math.abs(nm-1/sy)<1e-3})()" },
   { name: 'example: tower (addBody + explode + chunks)', page: 'examples/tower.html', query: '',
     // the click handler must break a good part of the tower (and rigid chunk promotion must be callable)
     assert: "(async()=>{const e=__example;const w=e.engine.world;await new Promise(s=>setTimeout(s,1200));e.fps.pitch=0.5;await e.fps.clicks[0]();await new Promise(s=>setTimeout(s,2500));const st=await w.solidStats();await w.promoteChunks();return st.particles>3000&&st.brokenPct>5})()" },

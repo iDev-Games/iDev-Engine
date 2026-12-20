@@ -1,0 +1,204 @@
+import { buildRestModel, type ModelDef } from '../modeling/model';
+
+/** Raw vertex data of a mesh. Positions are required; everything else is optional. */
+export interface GeometryData {
+  /** x, y, z per vertex */
+  positions: Float32Array | number[];
+  /** x, y, z per vertex (unit length). Computed (smooth) when missing. */
+  normals?: Float32Array | number[];
+  /** u, v per vertex */
+  uvs?: Float32Array | number[];
+  /** r, g, b, a per vertex, 0..255 (sRGB). Multiplied with the material colour. */
+  colors?: Uint8Array | number[];
+  /** Triangle list. Omit for non-indexed geometry (every 3 vertices form a triangle). */
+  indices?: Uint32Array | Uint16Array | number[];
+}
+
+/**
+ * A triangle mesh: the shape of something, with no colour or position of its own (that is the `Material` and the `Mesh`).
+ * Use the primitives (`boxGeometry`, `sphereGeometry`, ...), build one from arrays, load one with `loadGLTF`, or turn a procedural
+ * `ModelDef` into one with `geometryFromModel`. Units are lattice cells (1 cell = 0.5 m) like everywhere else in the engine.
+ * @experimental
+ */
+export class Geometry {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly uvs: Float32Array;
+  readonly colors: Uint8Array | null;
+  readonly indices: Uint32Array;
+  readonly vertexCount: number;
+  readonly indexCount: number;
+
+  constructor(data: GeometryData) {
+    this.positions = data.positions instanceof Float32Array ? data.positions : Float32Array.from(data.positions);
+    this.vertexCount = Math.floor(this.positions.length / 3);
+    if (data.indices) this.indices = data.indices instanceof Uint32Array ? data.indices : Uint32Array.from(data.indices);
+    else { this.indices = new Uint32Array(this.vertexCount); for (let i = 0; i < this.vertexCount; i++) this.indices[i] = i; }
+    this.indexCount = this.indices.length;
+    this.uvs = data.uvs ? (data.uvs instanceof Float32Array ? data.uvs : Float32Array.from(data.uvs)) : new Float32Array(this.vertexCount * 2);
+    this.colors = data.colors ? (data.colors instanceof Uint8Array ? data.colors : Uint8Array.from(data.colors)) : null;
+    this.normals = data.normals ? (data.normals instanceof Float32Array ? data.normals : Float32Array.from(data.normals)) : this.smoothNormals();
+  }
+
+  /** Area-weighted smooth normals from the triangle list (vertices shared between triangles are averaged). */
+  private smoothNormals(): Float32Array {
+    const n = new Float32Array(this.vertexCount * 3);
+    const p = this.positions, ix = this.indices;
+    for (let t = 0; t + 2 < ix.length; t += 3) {
+      const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
+      const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+      const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;   // length = 2 x area: the weighting
+      for (const o of [a, b, c]) { n[o] += nx; n[o + 1] += ny; n[o + 2] += nz; }
+    }
+    for (let i = 0; i < this.vertexCount; i++) {
+      const l = Math.hypot(n[i * 3], n[i * 3 + 1], n[i * 3 + 2]) || 1;
+      n[i * 3] /= l; n[i * 3 + 1] /= l; n[i * 3 + 2] /= l;
+    }
+    return n;
+  }
+
+  /** Axis-aligned bounding box. */
+  bounds(): { min: [number, number, number]; max: [number, number, number] } {
+    const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < this.vertexCount; i++) for (let k = 0; k < 3; k++) {
+      const v = this.positions[i * 3 + k];
+      if (v < min[k]) min[k] = v;
+      if (v > max[k]) max[k] = v;
+    }
+    return { min, max };
+  }
+
+  /** GPU vertex layout: position (3 floats), normal (3), uv (2), colour (4 x unorm8) = 36 bytes per vertex. */
+  interleave(): ArrayBuffer {
+    const buf = new ArrayBuffer(this.vertexCount * 36);
+    const f = new Float32Array(buf), u8 = new Uint8Array(buf);
+    for (let i = 0; i < this.vertexCount; i++) {
+      f.set(this.positions.subarray(i * 3, i * 3 + 3), i * 9);
+      f.set(this.normals.subarray(i * 3, i * 3 + 3), i * 9 + 3);
+      f[i * 9 + 6] = this.uvs[i * 2]; f[i * 9 + 7] = this.uvs[i * 2 + 1];
+      const o = i * 36 + 32;
+      if (this.colors) { u8[o] = this.colors[i * 4]; u8[o + 1] = this.colors[i * 4 + 1]; u8[o + 2] = this.colors[i * 4 + 2]; u8[o + 3] = this.colors[i * 4 + 3]; }
+      else { u8[o] = u8[o + 1] = u8[o + 2] = u8[o + 3] = 255; }
+    }
+    return buf;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- primitives
+
+/** An axis-aligned box centred on the origin, flat-shaded (24 vertices), UVs 0..1 on every face. */
+export function boxGeometry(width = 1, height = 1, depth = 1): Geometry {
+  const x = width / 2, y = height / 2, z = depth / 2;
+  const faces: { n: [number, number, number]; v: number[] }[] = [
+    { n: [1, 0, 0], v: [x, -y, z, x, -y, -z, x, y, -z, x, y, z] },
+    { n: [-1, 0, 0], v: [-x, -y, -z, -x, -y, z, -x, y, z, -x, y, -z] },
+    { n: [0, 1, 0], v: [-x, y, z, x, y, z, x, y, -z, -x, y, -z] },
+    { n: [0, -1, 0], v: [-x, -y, -z, x, -y, -z, x, -y, z, -x, -y, z] },
+    { n: [0, 0, 1], v: [-x, -y, z, x, -y, z, x, y, z, -x, y, z] },
+    { n: [0, 0, -1], v: [x, -y, -z, -x, -y, -z, -x, y, -z, x, y, -z] },
+  ];
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+  faces.forEach((f, i) => {
+    positions.push(...f.v);
+    for (let k = 0; k < 4; k++) normals.push(...f.n);
+    uvs.push(0, 1, 1, 1, 1, 0, 0, 0);
+    indices.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+  });
+  return new Geometry({ positions, normals, uvs, indices });
+}
+
+/** A flat grid in the XZ plane facing +Y, centred on the origin. */
+export function planeGeometry(width = 1, depth = 1, segW = 1, segD = 1): Geometry {
+  const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+  for (let k = 0; k <= segD; k++) for (let i = 0; i <= segW; i++) {
+    positions.push((i / segW - 0.5) * width, 0, (k / segD - 0.5) * depth);
+    uvs.push(i / segW, k / segD);
+  }
+  for (let k = 0; k < segD; k++) for (let i = 0; i < segW; i++) {
+    const a = k * (segW + 1) + i, b = a + 1, c = a + segW + 1, d = c + 1;
+    indices.push(a, c, b, b, c, d);
+  }
+  const normals = new Array((segW + 1) * (segD + 1)).fill(0).flatMap(() => [0, 1, 0]);
+  return new Geometry({ positions, normals, uvs, indices });
+}
+
+/** A UV sphere, smooth-shaded. */
+export function sphereGeometry(radius = 0.5, widthSegments = 24, heightSegments = 16): Geometry {
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+  for (let y = 0; y <= heightSegments; y++) {
+    const v = y / heightSegments, phi = v * Math.PI;
+    for (let x = 0; x <= widthSegments; x++) {
+      const u = x / widthSegments, th = u * Math.PI * 2;
+      const nx = Math.cos(th) * Math.sin(phi), ny = Math.cos(phi), nz = Math.sin(th) * Math.sin(phi);
+      positions.push(nx * radius, ny * radius, nz * radius); normals.push(nx, ny, nz); uvs.push(u, v);
+    }
+  }
+  for (let y = 0; y < heightSegments; y++) for (let x = 0; x < widthSegments; x++) {
+    const a = y * (widthSegments + 1) + x, b = a + 1, c = a + widthSegments + 1, d = c + 1;
+    indices.push(a, b, c, b, d, c);
+  }
+  return new Geometry({ positions, normals, uvs, indices });
+}
+
+/** A cylinder (or cone with radiusTop = 0) along Y, smooth sides and flat caps. */
+export function cylinderGeometry(radiusTop = 0.5, radiusBottom = 0.5, height = 1, segments = 24, caps = true): Geometry {
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+  const slope = (radiusBottom - radiusTop) / height;
+  for (let i = 0; i <= segments; i++) {
+    const u = i / segments, th = u * Math.PI * 2, c = Math.cos(th), s = Math.sin(th);
+    const nl = Math.hypot(1, slope);
+    for (const [r, y, v] of [[radiusTop, height / 2, 0], [radiusBottom, -height / 2, 1]] as const) {
+      positions.push(c * r, y, s * r); normals.push(c / nl, slope / nl, s / nl); uvs.push(u, v);
+    }
+  }
+  for (let i = 0; i < segments; i++) { const a = i * 2; indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  if (caps) {
+    for (const [r, y, ny] of [[radiusTop, height / 2, 1], [radiusBottom, -height / 2, -1]] as const) {
+      if (r <= 0) continue;
+      const base = positions.length / 3;
+      positions.push(0, y, 0); normals.push(0, ny, 0); uvs.push(0.5, 0.5);
+      for (let i = 0; i <= segments; i++) {
+        const th = (i / segments) * Math.PI * 2;
+        positions.push(Math.cos(th) * r, y, Math.sin(th) * r); normals.push(0, ny, 0); uvs.push(0.5 + Math.cos(th) * 0.5, 0.5 + Math.sin(th) * 0.5);
+      }
+      for (let i = 0; i < segments; i++) { if (ny > 0) indices.push(base, base + i + 2, base + i + 1); else indices.push(base, base + i + 1, base + i + 2); }
+    }
+  }
+  return new Geometry({ positions, normals, uvs, indices });
+}
+
+/** A torus lying in the XZ plane. */
+export function torusGeometry(radius = 0.5, tube = 0.15, radialSegments = 16, tubularSegments = 32): Geometry {
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+  for (let j = 0; j <= radialSegments; j++) for (let i = 0; i <= tubularSegments; i++) {
+    const u = (i / tubularSegments) * Math.PI * 2, v = (j / radialSegments) * Math.PI * 2;
+    const cx = Math.cos(u) * radius, cz = Math.sin(u) * radius;
+    const px = (radius + tube * Math.cos(v)) * Math.cos(u), py = tube * Math.sin(v), pz = (radius + tube * Math.cos(v)) * Math.sin(u);
+    positions.push(px, py, pz);
+    const nx = px - cx, ny = py, nz = pz - cz, l = Math.hypot(nx, ny, nz) || 1;
+    normals.push(nx / l, ny / l, nz / l); uvs.push(i / tubularSegments, j / radialSegments);
+  }
+  for (let j = 0; j < radialSegments; j++) for (let i = 0; i < tubularSegments; i++) {
+    const a = j * (tubularSegments + 1) + i, b = a + 1, c = a + tubularSegments + 1, d = c + 1;
+    indices.push(a, c, b, b, c, d);
+  }
+  return new Geometry({ positions, normals, uvs, indices });
+}
+
+/**
+ * A procedural `ModelDef` (a unit, a prop, anything built from parts) as ONE static mesh in its rest pose, with the part colours as vertex
+ * colours. Patterns, animation and team colours are not carried over (use a `Crowd` for animated, patterned units).
+ */
+export function geometryFromModel(def: ModelDef): Geometry {
+  const b = buildRestModel(def);
+  const f = new Float32Array(b.vertices), u8 = new Uint8Array(b.vertices);
+  const n = b.vertexCount;
+  const positions = new Float32Array(n * 3), normals = new Float32Array(n * 3), colors = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    positions.set(f.subarray(i * 8, i * 8 + 3), i * 3);
+    normals.set(f.subarray(i * 8 + 3, i * 8 + 6), i * 3);
+    colors[i * 4] = u8[i * 32 + 24]; colors[i * 4 + 1] = u8[i * 32 + 25]; colors[i * 4 + 2] = u8[i * 32 + 26]; colors[i * 4 + 3] = 255;   // alpha 255 there means "team colour"; here it is just opaque
+  }
+  return new Geometry({ positions, normals, colors, indices: b.indices });
+}

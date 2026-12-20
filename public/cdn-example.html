@@ -2,7 +2,7 @@
 <!--
   iDev Engine from a CDN: one HTML file, no npm, no bundler. Save it anywhere and open it through a web server
   (https, or http://localhost - WebGPU does not run from file:// or plain http sites).
-  Pin the version (@0.2) so a future release cannot change your page.
+  Pin the version (@0.3) so a future release cannot change your page.
 -->
 <html lang="en">
 <head>
@@ -17,8 +17,8 @@
   <canvas id="c"></canvas>
   <div id="msg"></div>
   <script type="module">
-    import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js';
-    // the extras live in a second file: import { FluidRenderer } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/advanced.min.js';
+    import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.3/dist-lib/idev-engine.min.js';
+    // the extras live in a second file: import { FluidRenderer } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.3/dist-lib/advanced.min.js';
 
     try {
       const engine = await Engine.create(document.getElementById('c'));

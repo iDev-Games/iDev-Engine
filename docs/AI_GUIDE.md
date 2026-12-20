@@ -50,6 +50,18 @@ engine.start();
 - Build/test: `npm run build` (site + examples into dist/), `npm run build:lib` (dist-lib/ ES module + .d.ts), `npm run smoke`
   (opens every demo/example headlessly, fails on any page/console/GPU error, and checks the library imports in Node).
 
+### Your own meshes, materials, lights and glTF (0.3, `examples/scene.ts`)
+
+- **Files**: `render/geometry.ts` (Geometry + primitives + `geometryFromModel`), `render/material.ts` (Material, Texture with mip generation), `render/sceneMesh.ts` (Mesh, InstancedMesh, PointLight, Scene, **MeshPass**), `render/gltf.ts`, `shaders/mesh.wgsl` + `mesh_shadow.wgsl`.
+- **How it plugs in**: `Engine` owns `engine.scene` and sets `renderer.meshPass = new MeshPass(device, scene)`. `FluidRenderer.render` calls `meshPass.drawShadow` in the sun-shadow pass and `meshPass.draw` in the opaque scene pass (the same pass, colour + linear depth + depth buffer as crowds and soft meshes), so meshes get sun shadows, SSAO, fog and correct occlusion against voxels and soldiers for free.
+- **GPU data**: vertices interleaved 36 B (pos3, normal3, uv2, rgba8); instances in a storage buffer of TWO mat4 per instance (model, then normal matrix = inverse transpose of the upper 3x3, computed on the CPU in `normalMatrixOf`). One `Mesh` = 1 instance (re-uploaded only when it changes); `InstancedMesh` uploads when `dirty`. One bind group per mesh; one draw call per mesh.
+- **Lighting**: `pbrLight` (the world's sun + hemisphere + sky reflection) plus up to 8 `PointLight`s (GGX + Lambert, smooth range falloff) for meshes only. The sun direction is a shader constant shared by every pass, so it is not configurable per scene yet.
+- **Colour**: `Material.color` and glTF base colours are sRGB hex on the API (glTF linear factors are converted); vertex colours are sRGB bytes; textures are `rgba8unorm-srgb`.
+- **glTF**: `loadGLTF(device, urlOrBytes, {scale = 2, position, quaternion})` flattens the default scene's node hierarchy into Meshes with baked matrices. Supported: GLB / .gltf (embedded or external buffers, data URIs), PBR factors, baseColorTexture, COLOR_0, MASK alpha. Reported in `warnings`: skins, animations, morph targets, BLEND, other texture maps, sparse accessors. `examples/scene.ts` builds a GLB in memory and loads it (the verified round trip).
+- **Measured** (dev GPU, headless): 100k instanced boxes (1.2M triangles) 1.8 ms/frame, 250k boxes 3.4 ms, 20k spheres (15M triangles) 3.3 ms; base scene 0.7 ms.
+- **Gotchas**: a physics `Material` type exists too (`'solid' | 'water' | ...`): the root entry exports it as `PhysicsMaterial` so `Material` is the render class. Meshes are not frustum-culled (CPU) and have no raycaster yet. Transparency is not supported (BLEND draws opaque).
+- **Smoke**: `npm run smoke` asserts 8 meshes, a loaded textured GLB with no warnings, and the instanced normal matrix.
+
 ### Building something destructible (verified in `examples/tower.ts`)
 
 1. `engine.world.initEmptySolid(maxParticles)` (<= the `maxParticles` you gave `Engine.create`), then **`engine.world.rigid.enabled = true`**: `initEmptySolid` switches chunk promotion off and nothing switches it back on.
@@ -59,7 +71,7 @@ engine.start();
 5. `world.queuePromotion([{ ids, center }], grip)` makes particle groups YOU added into rigid bodies (trees, props).
 6. The player: `new FpsController(canvas, camera, collide)`; `collide(x, z)` returns the allowed position, `fps.ground(x, z)` the floor height (eye = floor + 3.4, smoothed). **`PlayerCollider`** (`src/physics/playerCollider.ts`) provides both from the voxel world: every 200 ms it reads the positions of all solid particles back (`world.readPositions()`, 16 bytes each), maps a 29x29 column window around the player (floor = top of the highest cell whose bottom is within `stepHeight` of the feet, ceiling = lowest cell above it) and `collide` blocks columns where the step is too high or head room < `height`. Verified: the player crosses a 1-cell step and is stopped by a 3-cell block and by the tower wall (`npm run smoke`). Single player only; moving debris blocks while it sits in the player's column. Wire it: `fps.ground = pc.ground; engine.onFrame(dt => { fps.update(dt); pc.update(fps.x, fps.z); })`.
 7. Check destruction with `await world.solidStats()` (`brokenPct`, `freeParticles`); `npm run smoke` runs this recipe headlessly.
-8. From a CDN: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.2/dist-lib/idev-engine.min.js'` (see `public/cdn-example.html`; verified loading from jsDelivr in the headless browser). jsDelivr generates `.min.js` for any file on the fly (entry 113 kB vs 154 kB; the shared model chunk `dummy-*.js` is imported relatively and served unminified); the bare `idev-engine@0.2` URL resolves to the minified entry via the `jsdelivr` field. `package.json` has `jsdelivr` / `unpkg` fields so the bare package URL resolves to the entry.
+8. From a CDN: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.3/dist-lib/idev-engine.min.js'` (see `public/cdn-example.html`; verified loading from jsDelivr in the headless browser). jsDelivr generates `.min.js` for any file on the fly (entry 113 kB vs 154 kB; the shared model chunk `dummy-*.js` is imported relatively and served unminified); the bare `idev-engine@0.3` URL resolves to the minified entry via the `jsdelivr` field. `package.json` has `jsdelivr` / `unpkg` fields so the bare package URL resolves to the entry.
 
 ## API stability (before 1.0)
 
