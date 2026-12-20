@@ -59,6 +59,8 @@ export class GpuTimer {
         const d = t[s * 2 + 1] - t[s * 2];
         if (d >= 0n) this.ms[s] = Number(d) / 1e6;
       }
+    } catch {
+      // the device was destroyed / lost while the timestamp read was pending: nothing to report
     } finally {
       this.busy = false;
     }

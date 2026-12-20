@@ -1,3 +1,4 @@
+import { lookAt, mul as mulM, perspective } from '../core/math';
 import fluidCommonWgsl from '../shaders/fluid_common.wgsl?raw';
 import noiseWgsl from '../shaders/noise.wgsl?raw';
 import pbrWgsl from '../shaders/pbr.wgsl?raw';
@@ -149,7 +150,22 @@ export class Mesh extends Object3D {
   castShadow = true;
   /** Skip drawing when the mesh is outside the camera frustum (default true; ignored for InstancedMesh). */
   frustumCulled = true;
-  constructor(public geometry: Geometry, public material: Material) { super(); }
+  /** Blend-shape weights, one per `geometry.morphTargets` entry (typically 0..1). Set them every frame, or let an `AnimationMixer` play a glTF "weights" animation. */
+  morphWeights: number[];
+  constructor(public geometry: Geometry, public material: Material) {
+    super();
+    this.morphWeights = new Array(geometry.morphTargets.length).fill(0);
+  }
+  /** Set one blend-shape weight by index or target name. */
+  setMorph(target: number | string, weight: number) {
+    const i = typeof target === 'number' ? target : this.geometry.morphTargets.findIndex((m) => m.name === target);
+    if (i < 0 || i >= this.geometry.morphTargets.length) throw new Error('Mesh.setMorph: no morph target "' + target + '"');
+    this.morphWeights[i] = weight;
+  }
+  /** The vertex positions as drawn right now (local space): the base shape, or base + weighted morph targets. Used by picking. */
+  currentPositions(): Float32Array {
+    return this.geometry.hasMorph && this.morphWeights.some((w) => w !== 0) ? this.geometry.morphedPositions(this.morphWeights) : this.geometry.positions;
+  }
   /** Instances drawn by this mesh (1 for a Mesh; set by InstancedMesh). */
   get instanceCount(): number { return 1; }
 }
@@ -178,11 +194,39 @@ export class InstancedMesh extends Mesh {
   }
 }
 
-/** A light that shines in all directions and lights MESHES only (the sun, sky and ambient are the world's). Up to 8 are used. @experimental */
+/** A light that shines in all directions and lights MESHES only (the sun, sky and ambient are the world's). Up to 8 point + spot lights are used. @experimental */
 export class PointLight extends Object3D {
+  /** Cast shadows from meshes (`castShadow` meshes only). At most 16 shadow layers per frame are available: a spot light uses 1, a point light 6; the first lights in scene order win. */
+  castShadow = false;
   constructor(position: V3 = [0, 5, 0], public color = 0xffffff, public intensity = 40, public range = 30) {
     super();
     this.position = position;
+  }
+}
+
+/**
+ * A cone of light (torch, car headlight, stage spot). `direction` is where it points in the parent's space (rotated by the parent
+ * group, so a spot inside a car group follows the car); `angle` is the half-angle of the full-intensity-to-edge cone in radians and
+ * `penumbra` (0..1) the fraction of it that fades out. Lights meshes only, no shadows. @experimental
+ */
+export class SpotLight extends PointLight {
+  constructor(
+    position: V3 = [0, 5, 0],
+    public direction: V3 = [0, -1, 0],
+    public angle = 0.5,
+    public penumbra = 0.3,
+    color = 0xffffff,
+    intensity = 80,
+    range = 40,
+  ) {
+    super(position, color, intensity, range);
+  }
+  /** World-space unit direction. */
+  getWorldDirection(): V3 {
+    const m = this.worldMatrix, d = this.direction;
+    const x = m[0] * d[0] + m[4] * d[1] + m[8] * d[2], y = m[1] * d[0] + m[5] * d[1] + m[9] * d[2], z = m[2] * d[0] + m[6] * d[1] + m[10] * d[2];
+    const l = Math.hypot(x, y, z) || 1;
+    return [x / l, y / l, z / l];
   }
 }
 
@@ -210,11 +254,11 @@ export class Scene {
   update(): void { for (const r of this.roots) r.updateWorldMatrix(); }
 }
 
-interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; skin?: GPUBuffer }
+interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; skin?: GPUBuffer; morph?: GPUBuffer }
 interface MeshGpu {
   inst: GPUBuffer; cap: number; uni: GPUBuffer; last: Float32Array; joints?: GPUBuffer; jointCap: number;
   bg: Map<GPURenderPipeline, { key: unknown[]; group: GPUBindGroup }>;
-  bgShadow?: { key: unknown[]; group: GPUBindGroup };
+  bgShadow?: Map<GPUBuffer, { key: unknown[]; group: GPUBindGroup }>;
 }
 
 const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -234,8 +278,9 @@ export class MeshPass {
   private white: GPUTexture;
   private whiteView: GPUTextureView;
   private sampler: GPUSampler;
-  private uniData = new Float32Array(52);
-  private lightData = new ArrayBuffer(16 + 8 * 32);
+  private uniData = new Float32Array(64);
+  private morphDummy!: GPUBuffer;
+  private lightData = new ArrayBuffer(16 + 8 * 64);
   private opaque: Mesh[] = [];
   private blended: Mesh[] = [];
   private casters: Mesh[] = [];
@@ -247,7 +292,7 @@ export class MeshPass {
   drawn = 0;
 
   constructor(private device: GPUDevice, readonly scene: Scene) {
-    this.lightBuf = device.createBuffer({ size: 16 + 8 * 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshLights' });
+    this.lightBuf = device.createBuffer({ size: 16 + 8 * 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshLights' });
     this.white = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: this.white }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1]);
     this.whiteView = this.white.createView();
@@ -320,6 +365,13 @@ export class MeshPass {
         this.device.queue.writeBuffer(r.skin, 0, sd);
       }
       this.geos.set(g, r);
+      const gpu = r;
+      if (g.hasMorph) {
+        const md = g.morphBuffer();
+        gpu.morph = this.device.createBuffer({ size: Math.max(32, md.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshMorph' });
+        this.device.queue.writeBuffer(gpu.morph, 0, md as unknown as GPUAllowSharedBufferSource);
+      }
+      g.onDispose(() => { gpu.vb.destroy(); gpu.ib.destroy(); gpu.skin?.destroy(); gpu.morph?.destroy(); this.geos.delete(g); });
     }
     return r;
   }
@@ -365,6 +417,17 @@ export class MeshPass {
     }
     this.blended.sort((a, b) => dist.get(b)! - dist.get(a)!);
     this.lights = this.scene.lights.filter((l) => l.worldVisible).slice(0, 8);
+    // which lights get shadow layers this frame (a spot light 1, a point light 6; 16 layers in total)
+    this.shadowPlan = [];
+    let layers = 0;
+    for (const l of this.lights) {
+      if (!l.castShadow) continue;
+      const need = l instanceof SpotLight ? 1 : 6;
+      if (layers + need > 16) continue;
+      this.shadowPlan.push({ light: l, layer: layers, faces: need });
+      layers += need;
+    }
+    this.shadowLayers = layers;
     this.drawn = this.opaque.length + this.blended.length;
     this.prepared = true;
   }
@@ -378,7 +441,7 @@ export class MeshPass {
       s = {
         inst: this.device.createBuffer({ size: n * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshInst' }),
         cap: n,
-        uni: s?.uni ?? this.device.createBuffer({ size: 208, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
+        uni: s?.uni ?? this.device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
         last: new Float32Array(0), bg: new Map(), jointCap: 0, joints: s?.joints,
       };
       this.meshes.set(m, s);
@@ -407,6 +470,10 @@ export class MeshPass {
       mt.roughness, mt.metalness, mt.map ? 1 : 0, m.geometry.colors ? 1 : 0,
       mt.normalMap ? 1 : 0, mt.metalnessRoughnessMap ? 1 : 0, mt.emissiveMap ? 1 : 0, mt.aoMap ? 1 : 0,
       mt.normalScale, 0, 0, 0], 32);
+    // blend shapes: weights (8) + [count, vertices]
+    const nt = m.geometry.morphTargets.length;
+    for (let i = 0; i < 8; i++) u[52 + i] = i < nt ? (m.morphWeights[i] ?? 0) : 0;
+    u[60] = nt; u[61] = m.geometry.vertexCount; u[62] = 0; u[63] = 0;
     this.device.queue.writeBuffer(s.uni, 0, u);
     return s;
   }
@@ -415,15 +482,27 @@ export class MeshPass {
     const f = new Float32Array(this.lightData), u = new Uint32Array(this.lightData);
     u[0] = this.lights.length;
     this.lights.forEach((l, i) => {
-      const c = hexToLinear(l.color), o = 4 + i * 8, p = l.getWorldPosition();
+      const c = hexToLinear(l.color), o = 4 + i * 16, p = l.getWorldPosition();
+      const sp = this.shadowPlan.find((q) => q.light === l);
+      f.set(sp ? [sp.layer, l instanceof SpotLight ? 0 : 1, 0.0006, 0] : [-1, 0, 0, 0], o + 12);
       f.set([p[0], p[1], p[2], l.range, c[0] * l.intensity, c[1] * l.intensity, c[2] * l.intensity, 0], o);
+      if (l instanceof SpotLight) {
+        const d = l.getWorldDirection(), outer = Math.min(Math.max(l.angle, 0.01), 1.55), inner = outer * (1 - Math.min(Math.max(l.penumbra, 0), 1));
+        f.set([d[0], d[1], d[2], Math.cos(outer)], o + 8);
+        f[o + 7] = Math.cos(inner);
+      } else {
+        f.set([0, 0, 0, -2], o + 8);       // dir.w = -2: not a spot
+      }
     });
     this.device.queue.writeBuffer(this.lightBuf, 0, this.lightData);
   }
 
   private bindGroup(s: MeshGpu, m: Mesh, pipe: GPURenderPipeline, camBuf: GPUBuffer): GPUBindGroup {
     const mt = m.material;
-    const key = [camBuf, s.inst, s.joints, mt.map, mt.normalMap, mt.metalnessRoughnessMap, mt.emissiveMap, mt.aoMap];
+    this.lightShadowResources();
+    if (!this.morphDummy) this.morphDummy = this.device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'noMorph' });
+    const morph = this.geo(m.geometry).morph ?? this.morphDummy;
+    const key = [camBuf, s.inst, s.joints, mt.map, mt.normalMap, mt.metalnessRoughnessMap, mt.emissiveMap, mt.aoMap, this.lsView, morph];
     const cached = s.bg.get(pipe);
     if (cached && same(cached.key, key)) return cached.group;
     const view = (t: Texture | null) => (t ? t.view : this.whiteView);
@@ -440,6 +519,10 @@ export class MeshPass {
         { binding: 7, resource: view(mt.metalnessRoughnessMap) },
         { binding: 8, resource: view(mt.emissiveMap) },
         { binding: 9, resource: view(mt.aoMap) },
+        { binding: 11, resource: this.lsView },
+        { binding: 12, resource: this.lsSamp },
+        { binding: 13, resource: { buffer: this.lsUni } },
+        { binding: 14, resource: { buffer: morph } },
     ];
     if (skinned) entries.push({ binding: 10, resource: { buffer: s.joints! } });
     const group = this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
@@ -478,26 +561,122 @@ export class MeshPass {
     this.drawList(pass, this.blended, this.pBlend!, this.pBlendS!, camBuf, shadows);
   }
 
+  /** Side of the square depth maps of point and spot light shadows (default 512; 1024 sharpens them and quadruples the memory: 16 layers x size^2 x 4 B). */
+  lightShadowSize = 512;
+  private shadowPlan: { light: PointLight; layer: number; faces: number }[] = [];
+  private shadowLayers = 0;
+  private lsTex: GPUTexture | null = null;
+  private lsTexLayers = 0;
+  private lsTexSize = 0;
+  private lsView!: GPUTextureView;
+  private lsDummyView!: GPUTextureView;
+  private lsTexView: GPUTextureView | null = null;
+  private lsViews: GPUTextureView[] = [];
+  private lsDummy!: GPUTexture;
+  private lsSamp!: GPUSampler;
+  private lsUni!: GPUBuffer;
+  private lsBufs: GPUBuffer[] = [];
+  private lsMats = new Float32Array(16 * 16 + 4);
+
+  /** Create (or re-create) the depth array for this frame's shadow lights; a 1 x 1 x 1 dummy when there are none (the bindings must always exist). */
+  private lightShadowResources() {
+    if (!this.lsUni) {
+      this.lsUni = this.device.createBuffer({ size: 16 * 64 + 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'lightShadowU' });
+      this.lsSamp = this.device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+      this.lsDummy = this.device.createTexture({ label: 'noLightShadow', size: [1, 1, 1], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING });
+      this.lsDummyView = this.lsDummy.createView({ dimension: '2d-array' });
+      this.lsView = this.lsDummyView;
+      for (let i = 0; i < 16; i++) this.lsBufs.push(this.device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'lightFaceU' + i }));
+    }
+    const need = this.shadowLayers;
+    if (need === 0) {
+      this.lsView = this.lsDummyView;
+      return;
+    }
+    if (!this.lsTex || this.lsTexLayers < need || this.lsTexSize !== this.lightShadowSize) {
+      this.lsTex?.destroy();
+      const layers = Math.max(need, 4), size = Math.max(64, this.lightShadowSize);
+      this.lsTex = this.device.createTexture({ label: 'lightShadows', size: [size, size, layers], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      this.lsTexLayers = layers; this.lsTexSize = size;
+      this.lsViews = Array.from({ length: layers }, (_, i) => this.lsTex!.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }));
+      this.lsTexView = this.lsTex.createView({ dimension: '2d-array' });
+    }
+    this.lsView = this.lsTexView!;
+  }
+
+  /**
+   * Render the depth maps of every shadow-casting point / spot light (call before the scene pass; the renderer does). One pass per layer,
+   * each drawing only the casters inside that face's frustum. Does nothing when no light has `castShadow`.
+   */
+  renderLightShadows(encoder: GPUCommandEncoder) {
+    this.ensurePrepared();
+    this.lightShadowResources();
+    if (this.shadowPlan.length === 0 || !this.lsTex) return;
+    const mats = this.lsMats;
+    for (const sp of this.shadowPlan) {
+      const l = sp.light, p = l.getWorldPosition();
+      const far = Math.max(l.range, 1), near = Math.max(0.4, far * 0.01);
+      for (let f = 0; f < sp.faces; f++) {
+        let vp: Float32Array;
+        if (l instanceof SpotLight) {
+          const d = l.getWorldDirection(), up: V3 = Math.abs(d[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0];
+          vp = mulM(perspective(Math.min(2 * l.angle * 1.08 + 0.02, 2.8), 1, near, far), lookAt(p, [p[0] + d[0], p[1] + d[1], p[2] + d[2]], up).view);
+        } else {
+          const D: V3[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], U: V3[] = [[0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, 1, 0]];
+          vp = mulM(perspective(Math.PI / 2 + 0.02, 1, near, far), lookAt(p, [p[0] + D[f][0], p[1] + D[f][1], p[2] + D[f][2]], U[f]).view);
+        }
+        const layer = sp.layer + f;
+        mats.set(vp, layer * 16);
+        this.device.queue.writeBuffer(this.lsBufs[layer], 0, new Float32Array([...vp, 0, 0, 0, 0]));
+      }
+    }
+    mats[256] = 1 / this.lsTexSize;
+    this.device.queue.writeBuffer(this.lsUni, 0, mats);
+    for (const sp of this.shadowPlan) {
+      for (let f = 0; f < sp.faces; f++) {
+        const layer = sp.layer + f;
+        const pass = encoder.beginRenderPass({
+          label: 'lightShadow' + layer,
+          colorAttachments: [],
+          depthStencilAttachment: { view: this.lsViews[layer], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        });
+        this.drawShadow(pass, this.lsBufs[layer], frustumPlanesOf(mats.subarray(layer * 16, layer * 16 + 16)));
+        pass.end();
+      }
+    }
+  }
+
   /** Draw all shadow-casting meshes into the sun shadow pass. */
-  drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer) {
+  drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer, planes?: ArrayLike<number>) {
     this.ensurePrepared();
     if (this.casters.length === 0) return;
     this.pipelines();
     let current: GPURenderPipeline | null = null;
     for (const m of this.casters) {
+      if (planes && m.frustumCulled && !(m instanceof InstancedMesh) && !m.skeleton) {       // a light face only needs what is inside its own frustum
+        const { c, r } = this.worldSphere(m);
+        let out = false;
+        for (let k = 0; k < 6 && !out; k++) if (planes[k * 4] * c[0] + planes[k * 4 + 1] * c[1] + planes[k * 4 + 2] * c[2] + planes[k * 4 + 3] < -r) out = true;
+        if (out) continue;
+      }
       const s = this.state(m), g = this.geo(m.geometry);
       const skin = !!m.skeleton && !!g.skin && !!s.joints;
       const pipe = skin ? this.pShadowS! : this.pShadow!;
       if (pipe !== current) { pass.setPipeline(pipe); current = pipe; }
-      const key = [lightBuf, s.inst, s.joints, pipe];
-      if (!s.bgShadow || !same(s.bgShadow.key, key)) {
+      if (!this.morphDummy) this.morphDummy = this.device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'noMorph' });
+      const morph = g.morph ?? this.morphDummy;
+      const key = [lightBuf, s.inst, s.joints, pipe, morph];
+      if (!s.bgShadow) s.bgShadow = new Map();
+      let cachedShadow = s.bgShadow.get(lightBuf);
+      if (!cachedShadow || !same(cachedShadow.key, key)) {
         // the skinned shadow shader reads only the light and the joint matrices; the rigid one the light, instances and world matrix
         const entries: GPUBindGroupEntry[] = skin
-          ? [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 3, resource: { buffer: s.joints! } }]
-          : [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 1, resource: { buffer: s.inst } }, { binding: 2, resource: { buffer: s.uni } }];
-        s.bgShadow = { key, group: this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries }) };
+          ? [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 2, resource: { buffer: s.uni } }, { binding: 3, resource: { buffer: s.joints! } }, { binding: 4, resource: { buffer: morph } }]
+          : [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 1, resource: { buffer: s.inst } }, { binding: 2, resource: { buffer: s.uni } }, { binding: 4, resource: { buffer: morph } }];
+        cachedShadow = { key, group: this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries }) };
+        s.bgShadow.set(lightBuf, cachedShadow);
       }
-      pass.setBindGroup(0, s.bgShadow.group);
+      pass.setBindGroup(0, cachedShadow.group);
       pass.setVertexBuffer(0, g.vb);
       if (skin) pass.setVertexBuffer(1, g.skin!);
       pass.setIndexBuffer(g.ib, 'uint32');

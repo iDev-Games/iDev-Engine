@@ -225,3 +225,18 @@ Treat everything built so far as DEMOS of engine capabilities, not one game; add
 ## 0.2.0 (2026-12-20)
 - Done: API tiers (main / advanced entry points), all four soldiers re-modelled on HUMAN_JOINTS, GPU crowd ragdolls with debris / blast / wall-collapse triggers (passive, ground only, sleeping).
 - Next: ragdoll-vs-ragdoll and rubble collision, gun-kill hook, GPU balancing controller (active ragdolls for crowds), re-model the CPU dummy, publish 0.2.0.
+
+## Direction: GENERAL engine, not a specialist (owner, 2026-12-20)
+
+The owner does not want iDev Engine positioned as a specialist. Goal: a general-purpose web engine that also has the unique GPU
+physics/crowds. Public docs stay honest about what exists today (see the comparison table in README/docs); this is the plan to close it.
+
+Gap list vs three.js/Babylon, in the order that unblocks the most users:
+1. **Reach:** WebGL2 fallback is impractical (WGSL/compute core); instead ship a clear capability message + `Engine.isSupported()`. Interop: accept an existing GPUDevice, render into a texture.
+2. **Everyday rendering:** environment maps / IBL (procedural sky cubemap, HDR load), spot lights + point/spot shadows, post-processing chain (bloom, tonemap, FXAA/TAA, DOF), morph targets, mesh LOD, instanced culling, MSAA.
+3. **Assets:** Draco/meshopt/KTX2, glTF extensions (KHR_materials_*, lights, cameras, texture transform), cubic-spline animation, sparse accessors, animation blending/state machine, image formats.
+4. **General scene/game layer:** cameras (perspective/ortho, controls), rigid-body physics for ordinary meshes (colliders, joints, character controller), audio, input, UI/text/sprites, particles, decals, 2D.
+4b. **Terrain (phase 1 done 2026-12-20: `Terrain` heightfield meshes, edit + query + walk; phase 3 done (chunk LOD with skirts, generated detail textures); phase 2 done for crowds, ragdolls, solids / grains / debris and rigid chunks (2026-12-20); still open: walled-box PBF water, vehicle wheels, world.pick on hills, LOD or clipmaps, texture splatting, vegetation).** Before: the ground was a procedural fragment-shader plane (no geometry, no height, no collision). Needs a real heightfield (GPU-generated or from a heightmap), LOD/clipmap, splat materials, vegetation, and physics collision with the particle world and player.
+4c. **Rigid bodies (done 2026-12-20 v1):** CPU sequential-impulse world for boxes / spheres / capsules, joints, sleeping, terrain ground. Done after: compound shapes, sphere ccd, character controller. Open: convex hulls and triangle-mesh colliders, ccd for boxes, hinge limits and motors, vehicles (wheel joints exist only in the GPU voxel world), optional GPU broad phase.
+3b. **Compressed glTF (2026-12-20):** meshopt + quantization done; Draco (needs a WASM decoder or a from-scratch edgebreaker port) and KTX2 / Basis (transcoder) are open.
+5. **Developer experience:** scene editor/inspector, `npm create` template, StackBlitz starter, API docs, benchmark page vs three.js, stable 1.0 API.

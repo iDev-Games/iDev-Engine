@@ -76,3 +76,18 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 18px 34px; justify-content: 
 .doc h2 { margin: 44px 0 10px; font-size: 24px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .doc h3 { margin: 26px 0 6px; font-size: 17px; }
 @media (max-width: 860px) { .doc { grid-template-columns: 1fr; } .doc aside { position: static; flex-direction: row; flex-wrap: wrap; gap: 14px; } }
+
+/* the Continuum diagram: nine tiles, the core in the middle */
+.continuum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.continuum .chip, .continuum .core { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+.continuum b { font-size: 16.5px; }
+.continuum span { color: var(--dim); font-size: 14px; }
+.continuum .core { border-color: var(--accent); background: linear-gradient(180deg, #1b1a10, #0e141d); text-align: center; justify-content: center; }
+.continuum .core b { color: var(--accent); font-size: 20px; }
+@media (max-width: 760px) { .continuum { grid-template-columns: 1fr; } .continuum .core { order: -1; } }
+
+.how { margin: 34px 0 12px; font-size: 20px; }
+.steps { counter-reset: step; list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.steps li { counter-increment: step; position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px 14px 58px; color: var(--dim); font-size: 15px; }
+.steps li::before { content: counter(step); position: absolute; left: 16px; top: 13px; width: 28px; height: 28px; border-radius: 50%; background: #1b1a10; border: 1px solid var(--accent); color: var(--accent); font-weight: 700; display: grid; place-items: center; font-size: 14px; }
+.steps li b { color: var(--text); }

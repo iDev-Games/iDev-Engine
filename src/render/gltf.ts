@@ -1,4 +1,5 @@
 import { AnimationClip, type AnimationTrack } from './animation';
+import { decodeMeshoptBuffer } from './meshopt';
 import { Geometry } from './geometry';
 import { Material, Texture } from './material';
 import { Group, Mesh, Object3D, Skeleton } from './sceneMesh';
@@ -21,6 +22,8 @@ export interface GltfResult {
   textures: Texture[];
   /** Keyframe animations of the file. Play with an `AnimationMixer` (`mixer.play(result.animations[0])`). */
   animations: AnimationClip[];
+  /** The file's `asset` block (generator, copyright, extras). */
+  asset: Record<string, unknown>;
   /** Things in the file this loader does not support (morph targets, sparse accessors, texture transforms...). */
   warnings: string[];
 }
@@ -81,11 +84,34 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
   } else json = JSON.parse(new TextDecoder().decode(data));
   if (!json || !json.asset) throw new Error('loadGLTF: not a glTF file');
 
+  // ---- extensions: refuse what we cannot decode (with the way out), warn about what we ignore
+  const required: string[] = json.extensionsRequired ?? [];
+  if (required.includes('KHR_draco_mesh_compression')) throw new Error('loadGLTF: this file is Draco-compressed (KHR_draco_mesh_compression), which iDev Engine cannot decode. Re-export it uncompressed or with meshopt (gltfpack -i in.glb -o out.glb -cc).');
+  if (required.includes('KHR_texture_basisu')) warnings.push('KTX2 / Basis textures (KHR_texture_basisu) are not supported: those textures are skipped; re-export with PNG or JPEG textures');
+  const unknownRequired = required.filter((e) => !['EXT_meshopt_compression', 'KHR_mesh_quantization', 'KHR_texture_transform', 'KHR_materials_emissive_strength', 'KHR_texture_basisu'].includes(e));
+  if (unknownRequired.length) warnings.push('required extensions not supported: ' + unknownRequired.join(', '));
+
   const buffers: ArrayBuffer[] = [];
   for (let i = 0; i < (json.buffers?.length ?? 0); i++) {
     const b = json.buffers[i];
     buffers.push(b.uri ? await bytesOf(b.uri, baseUrl) : glbBin ?? new ArrayBuffer(0));
   }
+
+  // EXT_meshopt_compression: a compressed buffer view is decoded once into plain bytes that stand in for the view
+  const decodedViews = new Map<number, ArrayBuffer>();
+  const viewBytes = (bvIdx: number): { buf: ArrayBuffer; offset: number; stride: number | undefined } => {
+    const bv = json.bufferViews[bvIdx];
+    const ext = bv.extensions?.EXT_meshopt_compression;
+    if (!ext) return { buf: buffers[bv.buffer], offset: bv.byteOffset ?? 0, stride: bv.byteStride };
+    let d = decodedViews.get(bvIdx);
+    if (!d) {
+      const src = new Uint8Array(buffers[ext.buffer], ext.byteOffset ?? 0, ext.byteLength);
+      const out = decodeMeshoptBuffer(ext.count, ext.byteStride, src, ext.mode, ext.filter ?? 'NONE');
+      d = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+      decodedViews.set(bvIdx, d);
+    }
+    return { buf: d, offset: 0, stride: ext.mode === 'ATTRIBUTES' ? ext.byteStride : undefined };
+  };
 
   const readAccessor = (idx: number): { data: Float32Array | Uint32Array; n: number; count: number } => {
     const a = json.accessors[idx];
@@ -95,10 +121,10 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
     const isFloatOut = a.componentType !== 5125 || a.normalized;
     const out = isFloatOut ? new Float32Array(count * n) : new Uint32Array(count * n);
     if (a.bufferView === undefined) return { data: out, n, count };
-    const bv = json.bufferViews[a.bufferView];
-    const dv = new DataView(buffers[bv.buffer]);
-    const stride: number = bv.byteStride || comp.size * n;
-    const base: number = (bv.byteOffset ?? 0) + (a.byteOffset ?? 0);
+    const view = viewBytes(a.bufferView);
+    const dv = new DataView(view.buf);
+    const stride: number = view.stride || comp.size * n;
+    const base: number = view.offset + (a.byteOffset ?? 0);
     for (let i = 0; i < count; i++) for (let k = 0; k < n; k++) {
       let v = comp.read(dv, base + i * stride + k * comp.size);
       if (a.normalized && a.componentType !== 5126) v = Math.max(v / comp.max, -1);
@@ -139,6 +165,7 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
       roughness: pbr.roughnessFactor ?? 1,
       metalness: pbr.metallicFactor ?? 1,
       emissive: m.emissiveFactor ? toSrgbHex(m.emissiveFactor) : 0,
+      emissiveIntensity: m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1,
       alphaCutoff: m.alphaMode === 'MASK' ? (m.alphaCutoff ?? 0.5) : 0,
     });
     if (pbr.baseColorTexture) mat.map = await getTexture(pbr.baseColorTexture.index, true);
@@ -163,7 +190,6 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
     const p = json.meshes[meshIdx].primitives[primIdx];
     if ((p.mode ?? 4) !== 4) { warnings.push(`mesh ${meshIdx}: only triangle lists are supported (mode ${p.mode})`); return null; }
     if (p.attributes.POSITION === undefined) return null;
-    if (p.targets) warnings.push(`mesh ${meshIdx}: morph targets are not supported`);
     const pos = readAccessor(p.attributes.POSITION).data as Float32Array;
     const nrm = p.attributes.NORMAL !== undefined ? (readAccessor(p.attributes.NORMAL).data as Float32Array) : undefined;
     const uv = p.attributes.TEXCOORD_0 !== undefined ? (readAccessor(p.attributes.TEXCOORD_0).data as Float32Array) : undefined;
@@ -183,7 +209,23 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
       if (p.attributes.JOINTS_1 !== undefined) warnings.push(`mesh ${meshIdx}: only 4 joint influences per vertex are used`);
     }
     const idx = p.indices !== undefined ? Uint32Array.from(readAccessor(p.indices).data) : undefined;
-    const g = new Geometry({ positions: pos, normals: nrm, uvs: uv, colors, indices: idx, joints, weights });
+    // morph targets (blend shapes): position and normal offsets per target, names from mesh.extras.targetNames
+    let morphTargets: { positions: Float32Array; normals?: Float32Array; name?: string }[] | undefined;
+    if (p.targets?.length) {
+      const names: string[] | undefined = json.meshes[meshIdx].extras?.targetNames;
+      morphTargets = [];
+      for (let ti = 0; ti < p.targets.length; ti++) {
+        const tg = p.targets[ti];
+        if (ti >= 8) { warnings.push(`mesh ${meshIdx}: only the first 8 morph targets are used`); break; }
+        if (tg.POSITION === undefined) { morphTargets.push({ positions: new Float32Array(pos.length) }); continue; }
+        morphTargets.push({
+          positions: Float32Array.from(readAccessor(tg.POSITION).data as Float32Array),
+          normals: tg.NORMAL !== undefined && nrm ? Float32Array.from(readAccessor(tg.NORMAL).data as Float32Array) : undefined,
+          name: names?.[ti],
+        });
+      }
+    }
+    const g = new Geometry({ positions: pos, normals: nrm, uvs: uv, colors, indices: idx, joints, weights, morphTargets });
     geoCache.set(key, g);
     return g;
   };
@@ -234,6 +276,8 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
       const mesh = new Mesh(geo, await getMaterial(prims[pi].material));
       mesh.name = node.name ?? json.meshes[node.mesh].name ?? '';
       if (node.skin !== undefined && geo.isSkinned) mesh.skeleton = getSkeleton(node.skin);
+      const w0: number[] | undefined = node.weights ?? json.meshes[node.mesh].weights;     // initial blend-shape weights
+      if (w0) for (let i = 0; i < mesh.morphWeights.length; i++) mesh.morphWeights[i] = w0[i] ?? 0;
       nodes[ni].add(mesh);
       meshes.push(mesh);
     }
@@ -249,20 +293,22 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
       const target = nodes[ch.target?.node];
       const path = ch.target?.path;
       if (!target) continue;
-      if (path !== 'translation' && path !== 'rotation' && path !== 'scale') { warnings.push(`animation "${an.name ?? ai}": "${path}" tracks (morph weights) are not supported`); continue; }
+      if (path !== 'translation' && path !== 'rotation' && path !== 'scale' && path !== 'weights') { warnings.push(`animation "${an.name ?? ai}": "${path}" tracks are not supported`); continue; }
       const sampler = an.samplers[ch.sampler];
       const times = readAccessor(sampler.input).data as Float32Array;
       let values = readAccessor(sampler.output).data as Float32Array;
-      const stride = path === 'rotation' ? 4 : 3;
+      // a weights track holds one value per morph target per key (the number of targets of the node's mesh)
+      const nTargets = path === 'weights' ? Math.max(1, Math.round(values.length / (times.length * (sampler.interpolation === 'CUBICSPLINE' ? 3 : 1)))) : 0;
+      const stride = path === 'weights' ? nTargets : path === 'rotation' ? 4 : 3;
       if (sampler.interpolation === 'CUBICSPLINE') {          // keys are (in-tangent, value, out-tangent): keep the values, read as linear
         const v = new Float32Array(times.length * stride);
         for (let k = 0; k < times.length; k++) for (let c = 0; c < stride; c++) v[k * stride + c] = values[(k * 3 + 1) * stride + c];
         values = v;
         warnings.push('cubic-spline animation is read as linear');
       }
-      tracks.push({ target, path, times, values, interpolation: sampler.interpolation === 'STEP' ? 'STEP' : 'LINEAR' });
+      tracks.push({ target, path, times, values, interpolation: sampler.interpolation === 'STEP' ? 'STEP' : 'LINEAR', stride: path === 'weights' ? nTargets : undefined });
     }
     animations.push(new AnimationClip(an.name ?? 'clip' + ai, tracks));
   }
-  return { root, meshes, materials, textures, animations, warnings: [...new Set(warnings)] };
+  return { root, meshes, materials, textures, animations, asset: json.asset, warnings: [...new Set(warnings)] };
 }

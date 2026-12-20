@@ -67,7 +67,7 @@ export class Raycaster {
   }
 
   private static testMesh(mesh: Mesh, o: V3, dir: V3, maxDist: number, out: RayHit[]) {
-    const g = mesh.geometry, pos = g.positions, idx = g.indices;
+    const g = mesh.geometry, pos = mesh.currentPositions(), idx = g.indices;      // currentPositions: includes blend shapes
     // local bounding sphere
     const { min, max } = g.bounds();
     const bc: V3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];

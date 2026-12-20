@@ -15,7 +15,19 @@ export interface GeometryData {
   /** Skinning: 4 joint indices per vertex (into the mesh's `Skeleton`) and their 4 weights (summing to 1). Both or neither. */
   joints?: Uint16Array | Uint8Array | number[];
   weights?: Float32Array | number[];
+  /** Morph targets (blend shapes): per-vertex offsets added to the base shape in proportion to a weight (`mesh.morphWeights`). At most 8 are used. */
+  morphTargets?: MorphTarget[];
 }
+
+/** One blend shape: x, y, z offset per vertex, and optionally x, y, z normal offsets. */
+export interface MorphTarget {
+  positions: Float32Array | number[];
+  normals?: Float32Array | number[];
+  name?: string;
+}
+
+/** Most morph targets a mesh can blend (the weights live in the mesh uniform). */
+export const MAX_MORPH_TARGETS = 8;
 
 /**
  * A triangle mesh: the shape of something, with no colour or position of its own (that is the `Material` and the `Mesh`).
@@ -35,6 +47,15 @@ export class Geometry {
   readonly vertexCount: number;
   readonly indexCount: number;
 
+  private disposers: (() => void)[] = [];
+  /** Called by the renderer to register how to free its GPU copy. */
+  onDispose(cb: () => void) { this.disposers.push(cb); }
+  /** Free the GPU buffers of this geometry (replace a mesh's geometry, then dispose the old one, or they stay allocated). */
+  dispose() { for (const d of this.disposers) d(); this.disposers = []; }
+
+  /** Blend shapes (see `GeometryData.morphTargets`), offsets only: the base `positions` stay the weight-0 shape. */
+  readonly morphTargets: { positions: Float32Array; normals: Float32Array | null; name: string }[];
+
   constructor(data: GeometryData) {
     this.positions = data.positions instanceof Float32Array ? data.positions : Float32Array.from(data.positions);
     this.vertexCount = Math.floor(this.positions.length / 3);
@@ -46,6 +67,38 @@ export class Geometry {
     this.joints = data.joints && data.weights ? (data.joints instanceof Uint16Array ? data.joints : Uint16Array.from(data.joints)) : null;
     this.weights = data.joints && data.weights ? (data.weights instanceof Float32Array ? data.weights : Float32Array.from(data.weights)) : null;
     this.normals = data.normals ? (data.normals instanceof Float32Array ? data.normals : Float32Array.from(data.normals)) : this.smoothNormals();
+    this.morphTargets = (data.morphTargets ?? []).slice(0, MAX_MORPH_TARGETS).map((m, i) => ({
+      positions: m.positions instanceof Float32Array ? m.positions : Float32Array.from(m.positions),
+      normals: m.normals ? (m.normals instanceof Float32Array ? m.normals : Float32Array.from(m.normals)) : null,
+      name: m.name ?? 'target' + i,
+    }));
+  }
+
+  /** True when the geometry has blend shapes. */
+  get hasMorph(): boolean { return this.morphTargets.length > 0; }
+
+  /** GPU layout of the blend shapes: for target t and vertex v two vec4s at index (t * vertexCount + v) * 2: position offset, normal offset. */
+  morphBuffer(): Float32Array {
+    const n = this.vertexCount, out = new Float32Array(Math.max(1, this.morphTargets.length) * n * 8);
+    this.morphTargets.forEach((m, t) => {
+      for (let v = 0; v < n; v++) {
+        const o = (t * n + v) * 8;
+        out[o] = m.positions[v * 3]; out[o + 1] = m.positions[v * 3 + 1]; out[o + 2] = m.positions[v * 3 + 2];
+        if (m.normals) { out[o + 4] = m.normals[v * 3]; out[o + 5] = m.normals[v * 3 + 1]; out[o + 6] = m.normals[v * 3 + 2]; }
+      }
+    });
+    return out;
+  }
+
+  /** Base positions plus the weighted offsets of every morph target (a new array). `weights[i]` belongs to `morphTargets[i]`. */
+  morphedPositions(weights: ArrayLike<number>): Float32Array {
+    const out = Float32Array.from(this.positions);
+    this.morphTargets.forEach((m, t) => {
+      const w = weights[t] ?? 0;
+      if (w === 0) return;
+      for (let i = 0; i < out.length; i++) out[i] += m.positions[i] * w;
+    });
+    return out;
   }
 
   /** Area-weighted smooth normals from the triangle list (vertices shared between triangles are averaged). */
@@ -84,6 +137,11 @@ export class Geometry {
       const v = this.positions[i * 3 + k];
       if (v < min[k]) min[k] = v;
       if (v > max[k]) max[k] = v;
+    }
+    if (this.morphTargets.length) {                                  // blend shapes may push vertices outwards: keep culling and picking spheres honest
+      let grow = 0;
+      for (const m of this.morphTargets) { let mx = 0; for (let i = 0; i < m.positions.length; i += 3) mx = Math.max(mx, Math.hypot(m.positions[i], m.positions[i + 1], m.positions[i + 2])); grow += mx; }
+      for (let k = 0; k < 3; k++) { min[k] -= grow; max[k] += grow; }
     }
     return { min, max };
   }

@@ -1,10 +1,14 @@
 import commonWgsl from '../shaders/common.wgsl?raw';
+import { readBuffer } from '../core/readback';
 import fluidCommonWgsl from '../shaders/fluid_common.wgsl?raw';
 import noiseWgsl from '../shaders/noise.wgsl?raw';
 import pbrWgsl from '../shaders/pbr.wgsl?raw';
 import shadowWgsl from '../shaders/shadow.wgsl?raw';
 import poseWgsl from '../shaders/crowd_pose.wgsl?raw';
 import updateWgsl from '../shaders/crowd_update.wgsl?raw';
+import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
+import type { TerrainGpu } from '../physics/terrainGpu';
+import type { Terrain } from '../render/terrain';
 import neighboursWgsl from '../shaders/grid_neighbors.wgsl?raw';
 import cullWgsl from '../shaders/crowd_cull.wgsl?raw';
 import meshWgsl from '../shaders/crowd_mesh.wgsl?raw';
@@ -103,6 +107,8 @@ export class Crowd {
   private pShadow!: GPURenderPipeline;
   private bgPose!: GPUBindGroup;
   private bgUpdate!: GPUBindGroup;
+  private freqBuf!: GPUBuffer;
+  private terrainGpu!: TerrainGpu;
   private bgCull!: GPUBindGroup;
   private bgMesh?: { cam: GPUBuffer; groups: GPUBindGroup[] };
   private bgShadow?: { light: GPUBuffer; groups: GPUBindGroup[] };
@@ -172,7 +178,7 @@ export class Crowd {
     const skelBuf = mkStorage(m.skeleton, 'skeleton');
 
     const poseMod = d.createShaderModule({ label: 'crowdPose', code: poseWgsl });
-    const updMod = d.createShaderModule({ label: 'crowdUpdate', code: commonWgsl + '\n' + neighboursWgsl + '\n' + updateWgsl });
+    const updMod = d.createShaderModule({ label: 'crowdUpdate', code: commonWgsl + '\n' + neighboursWgsl + '\n' + terrainHeightWgsl + '\n' + updateWgsl });
     const cullMod = d.createShaderModule({ label: 'crowdCull', code: cullWgsl });
     const meshMod = d.createShaderModule({
       label: 'crowdMesh',
@@ -209,27 +215,48 @@ export class Crowd {
       }),
     ]);
 
+    this.terrainGpu = this.world.terrainGpu;
     if (m.jointNames.join() === HUMAN_JOINTS.map((j) => j.name).join()) {
-      this.ragdolls = await CrowdRagdolls.create(d, this.soldiers, this.jointMats, m.jointNames.length, Math.min(this.capacity, this.ragdollSlots));
+      this.ragdolls = await CrowdRagdolls.create(d, this.soldiers, this.jointMats, m.jointNames.length, Math.min(this.capacity, this.ragdollSlots), this.terrainGpu);
     }
     const entries = (bufs: GPUBuffer[], start = 0) => bufs.map((buffer, i) => ({ binding: start + i, resource: { buffer } }));
     this.bgPose = d.createBindGroup({
       layout: this.pPose.getBindGroupLayout(0),
       entries: entries([this.poseMeta, this.soldiers, clipBuf, skelBuf, this.jointMats]),
     });
-    const g = this.world.gridBuffers;
-    this.bgUpdate = d.createBindGroup({
-      layout: this.pUpdate.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: g.params } },
-        ...entries([this.soldiers, g.offsets, g.sortedPos, g.sortedVel, this.updateU, freqBuf], 1),
-      ],
-    });
+    this.freqBuf = freqBuf;
+    this.makeUpdateBindGroup();
     this.bgCull = d.createBindGroup({
       layout: this.pCull.getBindGroupLayout(0),
       entries: entries([this.cullU, this.soldiers, this.visible, this.args]),
     });
   }
+
+  private makeUpdateBindGroup() {
+    const g = this.world.gridBuffers;
+    const bufs = [this.soldiers, g.offsets, g.sortedPos, g.sortedVel, this.updateU, this.freqBuf];
+    this.bgUpdate = this.device.createBindGroup({
+      layout: this.pUpdate.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: g.params } },
+        ...bufs.map((buffer, i) => ({ binding: 1 + i, resource: { buffer } })),
+        { binding: 7, resource: { buffer: this.terrainGpu.uniform } },
+        { binding: 8, resource: this.terrainGpu.view },
+      ],
+    });
+  }
+
+  /**
+   * Make soldiers and GPU ragdolls stand on (and fall onto) a terrain instead of the flat floor y = 0. The engine calls this for you in
+   * `engine.addTerrain` and whenever you `terrain.refresh()`; pass null to go back to the flat floor. @experimental
+   */
+  setTerrain(t: Terrain | null) {
+    const replaced = this.world.setTerrain(t);       // the TerrainGpu is shared by the whole world (particles, rigid chunks, crowds)
+    if (replaced) this.terrainBuffersReplaced();
+  }
+
+  /** The shared terrain height buffer was re-allocated: rebuild the bind groups that point at it. */
+  terrainBuffersReplaced() { this.makeUpdateBindGroup(); this.ragdolls?.rebuildBindGroup(); }
 
   /** Replace the army with these soldiers (all on the GPU afterwards). */
   spawn(list: SoldierInit[]) {
@@ -388,13 +415,7 @@ export class Crowd {
 
   /** Debug: how many soldiers were drawn last frame per LOD (slow readback). */
   async visibleCounts(): Promise<{ lod0: number; lod1: number }> {
-    const rb = this.device.createBuffer({ size: 60, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.args, 0, rb, 0, 60);
-    this.device.queue.submit([enc.finish()]);
-    await rb.mapAsync(GPUMapMode.READ);
-    const a = new Uint32Array(rb.getMappedRange().slice(0));
-    rb.destroy();
+    const a = new Uint32Array(await readBuffer(this.device, this.args, 60));
     return { lod0: a[1], lod1: a[6] };
   }
 
@@ -409,13 +430,7 @@ export class Crowd {
   /** Debug: read back soldier state counts (slow). */
   async census(): Promise<{ total: number; marching: number; fighting: number; holding: number; dead: number }> {
     const bytes = this.count * SOLDIER_FLOATS * 4;
-    const rb = this.device.createBuffer({ size: Math.max(16, bytes), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.soldiers, 0, rb, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await rb.mapAsync(GPUMapMode.READ);
-    const u = new Uint32Array(rb.getMappedRange().slice(0));
-    rb.destroy();
+    const u = new Uint32Array(await readBuffer(this.device, this.soldiers, bytes));
     const c = { total: this.count, marching: 0, fighting: 0, holding: 0, dead: 0 };
     for (let i = 0; i < this.count; i++) {
       const s = u[i * SOLDIER_FLOATS + 6];

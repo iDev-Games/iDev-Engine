@@ -1,0 +1,7 @@
+[package]
+name = "naga-check"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+naga = { version = "31", features = ["wgsl-in", "hlsl-out", "msl-out", "spv-out"] }

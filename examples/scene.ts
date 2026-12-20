@@ -1,5 +1,5 @@
 import {
-  AnimationMixer, Engine, Geometry, Group, InstancedMesh, Material, Mesh, PointLight, STATE, Texture, Raycaster,
+  AnimationMixer, Engine, Environment, Geometry, Group, InstancedMesh, Material, Mesh, PointLight, SpotLight, STATE, Texture, Raycaster,
   boxGeometry, cylinderGeometry, geometryFromModel, loadGLTF, planeGeometry, sphereGeometry, torusGeometry,
   LEGIONARY,
 } from '../src/index';
@@ -87,10 +87,20 @@ async function main() {
   mixer.play(sway.animations[0]);
   engine.mixers.push(mixer);             // the engine updates mixers every frame
 
+  // --- a glTF with MORPH TARGETS (blend shapes) and a weights animation: a jelly column that bulges and leans
+  const jellyGlb = await buildMorphGlb();
+  const jelly = await loadGLTF(engine.device, jellyGlb, { position: [18, 0, -2], scale: 1.4 });
+  mixer.play(jelly.animations[0]);
+
   // --- lights: the sun is the world's; point lights light the meshes
   const warm = new PointLight([-3, 4, 9], 0xffa050, 120, 20);
   const cool = new PointLight([10, 4, 8], 0x5080ff, 120, 20);
-  scene.add(metal, rough, glow, pillar, checker, field, statue, ...loaded.meshes, warm, cool, wall, glass, orbit, behind, sway.root);
+  const spot = new SpotLight([-8, 9, 4], [0.45, -1, 0.1], 0.35, 0.4, 0xfff0d0, 900, 40); spot.castShadow = true; warm.castShadow = true;     // a cone of light: points at the metal ball
+  scene.add(metal, rough, glow, pillar, checker, field, statue, ...loaded.meshes, warm, cool, spot, wall, glass, orbit, behind, sway.root, jelly.root);
+
+  // --- image-based lighting: press E to swap the built-in sky for a procedural sunset environment (no files; a .hdr works the same via Environment.fromHDR)
+  const sunset = Environment.gradient(engine.device, { zenith: [0.9, 0.35, 0.15], horizon: [1.6, 0.9, 0.5], ground: [0.05, 0.04, 0.04], sunDirection: [-0.6, 0.15, 0.3], sunColor: [60, 40, 20] });
+  window.addEventListener('keydown', (e) => { if (e.key === 'e' || e.key === 'E') { engine.renderer.environment = engine.renderer.environment ? null : sunset; if (engine.renderer.environment) engine.renderer.matchSunToEnvironment(); else engine.renderer.sun.direction = [0.5, 0.69, 0.44]; } });
 
   // --- picking: click a mesh and it glows (CPU ray cast against the meshes, instance aware)
   engine.camera.onClick = (px, py) => {
@@ -120,7 +130,7 @@ async function main() {
   });
   engine.start();
   (window as unknown as { __started: boolean }).__started = true;
-  (window as unknown as { __example: unknown }).__example = { engine, loaded, field, orbit, moon, glass, behind, wall, sway, mixer, buildSkinnedGlb, Geometry, planeGeometry, Raycaster };
+  (window as unknown as { __example: unknown }).__example = { engine, loaded, field, orbit, moon, glass, behind, wall, sway, mixer, spot, metal, buildSkinnedGlb, buildMorphGlb, jelly, Geometry, planeGeometry, Raycaster };
 }
 
 /** Build a tiny GLB (binary glTF 2.0) in memory: one textured box, PBR factors, the PNG embedded in the BIN chunk. */
@@ -222,6 +232,63 @@ export async function buildSkinnedGlb(): Promise<ArrayBuffer> {
       { bufferView: vT, componentType: 5126, count: 3, type: 'SCALAR', min: [0], max: [2] },
       { bufferView: vRa, componentType: 5126, count: 3, type: 'VEC4' },
       { bufferView: vRb, componentType: 5126, count: 3, type: 'VEC4' },
+    ],
+  };
+  const bin = new Uint8Array(off); let o = 0; for (const c of chunks) { bin.set(c, o); o += c.byteLength; }
+  let js = new TextEncoder().encode(JSON.stringify(json));
+  const jp = (4 - (js.byteLength % 4)) % 4;
+  if (jp) { const p = new Uint8Array(js.byteLength + jp).fill(0x20); p.set(js); js = p; }
+  const total = 12 + 8 + js.byteLength + 8 + bin.byteLength;
+  const out = new ArrayBuffer(total), dv = new DataView(out), u8 = new Uint8Array(out);
+  dv.setUint32(0, 0x46546c67, true); dv.setUint32(4, 2, true); dv.setUint32(8, total, true);
+  dv.setUint32(12, js.byteLength, true); dv.setUint32(16, 0x4e4f534a, true); u8.set(js, 20);
+  const o2 = 20 + js.byteLength;
+  dv.setUint32(o2, bin.byteLength, true); dv.setUint32(o2 + 4, 0x004e4942, true); u8.set(bin, o2 + 8);
+  return out;
+}
+
+/**
+ * A tiny glTF with two MORPH TARGETS: a square column with 4 rings of vertices; target "bulge" pushes the middle rings outwards, target
+ * "lean" shifts the vertices sideways in proportion to their height. A "wobble" animation drives the two weights.
+ */
+export async function buildMorphGlb(): Promise<ArrayBuffer> {
+  const pos: number[] = [], nrm: number[] = [], uv: number[] = [], idx: number[] = [], bulge: number[] = [], lean: number[] = [];
+  const corners = [[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]];
+  const swell = [0, 1, 1, 0];
+  for (let r = 0; r < 4; r++) corners.forEach(([x, z], c) => {
+    pos.push(x, r, z); const l = Math.hypot(x, z); nrm.push(x / l, 0, z / l); uv.push(c / 4, r / 3);
+    bulge.push(x * 1.4 * swell[r], 0, z * 1.4 * swell[r]);
+    lean.push(0.3 * r, 0, 0);
+  });
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) { const a = r * 4 + c, b = r * 4 + ((c + 1) % 4); idx.push(a, b, b + 4, a, b + 4, a + 4); }
+  const chunks: Uint8Array[] = [], views: { buffer: number; byteOffset: number; byteLength: number }[] = [];
+  let off = 0;
+  const addView = (a: ArrayBufferView) => {
+    const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength), pad = (4 - (b.byteLength % 4)) % 4;
+    views.push({ buffer: 0, byteOffset: off, byteLength: b.byteLength });
+    chunks.push(b); off += b.byteLength; if (pad) { chunks.push(new Uint8Array(pad)); off += pad; }
+    return views.length - 1;
+  };
+  const vPos = addView(new Float32Array(pos)), vNrm = addView(new Float32Array(nrm)), vUv = addView(new Float32Array(uv)), vIdx = addView(new Uint16Array(idx));
+  const vB = addView(new Float32Array(bulge)), vL = addView(new Float32Array(lean));
+  const vT = addView(new Float32Array([0, 1, 2])), vW = addView(new Float32Array([0, 0, 1, 0.5, 0, 1]));
+  const n = 16;
+  const json = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }],
+    nodes: [{ name: 'jelly', mesh: 0 }],
+    meshes: [{ weights: [0, 0], extras: { targetNames: ['bulge', 'lean'] }, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, targets: [{ POSITION: 4 }, { POSITION: 5 }], material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [0.35, 0.8, 0.5, 1], metallicFactor: 0, roughnessFactor: 0.35 } }],
+    animations: [{ name: 'wobble', samplers: [{ input: 6, output: 7, interpolation: 'LINEAR' }], channels: [{ sampler: 0, target: { node: 0, path: 'weights' } }] }],
+    buffers: [{ byteLength: off }], bufferViews: views,
+    accessors: [
+      { bufferView: vPos, componentType: 5126, count: n, type: 'VEC3', min: [-0.4, 0, -0.4], max: [0.4, 3, 0.4] },
+      { bufferView: vNrm, componentType: 5126, count: n, type: 'VEC3' },
+      { bufferView: vUv, componentType: 5126, count: n, type: 'VEC2' },
+      { bufferView: vIdx, componentType: 5123, count: idx.length, type: 'SCALAR' },
+      { bufferView: vB, componentType: 5126, count: n, type: 'VEC3', min: [-0.56, 0, -0.56], max: [0.56, 0, 0.56] },
+      { bufferView: vL, componentType: 5126, count: n, type: 'VEC3', min: [0, 0, 0], max: [0.9, 0, 0] },
+      { bufferView: vT, componentType: 5126, count: 3, type: 'SCALAR', min: [0], max: [2] },
+      { bufferView: vW, componentType: 5126, count: 6, type: 'SCALAR' },
     ],
   };
   const bin = new Uint8Array(off); let o = 0; for (const c of chunks) { bin.set(c, o); o += c.byteLength; }

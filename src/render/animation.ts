@@ -1,14 +1,16 @@
-import type { Object3D } from './sceneMesh';
+import { Mesh, type Object3D } from './sceneMesh';
 
 type Q4 = [number, number, number, number];
 
 export interface AnimationTrack {
   /** The node this track moves. */
   target: Object3D;
-  path: 'translation' | 'rotation' | 'scale';
+  path: 'translation' | 'rotation' | 'scale' | 'weights';
+  /** Values per key for a 'weights' track: the number of morph targets of the meshes under `target`. */
+  stride?: number;
   /** Keyframe times in seconds, ascending. */
   times: Float32Array;
-  /** 3 floats per key (translation / scale) or 4 (rotation quaternion x, y, z, w). */
+  /** 3 floats per key (translation / scale), 4 (rotation quaternion x, y, z, w) or `stride` (morph weights). */
   values: Float32Array;
   interpolation: 'LINEAR' | 'STEP';
 }
@@ -35,7 +37,7 @@ export class AnimationAction {
 }
 
 function sampleTrack(t: AnimationTrack, time: number, out: number[]): void {
-  const n = t.times.length, stride = t.path === 'rotation' ? 4 : 3;
+  const n = t.times.length, stride = t.path === 'weights' ? (t.stride ?? 1) : t.path === 'rotation' ? 4 : 3;
   if (n === 0) return;
   let i = 0;
   if (time >= t.times[n - 1]) i = n - 1;
@@ -87,7 +89,7 @@ export class AnimationMixer {
       if (a.weight <= 0) continue;
       for (const t of a.clip.tracks) {
         sampleTrack(t, a.time, tmp);
-        const n = t.path === 'rotation' ? 4 : 3;
+        const n = t.path === 'weights' ? (t.stride ?? 1) : t.path === 'rotation' ? 4 : 3;
         let per = acc.get(t.target);
         if (!per) { per = {}; acc.set(t.target, per); }
         let e = per[t.path];
@@ -102,6 +104,12 @@ export class AnimationMixer {
     for (const [target, per] of acc) {
       if (per.translation) { const e = per.translation; target.position = [e.v[0] / e.w, e.v[1] / e.w, e.v[2] / e.w]; }
       if (per.scale) { const e = per.scale; target.scale = [e.v[0] / e.w, e.v[1] / e.w, e.v[2] / e.w]; }
+      if (per.weights) {                                   // morph weights go to every mesh under the node (a glTF mesh with several primitives)
+        const e = per.weights;
+        const apply = (m: Mesh) => { for (let i = 0; i < m.morphWeights.length; i++) m.morphWeights[i] = (e.v[i] ?? 0) / e.w; };
+        if (target instanceof Mesh) apply(target);
+        for (const c of target.children) if (c instanceof Mesh) apply(c);
+      }
       if (per.rotation) { const e = per.rotation, l = Math.hypot(e.v[0], e.v[1], e.v[2], e.v[3]) || 1; target.quaternion = [e.v[0] / l, e.v[1] / l, e.v[2] / l, e.v[3] / l] as Q4; }
     }
   }

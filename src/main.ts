@@ -427,7 +427,7 @@ async function main() {
       selectTool('charge');
     } else if (e.key === 'x' || e.key === 'X') {
       selectTool('ball');
-    } else if (e.key === 'c' || e.key === 'C') {
+    } else if ((e.key === 'c' || e.key === 'C') && !forest) {          // in the forest demo C is crouch
       selectTool('cutter');
     } else if (e.key === 'f' || e.key === 'F') {
       fireBall();
@@ -449,7 +449,7 @@ async function main() {
       world.settings.iterations = Math.max(1, world.settings.iterations - 1);
     } else if (e.key === '=' || e.key === '+') {
       world.settings.iterations = Math.min(8, world.settings.iterations + 1);
-    } else if (e.key === ' ') {
+    } else if (e.key === ' ' && !forest) {                              // in the forest demo Space is jump
       paused = !paused;
       e.preventDefault();
     } else if (e.key === '[') {

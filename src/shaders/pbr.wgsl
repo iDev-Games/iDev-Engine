@@ -39,6 +39,11 @@ fn pbrLight(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, metal: f3
   let refl = reflect(-v, n);
   let envF = F0 + (max(vec3<f32>(1.0 - r), F0) - F0) * pow(1.0 - NdotV, 5.0);
   let env = mix(sky(refl), hemiAmbient(refl) * 2.0, r * r) * envF * (1.0 - 0.5 * r);
-  let ambient = hemiAmbient(n) * albedo * (1.0 - metal) * ao + env * ao;
+  var ambient = hemiAmbient(n) * albedo * (1.0 - metal) * ao + env * ao;
+  shadowTouch();
+  if (envOn()) {
+    // image-based lighting: SH diffuse + GGX-prefiltered specular (mip = roughness)
+    ambient = envIrradiance(n) * albedo * (1.0 - metal) * ao + envRadiance(refl, r * (shadowU.env.z - 1.0)) * envF * ao;
+  }
   return direct + ambient;
 }

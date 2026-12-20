@@ -26,6 +26,8 @@ export default defineConfig({
         ragdoll: resolve(__dirname, 'examples/ragdoll.html'),
         tower: resolve(__dirname, 'examples/tower.html'),
         scene: resolve(__dirname, 'examples/scene.html'),
+        terrain: resolve(__dirname, 'examples/terrain.html'),
+        physics: resolve(__dirname, 'examples/physics.html'),
       },
     },
   },

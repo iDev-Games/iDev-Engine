@@ -27,7 +27,7 @@ A feature is not finished until an AI reading the docs could use it without read
   procedural materials over stylised shortcuts. No external texture/model files - generate in code.
 - Models: always check them with `npm run ai -- inspect` (contact sheet + proportions) against a reference image.
 - Measure before optimising; benchmark runs vary +-10% and are invalid if the GPU is busy elsewhere.
-- Before saying something works: `npx tsc --noEmit`, `npm run build`, and `npm run smoke` (every demo/example, any error fails).
+- Before saying something works: `npx tsc --noEmit`, `npm run build`, and `npm run smoke` (every demo/example, any error fails). After ANY shader edit also run `node tools/naga-check.mjs` (Firefox compiles WGSL with Naga, which rejects things Chrome's Tint accepts; needs cargo).
 - Release checklist: `npm run build:all`, `npm run smoke`, `npm pack --dry-run` (only dist-lib, AI_GUIDE, MODELS, llms.txt, README,
   LICENSE, CHANGELOG ship; never docs/ENGINE_BRIEF.md), bump the version and CHANGELOG, `npm publish`.
 

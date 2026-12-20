@@ -20,16 +20,19 @@ export class OrbitCamera {
   /** Called with CSS-pixel coordinates relative to the canvas when the user clicks (not drags). */
   onClick?: (x: number, y: number) => void;
 
+  private abort = new AbortController();
+
   constructor(private canvas: HTMLElement) {
+    const sig = { signal: this.abort.signal };
     let mode: 'none' | 'orbit' | 'pan' = 'none';
     let moved = 0;
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault(), sig);
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.inputEnabled) return;
       mode = e.button === 0 ? 'orbit' : 'pan';
       moved = 0;
       canvas.setPointerCapture(e.pointerId);
-    });
+    }, sig);
     canvas.addEventListener('pointerup', (e) => {
       if (!this.inputEnabled) return;
       if (mode === 'orbit' && moved < 5) {
@@ -37,7 +40,7 @@ export class OrbitCamera {
         this.onClick?.(e.clientX - r.left, e.clientY - r.top);
       }
       mode = 'none';
-    });
+    }, sig);
     canvas.addEventListener('pointermove', (e) => {
       if (mode === 'none') return;
       moved += Math.abs(e.movementX) + Math.abs(e.movementY);
@@ -53,7 +56,7 @@ export class OrbitCamera {
         const k = (this.distance * Math.tan(this.fov / 2) * 2) / canvas.clientHeight;
         for (let i = 0; i < 3; i++) this.target[i] += (-e.movementX * right[i] + e.movementY * up[i]) * k;
       }
-    });
+    }, sig);
     canvas.addEventListener(
       'wheel',
       (e) => {
@@ -61,9 +64,12 @@ export class OrbitCamera {
         if (!this.inputEnabled) return;
         this.distance = Math.min(1500, Math.max(30, this.distance * Math.exp(e.deltaY * 0.001)));
       },
-      { passive: false },
+      { passive: false, signal: this.abort.signal },
     );
   }
+
+  /** Remove every event listener this camera added to the canvas. */
+  dispose() { this.abort.abort(); }
 
   matrices(aspect: number) {
     const o = this.override;

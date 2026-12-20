@@ -1,4 +1,5 @@
 import fluidCommonWgsl from '../shaders/fluid_common.wgsl?raw';
+import { readBuffer } from '../core/readback';
 import fireWgsl from '../shaders/battle_fire.wgsl?raw';
 import projWgsl from '../shaders/battle_proj.wgsl?raw';
 import type { Crowd } from '../crowd/crowd';
@@ -151,13 +152,6 @@ export class Gun {
 
   /** Debug: shots fired so far (slow readback). */
   async shotsFired(): Promise<number> {
-    const rb = this.device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.counter, 0, rb, 0, 16);
-    this.device.queue.submit([enc.finish()]);
-    await rb.mapAsync(GPUMapMode.READ);
-    const n = new Uint32Array(rb.getMappedRange().slice(0))[0];
-    rb.destroy();
-    return n;
+    return new Uint32Array(await readBuffer(this.device, this.counter, 16))[0];
   }
 }

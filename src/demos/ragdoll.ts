@@ -56,6 +56,8 @@ export class Ragdoll {
   private fallTime = 0;
   private limp = false;
   assist = 1; assistY = 1; kp = 15; kd = 8;
+  /** How fast (per second) the planted feet slide back under the body while it stands calmly. */
+  recenterRate = 0.6;
   private legLen = [1.5, 1.5];
   private acc = 0;
   private age = 0;
@@ -252,6 +254,18 @@ export class Ragdoll {
         const s = worst === 0 ? -0.22 : 0.22;
         this.stepTo = [pel.x[0] + right[0] * s, pel.x[2] + right[2] * s];
         this.stepT = 0; this.steps++;
+      }
+    }
+    // Standing calmly, the body slowly creeps off the middle of its feet (the inverted pendulum held up by the limited assist force has a very
+    // slow unstable mode). Instead of waiting for a fall, slide the planted feet back under the body: the legs never lean far enough for
+    // gravity to win, the movement is a few millimetres per second and invisible, and a push still makes the dummy take real steps.
+    if (this.stepFoot < 0 && !settling && len(vc) < 0.15 && tilt < 0.1 && capDist < 0.15) {
+      const k = Math.min(1, dt * this.recenterRate);
+      for (let i = 0; i < 2; i++) {
+        const side = i === 0 ? -0.22 : 0.22;
+        const hx = pel.x[0] + right[0] * side, hz = pel.x[2] + right[2] * side;
+        const f = i === 0 ? fL : fR;
+        if (Math.hypot(f[0] - this.plant[i][0], f[2] - this.plant[i][1]) < 0.12) this.plant[i] = [this.plant[i][0] + (hx - this.plant[i][0]) * k, this.plant[i][1] + (hz - this.plant[i][1]) * k];
       }
     }
     let tFoot: [V3, V3] = [[this.plant[0][0], 0.25, this.plant[0][1]], [this.plant[1][0], 0.25, this.plant[1][1]]];

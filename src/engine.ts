@@ -7,6 +7,8 @@ import { UNITS, type UnitSpec } from './modeling/registry';
 import { GpuTimer } from './core/timer';
 import { MeshPass, Scene } from './render/sceneMesh';
 import { Raycaster, type RayHit } from './render/raycaster';
+import { Terrain, type TerrainOptions } from './render/terrain';
+import { PhysicsWorld } from './physics/bodies';
 import type { AnimationMixer } from './render/animation';
 
 export interface EngineOptions {
@@ -18,6 +20,25 @@ export interface EngineOptions {
   material?: Material;
   /** Fixed physics tick in seconds (default 1/60). */
   tick?: number;
+  /** Sun shadow map resolution (square, default 4096 = 64 MiB; use 2048 or 1024 for low-end GPUs). Clamped to the device limit. */
+  shadowSize?: number;
+}
+
+/** Machine-readable snapshot of the engine's health: `engine.status()`. Built for AI tooling: every field is plain data. */
+export interface EngineStatus {
+  running: boolean;
+  disposed: boolean;
+  /** Set when the GPU device was lost (driver reset, tab backgrounded too long, GPU removed): rendering has stopped. */
+  deviceLost: { reason: string; message: string } | null;
+  /** The last GPU validation / out-of-memory errors (newest last, at most 20). */
+  gpuErrors: string[];
+  time: number;
+  frames: number;
+  canvas: [number, number];
+  scene: { meshes: number; lights: number };
+  crowds: { count: number; capacity: number }[];
+  world: { material: string; particles: number; capacity: number; grid: [number, number, number] };
+  adapter: string;
 }
 
 /**
@@ -40,11 +61,22 @@ export class Engine {
   readonly scene = new Scene();
   /** Animation mixers updated every frame before your `onFrame` callbacks: `engine.mixers.push(mixer)`. */
   readonly mixers: AnimationMixer[] = [];
+  /** The rigid-body world made by `enablePhysics`, if any. */
+  physics: PhysicsWorld | null = null;
+  /** The terrain made by `addTerrain`, if any. */
+  terrain: Terrain | null = null;
   /** Simulation time in seconds. */
   time = 0;
   paused = false;
   private listeners: ((dt: number, time: number) => void)[] = [];
   private running = false;
+  private raf = 0;
+  private disposed = false;
+  private frames = 0;
+  private lostInfo: { reason: string; message: string } | null = null;
+  private errors: string[] = [];
+  private lostListeners: ((info: { reason: string; message: string }) => void)[] = [];
+  adapterInfo = '';
   private acc = 0;
   private last = 0;
   private sphere: [number, number, number, number] = [0, 0, 0, 0];
@@ -65,6 +97,55 @@ export class Engine {
     fluid.meshPass = new MeshPass(device, this.scene);
   }
 
+  /**
+   * Create the rigid-body physics world for ordinary objects (boxes, spheres, capsules, joints; see `PhysicsWorld`) and step it every
+   * frame with a fixed time step. Bodies rest on the flat ground or on the terrain (also when you add one later). Call
+   * `engine.physics.addMesh(mesh, { mass })` to make a mesh a simulated body. Safe to call twice. @experimental
+   */
+  enablePhysics(opts: { gravity?: [number, number, number] } = {}): PhysicsWorld {
+    if (this.physics) return this.physics;
+    const w = new PhysicsWorld();
+    if (opts.gravity) w.gravity = opts.gravity;
+    if (this.terrain) w.setTerrain(this.terrain);
+    this.physics = w;
+    this.onFrame((dt) => { if (!this.paused) w.update(dt); });
+    return w;
+  }
+
+  /**
+   * Add a heightfield terrain (procedural by default, or pass `Terrain.fromHeightmap(...)` / `Terrain.fromHeights(...)` yourself with
+   * `engine.scene.add(t)`). Heights fade to the engine's endless ground plane at the border. Walk on it with
+   * `fps.ground = engine.terrain.ground`. The GPU particle world, crowds and GPU ragdolls still use the flat plane y = 0. @experimental
+   */
+  addTerrain(opts: TerrainOptions = {}): Terrain {
+    if (this.terrain) this.scene.remove(this.terrain);
+    this.terrainOff?.();
+    const t = Terrain.generate(opts);
+    if (opts.detail !== false) t.addDetail(this.device);
+    this.terrain = t;
+    this.scene.add(t);
+    this.useTerrain(t);
+    return t;
+  }
+
+  private terrainOff: (() => void) | null = null;
+  private lodOff: (() => void) | null = null;
+  /**
+   * Make an existing `Terrain` (from `Terrain.fromHeights` / `fromHeightmap`) the ground of the engine's crowds and GPU ragdolls too
+   * (the engine keeps them in sync with `terrain.refresh()`). `addTerrain` already does this. @experimental
+   */
+  useTerrain(t: Terrain | null) {
+    this.terrainOff?.();
+    this.terrainOff = null;
+    this.lodOff?.();
+    this.lodOff = null;
+    this.terrain = t;
+    if (t) this.lodOff = this.onFrame(() => t.updateLOD(this.camera.matrices(this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight)).eye));
+    const apply = () => { if (this.world.setTerrain(t)) for (const c of this.crowds) c.terrainBuffersReplaced(); this.physics?.setTerrain(t); };
+    apply();
+    if (t) this.terrainOff = t.onChange(apply);
+  }
+
   /** Cast a ray (world space) against the meshes in `engine.scene`: all hits, nearest first. */
   raycast(origin: [number, number, number], direction: [number, number, number], maxDistance = Infinity): RayHit[] {
     return Raycaster.intersect(this.scene, origin, direction, maxDistance);
@@ -77,6 +158,11 @@ export class Engine {
 
   /** The scene renderer: PBR, sun shadows, SSAO, crowds, soft meshes. `shadowFocus` sets what the sun shadow covers. */
   get renderer(): FluidRenderer { return this.fluid; }
+
+  /** True when this browser can run the engine (WebGPU present). Does not request an adapter. */
+  static isSupported(): boolean {
+    return typeof navigator !== 'undefined' && !!navigator.gpu;
+  }
 
   /** Request a GPU, configure the canvas and build the world + renderer. Throws a readable Error if WebGPU is unavailable. */
   static async create(canvas: HTMLCanvasElement, opts: EngineOptions = {}): Promise<Engine> {
@@ -93,15 +179,26 @@ export class Engine {
       },
     });
     // GPU validation / out-of-memory problems are otherwise silent: surface them in the console
-    device.addEventListener('uncapturederror', (e) => console.error('[idev-engine] GPU error:', (e as GPUUncapturedErrorEvent).error.message));
-    void device.lost.then((i) => console.error('[idev-engine] GPU device lost:', i.message));
+    let engineRef: Engine | null = null;
+    device.addEventListener('uncapturederror', (e) => {
+      const m = (e as GPUUncapturedErrorEvent).error.message;
+      console.error('[idev-engine] GPU error:', m);
+      if (engineRef) { engineRef.errors.push(m); if (engineRef.errors.length > 20) engineRef.errors.shift(); }
+    });
+    void device.lost.then((i) => {
+      if (i.reason === 'destroyed') return;       // our own dispose()
+      console.error('[idev-engine] GPU device lost:', i.message);
+      if (engineRef) engineRef.handleLost({ reason: i.reason, message: i.message });
+    });
     const context = canvas.getContext('webgpu')!;
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device, format, alphaMode: 'opaque' });
     const world = await ParticleWorld.create(device, opts.grid ?? [128, 64, 128], opts.maxParticles ?? 65_536, opts.material ?? 'solid');
-    const fluid = await FluidRenderer.create(device, context, format, world);
+    const fluid = await FluidRenderer.create(device, context, format, world, opts.shadowSize ?? 4096);
     const camera = new OrbitCamera(canvas);
     const engine = new Engine(device, canvas, world, fluid, camera, opts.tick ?? 1 / 60);
+    engineRef = engine;
+    engine.adapterInfo = [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' ');
     world.reset(1024);
     world.clearParticles();
     return engine;
@@ -123,15 +220,65 @@ export class Engine {
   }
 
   start() {
-    if (this.running) return;
+    if (this.running || this.disposed || this.lostInfo) return;
     this.running = true;
     this.last = performance.now();
-    requestAnimationFrame(this.frame);
+    this.raf = requestAnimationFrame(this.frame);
   }
-  stop() { this.running = false; }
+  /** Stop the frame loop (cancels the pending animation frame, so start/stop/start never runs two loops). */
+  stop() {
+    this.running = false;
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  /** Be told when the GPU device is lost (rendering has already stopped). Returns an unsubscribe function. */
+  onDeviceLost(cb: (info: { reason: string; message: string }) => void): () => void {
+    this.lostListeners.push(cb);
+    if (this.lostInfo) cb(this.lostInfo);
+    return () => { this.lostListeners = this.lostListeners.filter((l) => l !== cb); };
+  }
+
+  private handleLost(info: { reason: string; message: string }) {
+    this.lostInfo = info;
+    this.stop();
+    for (const l of this.lostListeners) l(info);
+  }
+
+  /**
+   * Stop the loop, remove the camera's event listeners and destroy the GPU device, which frees every buffer and texture the
+   * engine, world, crowds and meshes created. The engine cannot be used afterwards: create a new one. Safe to call twice.
+   */
+  dispose() {
+    if (this.disposed) return;
+    this.stop();
+    this.disposed = true;
+    this.listeners = [];
+    this.lostListeners = [];
+    this.camera.dispose();
+    this.device.destroy();
+  }
+
+  /** Plain-data health snapshot (see EngineStatus): what AI tooling should read first when something looks wrong. */
+  status(): EngineStatus {
+    return {
+      running: this.running,
+      disposed: this.disposed,
+      deviceLost: this.lostInfo,
+      gpuErrors: [...this.errors],
+      time: this.time,
+      frames: this.frames,
+      canvas: [this.canvas.width, this.canvas.height],
+      scene: { meshes: this.scene.meshes.length, lights: this.scene.lights.length },
+      crowds: this.crowds.map((c) => ({ count: c.count, capacity: c.capacity })),
+      world: { material: this.world.settings.material, particles: this.world.count, capacity: this.world.capacity, grid: [...this.world.grid] as [number, number, number] },
+      adapter: this.adapterInfo,
+    };
+  }
 
   private frame = (now: number) => {
-    if (!this.running) return;
+    if (!this.running || this.disposed) return;
+    this.frames++;
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -159,6 +306,6 @@ export class Engine {
     this.timer.encodeResolve(encoder);
     this.device.queue.submit([encoder.finish()]);
     void this.timer.afterSubmit();
-    requestAnimationFrame(this.frame);
+    this.raf = requestAnimationFrame(this.frame);
   };
 }

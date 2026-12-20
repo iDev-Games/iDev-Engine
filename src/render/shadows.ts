@@ -1,3 +1,4 @@
+import type { Environment } from './environment';
 import { lookAt, mul, normalize, ortho, type Vec3 } from '../core/math';
 
 /** The default sun (direction TOWARDS the sun, roughly unit length). The live value is `FluidRenderer.sun`, written into the camera uniform. */
@@ -19,10 +20,15 @@ export class ShadowMap {
   readonly uniform: GPUBuffer;
   enabled = true;
 
-  private data = new Float32Array(20);
+  private data = new Float32Array(64);
+  private env: Environment | null = null;
+  private dummyEnv: GPUTexture;
+  private dummyEnvView: GPUTextureView;
+  private envSampler: GPUSampler;
   private groups = new Map<GPURenderPipeline, GPUBindGroup>();
 
   constructor(private device: GPUDevice, size = 4096) {
+    size = Math.max(256, Math.min(size, device.limits.maxTextureDimension2D));
     this.size = size;
     this.texture = device.createTexture({
       label: 'sunShadow',
@@ -32,7 +38,17 @@ export class ShadowMap {
     });
     this.view = this.texture.createView();
     this.sampler = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
-    this.uniform = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'shadowU' });
+    this.dummyEnv = device.createTexture({ label: 'noEnvironment', size: [1, 1, 6], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
+    this.dummyEnvView = this.dummyEnv.createView({ dimension: 'cube' });
+    this.envSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
+    this.uniform = device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'shadowU' });
+  }
+
+  /** Use this environment for image-based lighting (null = the built-in analytic sky). Bind groups are rebuilt lazily. */
+  setEnvironment(e: Environment | null) {
+    if (e === this.env) return;
+    this.env = e;
+    this.groups.clear();
   }
 
   /** Fit the light's orthographic box around a sphere (centre, radius in world units) and upload it. */
@@ -43,6 +59,10 @@ export class ShadowMap {
     const proj = ortho(-radius, radius, -radius, radius, 0.1, radius * 3.8);
     this.data.set(mul(proj, view), 0);
     this.data.set([0.0006, 1 / this.size, this.enabled ? 1 : 0, solidCount], 16);
+    const e = this.env;
+    this.data.set([e ? 1 : 0, e ? e.intensity : 1, e ? e.mips : 1, e && e.showBackground ? 1 : 0], 20);
+    this.data.set([Math.cos(e ? e.rotation : 0), Math.sin(e ? e.rotation : 0), 0, 0], 24);
+    if (e) this.data.set(e.sh, 28); else this.data.fill(0, 28, 64);
     this.device.queue.writeBuffer(this.uniform, 0, this.data);
   }
 
@@ -65,6 +85,8 @@ export class ShadowMap {
           { binding: 0, resource: { buffer: this.uniform } },
           { binding: 1, resource: this.view },
           { binding: 2, resource: this.sampler },
+          { binding: 3, resource: this.env ? this.env.view : this.dummyEnvView },
+          { binding: 4, resource: this.envSampler },
         ],
       });
       this.groups.set(pipeline, g);

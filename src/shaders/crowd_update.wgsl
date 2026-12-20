@@ -82,6 +82,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (i >= u.count) { return; }
   var s = soldiers[i];
   let dt = u.simDt;
+  let gy0 = terrainHeight(s.pos.x, s.pos.z);             // ground under the soldier (0 without a terrain)
 
   if (s.state == 3u) {                                   // preview: only advance the animation
     s.phase += dt * clipFreq[s.clipA];
@@ -91,9 +92,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (s.state == 2u) {                                   // dead: finish the fall (and drop if the floor under it is gone)
     if (s.clipA >= 100u) { return; }                     // ragdoll: crowd_ragdoll.wgsl moves it
     s.blend = min(1.0, s.blend + dt * 2.4);
-    if (s.pos.y > 0.05 && u.hitEnabled.x == 1u && !solidNear(s.pos + vec3<f32>(0.0, -0.5, 0.0), 1.44, 0.0)) {
+    if (s.pos.y > gy0 + 0.05 && u.hitEnabled.x == 1u && !solidNear(s.pos + vec3<f32>(0.0, -0.5, 0.0), 1.44, 0.0)) {
       s.speed += FALL_G * dt;                            // while dead, `speed` is the fall speed
-      s.pos.y = max(0.0, s.pos.y - s.speed * dt);
+      s.pos.y = max(gy0, s.pos.y - s.speed * dt);
     } else {
       s.speed = 0.0;
     }
@@ -111,7 +112,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       return;
     }
     // Support test for anyone standing on the structure: no masonry under the feet means they fall.
-    if (s.pos.y > 0.05 && !solidNear(s.pos + vec3<f32>(0.0, -0.5, 0.0), 1.44, 0.0)) {
+    if (s.pos.y > gy0 + 0.05 && !solidNear(s.pos + vec3<f32>(0.0, -0.5, 0.0), 1.44, 0.0)) {
       kill(&s, vec3<f32>(0.0));
       soldiers[i] = s;
       return;
@@ -165,5 +166,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       s.phase += dt * clipFreq[IDLE];
     }
   }
+  // stay on the terrain: anyone within 0.6 cells of the ground (not up on the masonry) follows its height
+  let gy = terrainHeight(s.pos.x, s.pos.z);
+  if (s.pos.y <= gy + 0.6) { s.pos.y = gy; }
   soldiers[i] = s;
 }

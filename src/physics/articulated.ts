@@ -240,8 +240,13 @@ export class ArticulatedWorld {
       const A = this.bodies[j.a], B = this.bodies[j.b];
       const rel = sub(B.w, A.w);
       const f = Math.min(0.5, j.damping * Math.max(this.strength * (j.gain ?? 1), 0.05) * h);
-      B.w = sub(B.w, mul(rel, f));
-      A.w = add(A.w, mul(rel, f * (B.invM > 0 ? 0.5 : 0)));
+      // an equal and opposite angular impulse: the relative spin drops by the fraction f, split by the inverse inertias (a light arm takes
+      // nearly all of the change, the heavy torso almost none; the old "half back to the parent" rule spun the torso with every arm wobble)
+      const iB = (B.invIw([1, 0, 0])[0] + B.invIw([0, 1, 0])[1] + B.invIw([0, 0, 1])[2]) / 3;
+      const iA = (A.invIw([1, 0, 0])[0] + A.invIw([0, 1, 0])[1] + A.invIw([0, 0, 1])[2]) / 3;
+      const sB = iB + iA > 0 ? iB / (iB + iA) : 1;
+      B.w = sub(B.w, mul(rel, f * sB));
+      A.w = add(A.w, mul(rel, f * (1 - sB)));
     }
     // Coulomb friction at the contact points
     for (const c of this.contacts) {

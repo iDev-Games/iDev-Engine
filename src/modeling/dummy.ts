@@ -40,7 +40,6 @@ export const DUMMY: ModelDef = {
     part('neck', 'capsule', [0.18, 0.3, 0.18], [0, 0.0, 0], 'head', DARK),
     part('skull', 'sphere', [0.52, 0.6, 0.54], [0, 0.32, 0], 'head', YEL, { segments: 16 }),
     part('faceplate', 'box', [0.38, 0.14, 0.04], [0, 0.34, 0.27], 'head', DARK),
-    part('headMarkA', 'box', [0.26, 0.26, 0.02], [0, 0.4, 0.28], 'head', WHITE),
     ...(['armL_u', 'armR_u'] as const).flatMap((j) => [
       part('shoulder_' + j, 'sphere', [0.28, 0.28, 0.28], [0, 0, 0], j, DARK),
       part('upperArm_' + j, 'capsule', [0.2, 0.62, 0.2], [0, -0.31, 0], j),
@@ -122,11 +121,11 @@ export function buildDummy(at: [number, number] = [0, 0]): DummyBodies {
   const strengths: number[] = [];
   const cfg: Record<string, { kind: 'ball' | 'hinge'; k: number; d: number; max?: number; lo?: number; hi?: number }> = {
     spine: { kind: 'ball', k: 9000, d: 30, max: 0.8 },
-    head: { kind: 'ball', k: 420, d: 14, max: 1.0 },
-    armL_u: { kind: 'ball', k: 520, d: 12, max: 2.8 },
-    armR_u: { kind: 'ball', k: 520, d: 12, max: 2.8 },
-    armL_l: { kind: 'hinge', k: 260, d: 10, lo: -2.55, hi: 0.05 },
-    armR_l: { kind: 'hinge', k: 260, d: 10, lo: -2.55, hi: 0.05 },
+    head: { kind: 'ball', k: 420, d: 31, max: 1.0 },
+    armL_u: { kind: 'ball', k: 520, d: 42, max: 2.8 },
+    armR_u: { kind: 'ball', k: 520, d: 42, max: 2.8 },
+    armL_l: { kind: 'hinge', k: 260, d: 30, lo: -2.55, hi: 0.05 },
+    armR_l: { kind: 'hinge', k: 260, d: 30, lo: -2.55, hi: 0.05 },
     legL_u: { kind: 'ball', k: 16000, d: 40, max: 1.9 },
     legR_u: { kind: 'ball', k: 16000, d: 40, max: 1.9 },
     legL_l: { kind: 'hinge', k: 16000, d: 40, lo: -0.04, hi: 2.5 },

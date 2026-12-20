@@ -12,6 +12,8 @@ import type { Crowd } from '../crowd/crowd';
 import particlesWgsl from '../shaders/fluid_particles.wgsl?raw';
 import blurWgsl from '../shaders/fluid_blur.wgsl?raw';
 import compositeWgsl from '../shaders/fluid_composite.wgsl?raw';
+import type { Environment } from './environment';
+import bloomWgsl from '../shaders/bloom.wgsl?raw';
 import type { OrbitCamera } from './camera';
 import type { ParticleWorld } from '../physics/particles';
 import type { GpuTimer } from '../core/timer';
@@ -52,6 +54,9 @@ interface Targets {
   zbuf: GPUTexture;
   bgBlur: GPUBindGroup[]; // H raw->A, V A->B, H B->A
   bgComposite: GPUBindGroup;
+  /** Bloom pyramid: level 0 is half resolution, each next level half again. */
+  bloom: GPUTexture[];
+  bgBloom: GPUBindGroup[];   // [0] sceneColor, [i] bloom[i-1] (used as the source of downsample i and upsample i-1)
 }
 
 /**
@@ -73,6 +78,7 @@ export class FluidRenderer {
     draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
     drawTransparent(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
     drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer): void;
+    renderLightShadows(encoder: GPUCommandEncoder): void;
   } | null = null;
   /** Debug: draw the physics nodes (cubes) of vehicles as well, like BeamNG's node view. */
   showNodes = false;
@@ -111,6 +117,26 @@ export class FluidRenderer {
   private bgSolid!: GPUBindGroup;
   private pBlur!: GPUComputePipeline;
   private pComposite!: GPURenderPipeline;
+  private env: Environment | null = null;
+  /**
+   * Image-based lighting: set an `Environment` (HDR file, image or procedural gradient) and every lit surface (terrain, voxels, crowds,
+   * your meshes) gets its ambient light and reflections from it; null goes back to the built-in sky. @experimental
+   */
+  get environment(): Environment | null { return this.env; }
+  /** Point the sun (its light and shadows) at the brightest light in the current environment, honouring its rotation. No-op without one. */
+  matchSunToEnvironment() { if (this.env) this.sun.direction = this.env.sunDirection(); }
+  set environment(e: Environment | null) { this.env = e; this.shadows.setEnvironment(e); }
+  private pBloomPre!: GPURenderPipeline;
+  private pBloomDown!: GPURenderPipeline;
+  private pBloomUp!: GPURenderPipeline;
+  private bloomBGL!: GPUBindGroupLayout;
+  private bloomSamp!: GPUSampler;
+  private bloomU!: GPUBuffer;
+  /**
+   * Bloom (glow around very bright pixels: the sun on metal, emissive materials, fire). `strength` 0 turns it off; `threshold` is the
+   * HDR brightness where glow starts (about 1 = white), `knee` softens the start.
+   */
+  bloom = { strength: 0.25, threshold: 1.0, knee: 0.6 };
   private blurBGL!: GPUBindGroupLayout;
   private compositeBGL!: GPUBindGroupLayout;
   private bgSceneCam!: GPUBindGroup;
@@ -123,13 +149,14 @@ export class FluidRenderer {
     private device: GPUDevice,
     private context: GPUCanvasContext,
     private world: ParticleWorld,
+    shadowSize = 4096,
   ) {
     const mkU = (size: number) =>
       device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.camBuf = mkU(this.camData.byteLength);
     this.blurBufH = mkU(32);
     this.blurBufV = mkU(32);
-    this.shadows = new ShadowMap(device);
+    this.shadows = new ShadowMap(device, shadowSize);
   }
 
   static async create(
@@ -137,8 +164,9 @@ export class FluidRenderer {
     context: GPUCanvasContext,
     format: GPUTextureFormat,
     world: ParticleWorld,
+    shadowSize = 4096,
   ) {
-    const r = new FluidRenderer(device, context, world);
+    const r = new FluidRenderer(device, context, world, shadowSize);
     await r.build(format);
     return r;
   }
@@ -182,8 +210,33 @@ export class FluidRenderer {
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
         tex(1), tex(2), tex(3), tex(4),
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 6, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
       ],
     });
+    this.bloomBGL = d.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    });
+    this.bloomSamp = d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    this.bloomU = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'bloomU' });
+    const bloomMod = d.createShaderModule({ label: 'bloom', code: bloomWgsl });
+    const bloomLayout = d.createPipelineLayout({ bindGroupLayouts: [this.bloomBGL] });
+    const bloomPipe = (label: string, entry: string, additive: boolean) => d.createRenderPipeline({
+      label, layout: bloomLayout,
+      vertex: { module: bloomMod, entryPoint: 'vs' },
+      fragment: {
+        module: bloomMod, entryPoint: entry,
+        targets: [{ format: 'rgba16float', blend: additive ? { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } } : undefined }],
+      },
+      primitive: { topology: 'triangle-list' },
+    });
+    this.pBloomPre = bloomPipe('bloomPre', 'fsPre', false);
+    this.pBloomDown = bloomPipe('bloomDown', 'fsDown', false);
+    this.pBloomUp = bloomPipe('bloomUp', 'fsUp', true);
 
     [this.pScene, this.pLines, this.pDepth, this.pThick, this.pBlur, this.pComposite] = await Promise.all([
       d.createRenderPipelineAsync({
@@ -259,7 +312,7 @@ export class FluidRenderer {
     if (this.t && this.t.w === w && this.t.h === h) return this.t;
     if (this.t) {
       const o = this.t;
-      [o.depthRaw, o.blurA, o.blurB, o.thick, o.sceneColor, o.sceneDepth, o.zbuf].forEach((x) => x.destroy());
+      [o.depthRaw, o.blurA, o.blurB, o.thick, o.sceneColor, o.sceneDepth, o.zbuf, ...o.bloom].forEach((x) => x.destroy());
     }
     const d = this.device;
     const RT = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
@@ -287,6 +340,15 @@ export class FluidRenderer {
       blurBG(this.blurBufV, blurA, blurB),
       blurBG(this.blurBufH, blurB, blurA),
     ];
+    const bloom: GPUTexture[] = [];
+    for (let i = 0; i < 5; i++) {
+      bloom.push(d.createTexture({ size: [Math.max(1, Math.ceil(w / 2 ** (i + 1))), Math.max(1, Math.ceil(h / 2 ** (i + 1)))], format: 'rgba16float', usage: RT, label: 'bloom' + i }));
+    }
+    const bloomBG = (view: GPUTextureView) => d.createBindGroup({
+      layout: this.bloomBGL,
+      entries: [{ binding: 0, resource: view }, { binding: 1, resource: this.bloomSamp }, { binding: 2, resource: { buffer: this.bloomU } }],
+    });
+    const bgBloom = [bloomBG(sceneColor.createView()), ...bloom.map((b) => bloomBG(b.createView()))];
     const bgComposite = d.createBindGroup({
       layout: this.compositeBGL,
       entries: [
@@ -295,9 +357,11 @@ export class FluidRenderer {
         { binding: 2, resource: thick.createView() },
         { binding: 3, resource: sceneColor.createView() },
         { binding: 4, resource: sceneDepth.createView() },
+        { binding: 5, resource: bloom[0].createView() },
+        { binding: 6, resource: this.bloomSamp },
       ],
     });
-    this.t = { w, h, depthRaw, blurA, blurB, thick, sceneColor, sceneDepth, zbuf, bgBlur, bgComposite };
+    this.t = { w, h, depthRaw, blurA, blurB, thick, sceneColor, sceneDepth, zbuf, bgBlur, bgComposite, bloom, bgBloom };
     return this.t;
   }
 
@@ -338,8 +402,8 @@ export class FluidRenderer {
     c.set(boat?.enabled ? boat.dim : [0, 0, 0, 0], 52);
     c.set([this.world.solidCount, this.showFrame ? 1 : 0, time, this.world.vehicleStart], 56);
     c.set([this.world.wheelStart, this.softMeshes.length > 0 && !this.showNodes ? 1 : 0, this.cockpit ? 1 : 0, this.hideBondedNodes && !this.showNodes ? 1 : 0], 60);   // veh: first tyre id, hide vehicle nodes, cockpit   // ids below this are drawn as solids, the rest as water
-    c.set([this.studio.mode, ...this.studio.color], 64);
-    c.set([...this.sun.direction, this.sun.intensity], 68);
+    c.set([...this.sun.direction, this.sun.intensity], 64);                 // Cam.sun precedes Cam.studio in fluid_common.wgsl
+    c.set([this.studio.mode, ...this.studio.color], 68);
     this.device.queue.writeBuffer(this.camBuf, 0, c);
 
     const focal = h / 2 / tanHalf;
@@ -398,6 +462,7 @@ export class FluidRenderer {
     }
 
     // 1b. Solid / grain particles and crowds, lit, into the scene colour + depth (own depth buffer for sorting).
+    this.meshPass?.renderLightShadows(encoder);       // depth maps of shadow-casting point / spot lights (before the scene pass reads them)
     if (mode.solids || this.crowds.length > 0 || this.softMeshes.length > 0 || this.meshPass?.hasContent()) {
       const pass = encoder.beginRenderPass({
         label: 'solidParticles',
@@ -469,6 +534,24 @@ export class FluidRenderer {
         pass.dispatchWorkgroups(gx, gy);
       }
       pass.end();
+    }
+
+    // 4b. Bloom pyramid (or just clear level 0 when it is off, because the composite always reads it).
+    {
+      const b = this.bloom, n = t.bloom.length;
+      const run = (label: string, pipe: GPURenderPipeline, srcBg: GPUBindGroup, dst: GPUTexture, load: GPULoadOp) => {
+        const p = encoder.beginRenderPass({ label, colorAttachments: [{ view: dst.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: load, storeOp: 'store' }] });
+        p.setPipeline(pipe); p.setBindGroup(0, srcBg); p.draw(3); p.end();
+      };
+      if (b.strength > 0) {
+        this.device.queue.writeBuffer(this.bloomU, 0, new Float32Array([b.threshold, b.knee, b.strength, 0]));
+        run('bloomPre', this.pBloomPre, t.bgBloom[0], t.bloom[0], 'clear');
+        for (let i = 1; i < n; i++) run('bloomDown' + i, this.pBloomDown, t.bgBloom[i], t.bloom[i], 'clear');
+        for (let i = n - 2; i >= 0; i--) run('bloomUp' + i, this.pBloomUp, t.bgBloom[i + 2], t.bloom[i], 'load');
+      } else {
+        const p = encoder.beginRenderPass({ label: 'bloomOff', colorAttachments: [{ view: t.bloom[0].createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+        p.end();
+      }
     }
 
     // 5. Shade + composite to the canvas.

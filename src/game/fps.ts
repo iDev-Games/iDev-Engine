@@ -1,9 +1,17 @@
 import type { OrbitCamera } from '../render/camera';
 
+export interface FpsOptions {
+  /** Start active (default true: grabs the camera and captures the mouse on click). With false the controller does nothing until `enable()`. */
+  enabled?: boolean;
+}
+
 /**
- * First-person controller: WASD / arrows to walk, Shift to run, mouse to look (click the canvas to capture the mouse; Esc releases
- * it), Q / E or the arrow keys also turn, which keeps it usable without a mouse. Walks on flat ground and slides around obstacles
- * given by `collide` (return the corrected position).
+ * First-person controller: WASD / arrows to walk, Shift to run, Space to jump, C (hold) to crouch, mouse to look (click the canvas to
+ * capture the mouse; Esc releases it), Q / E or the arrow keys also turn, which keeps it usable without a mouse. Walks on flat ground
+ * or on whatever `ground` returns, and slides around obstacles given by `collide` (return the corrected position).
+ *
+ * Jumping and crouching are vertical only: the eye rises with a ballistic jump (`jumpSpeed`, `gravity`) and drops to `crouchEyeHeight`
+ * while C is held (slower, no running). Walking off a ledge higher than 0.6 cells turns the drop into a fall instead of a smooth step.
  */
 export class FpsController {
   x = 0;
@@ -11,63 +19,153 @@ export class FpsController {
   yaw = 0;
   pitch = 0;
   eyeHeight = 3.4;      // cells (0.5 m): a 1.7 m person
-  /** Height of the floor under a point (cells). Set it (e.g. `playerCollider.ground`) to walk over rubble and stairs; default flat ground at 0. */
+  /** Eye height while crouching (cells). */
+  crouchEyeHeight = 2.0;
+  /** Height of the floor under a point (cells). Set it (e.g. `playerCollider.ground` or `terrain.ground`) to walk over rubble, stairs and hills; default flat ground at 0. */
   ground: ((x: number, z: number) => number) | null = null;
-  /** Where the eyes are right now (floor + eyeHeight, smoothed). Used by `ray()`. */
+  /** Where the eyes are right now (floor + eye height + jump, smoothed). Used by `ray()`. */
   eyeY = 3.4;
   private floorY = 0;
   walk = 7;             // cells / s
   run = 15;
+  /** Speed while crouching (cells / s). */
+  crouchWalk = 3.5;
+  /** Upward speed of a jump (cells / s). 9.5 with gravity 38 is a jump about 1.2 cells (0.6 m) high. */
+  jumpSpeed = 9.5;
+  /** Downward acceleration while airborne (cells / s^2). */
+  gravity = 38;
+  /** Height above the floor (cells): 0 when standing on the ground. */
+  air = 0;
+  /** Vertical speed while airborne (cells / s). */
+  vy = 0;
+  /**
+   * A physics character (`CharacterController`): when set, it does the walking (collisions with bodies and terrain, steps, slopes, jumping,
+   * moving platforms) instead of this controller's own simple movement; `collide` and `ground` are then ignored.
+   */
+  character: { position: [number, number, number]; grounded: boolean; move(wishX: number, wishZ: number, dt: number, jump?: boolean): void } | null = null;
   clicks: (() => void)[] = [];
   private keys = new Set<string>();
   private bob = 0;
+  private crouchT = 0;            // 0 standing .. 1 fully crouched (smoothed)
+  private active: boolean;
+  private abort = new AbortController();
 
-  constructor(canvas: HTMLCanvasElement, private camera: OrbitCamera, private collide: (x: number, z: number) => [number, number]) {
-    camera.inputEnabled = false;
-    window.addEventListener('keydown', (e) => this.keys.add(e.key.toLowerCase()));
-    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+  constructor(private canvas: HTMLCanvasElement, private camera: OrbitCamera, private collide: (x: number, z: number) => [number, number], opts: FpsOptions = {}) {
+    this.active = opts.enabled !== false;
+    if (this.active) camera.inputEnabled = false;
+    const sig = { signal: this.abort.signal };
+    window.addEventListener('keydown', (e) => {
+      if (!this.active) return;
+      const k = e.key.toLowerCase();
+      if (k === ' ' && document.pointerLockElement === canvas) e.preventDefault();        // no page scroll while playing
+      this.keys.add(k);
+    }, sig);
+    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()), sig);
+    window.addEventListener('blur', () => this.keys.clear(), sig);
     canvas.addEventListener('click', () => {
-      if (document.pointerLockElement !== canvas) void canvas.requestPointerLock?.();
-    });
+      if (this.active && document.pointerLockElement !== canvas) void canvas.requestPointerLock?.();
+    }, sig);
     canvas.addEventListener('pointerdown', (e) => {
-      if (e.button === 0 && document.pointerLockElement === canvas) this.clicks.forEach((f) => f());
-    });
+      if (this.active && e.button === 0 && document.pointerLockElement === canvas) this.clicks.forEach((f) => f());
+    }, sig);
     window.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement !== canvas) return;
+      if (!this.active || document.pointerLockElement !== canvas) return;
       this.yaw -= e.movementX * 0.0022;
       this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - e.movementY * 0.0022));
-    });
+    }, sig);
   }
+
+  /** True while the controller owns the camera. */
+  get enabled(): boolean { return this.active; }
+  /** True while C is held (or the eye is still sinking / rising). */
+  get crouching(): boolean { return this.crouchT > 0.5; }
+  /** True when standing on the floor (not jumping or falling). */
+  get grounded(): boolean { return this.air <= 0.02; }
+
+  /** Take over the camera (first person). Call `canvas.requestPointerLock()` from a click or key handler to capture the mouse. */
+  enable() {
+    this.active = true;
+    this.camera.inputEnabled = false;
+    this.air = 0; this.vy = 0;
+    this.floorY = this.ground ? this.ground(this.x, this.z) : 0;
+  }
+
+  /** Give the camera back to the orbit controls and release the mouse. */
+  disable() {
+    this.active = false;
+    this.keys.clear();
+    this.camera.override = null;
+    this.camera.inputEnabled = true;
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+  }
+
+  /** Remove every event listener this controller added (call before discarding it). */
+  dispose() { this.disable(); this.abort.abort(); }
 
   /** Forward and right unit vectors on the ground plane. Yaw 0 looks along +Z, where the camera's RIGHT-hand side is -X (checked against the camera in smoke.mjs). */
   get forward(): [number, number] { return [Math.sin(this.yaw), Math.cos(this.yaw)]; }
   get right(): [number, number] { return [-Math.cos(this.yaw), Math.sin(this.yaw)]; }
 
   update(dt: number) {
+    if (!this.active) return;
+    dt = Math.min(dt, 0.1);
     const k = this.keys;
     if (k.has('arrowleft') || k.has('q')) this.yaw += 1.8 * dt;
     if (k.has('arrowright') || k.has('e')) this.yaw -= 1.8 * dt;
     if (k.has('pageup')) this.pitch = Math.min(1.45, this.pitch + 1.2 * dt);
     if (k.has('pagedown')) this.pitch = Math.max(-1.45, this.pitch - 1.2 * dt);
+    // crouch: hold C; the eye eases down / up
+    this.crouchT += ((k.has('c') ? 1 : 0) - this.crouchT) * Math.min(1, dt * 12);
+    const crouched = this.crouchT > 0.5;
     let mx = 0, mz = 0;
     if (k.has('w') || k.has('arrowup')) mz += 1;
     if (k.has('s') || k.has('arrowdown')) mz -= 1;
     if (k.has('d')) mx += 1;
     if (k.has('a')) mx -= 1;
     const moving = mx !== 0 || mz !== 0;
+    const running = k.has('shift') && !crouched;
+    if (this.character) {
+      const ch = this.character;
+      const f = this.forward, r = this.right, l = moving ? Math.hypot(mx, mz) : 1;
+      const sp = crouched ? this.crouchWalk : running ? this.run : this.walk;
+      ch.move((f[0] * mz + r[0] * mx) / l * sp * (moving ? 1 : 0), (f[1] * mz + r[1] * mx) / l * sp * (moving ? 1 : 0), dt, k.has(' '));
+      this.x = ch.position[0]; this.z = ch.position[2];
+      this.floorY += (ch.position[1] - this.floorY) * Math.min(1, dt * 18);        // smooth the camera over steps
+      this.air = 0; this.vy = 0;
+      if (moving && ch.grounded) this.bob += dt * (crouched ? 5 : running ? 11 : 7.5);
+      const eyeC = this.eyeHeight + (this.crouchEyeHeight - this.eyeHeight) * this.crouchT;
+      this.eyeY = this.floorY + eyeC;
+      const yc = this.eyeY + (moving && ch.grounded ? Math.sin(this.bob) * 0.1 : 0);
+      const cpc = Math.cos(this.pitch);
+      const dirc: [number, number, number] = [Math.sin(this.yaw) * cpc, Math.sin(this.pitch), Math.cos(this.yaw) * cpc];
+      const eyec: [number, number, number] = [this.x, yc, this.z];
+      this.camera.override = { eye: eyec, target: [eyec[0] + dirc[0] * 10, eyec[1] + dirc[1] * 10, eyec[2] + dirc[2] * 10], fov: (72 * Math.PI) / 180, near: 0.25 };
+      return;
+    }
     if (moving) {
       const l = Math.hypot(mx, mz);
-      const sp = (k.has('shift') ? this.run : this.walk) * dt / l;
+      const sp = (crouched ? this.crouchWalk : running ? this.run : this.walk) * dt / l;
       const f = this.forward, r = this.right;
       const nx = this.x + (f[0] * mz + r[0] * mx) * sp;
       const nz = this.z + (f[1] * mz + r[1] * mx) * sp;
       [this.x, this.z] = this.collide(nx, nz);
-      this.bob += dt * (k.has('shift') ? 11 : 7.5);
+      if (this.grounded) this.bob += dt * (crouched ? 5 : running ? 11 : 7.5);
     }
+    // floor under the feet: smooth small steps; a drop of more than 0.6 cells becomes a fall
     const want = this.ground ? this.ground(this.x, this.z) : 0;
-    this.floorY += (want - this.floorY) * Math.min(1, dt * 14);   // smooth steps up and down
-    this.eyeY = this.floorY + this.eyeHeight;
-    const y = this.eyeY + (moving ? Math.sin(this.bob) * 0.1 : 0);
+    const drop = this.floorY - want;
+    if (drop > 0.6) { this.air += drop; this.floorY = want; }
+    else this.floorY += (want - this.floorY) * Math.min(1, dt * 14);
+    // jump and gravity
+    if (k.has(' ') && this.grounded) { this.vy = this.jumpSpeed; this.air = 0.03; }
+    if (this.air > 0.02 || this.vy > 0) {
+      this.vy -= this.gravity * dt;
+      this.air += this.vy * dt;
+      if (this.air <= 0) { this.air = 0; this.vy = 0; }
+    }
+    const eyeNow = this.eyeHeight + (this.crouchEyeHeight - this.eyeHeight) * this.crouchT;
+    this.eyeY = this.floorY + this.air + eyeNow;
+    const y = this.eyeY + (moving && this.grounded ? Math.sin(this.bob) * 0.1 : 0);
     const cp = Math.cos(this.pitch);
     const dir: [number, number, number] = [Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp];
     const eye: [number, number, number] = [this.x, y, this.z];

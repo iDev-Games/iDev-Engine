@@ -11,13 +11,48 @@ struct MeshU {
   params: vec4<f32>,      // x = roughness, y = metalness, z = 1 when a base-colour texture is bound, w = 1 when the vertex colours count
   maps: vec4<f32>,        // x = normal map, y = metal/rough map, z = emissive map, w = occlusion map  (1 when bound)
   extra: vec4<f32>,       // x = normal scale
+  morphW: array<vec4<f32>, 2>,   // blend-shape weights of targets 0..7
+  morph: vec4<f32>,       // x = number of targets, y = vertex count
 };
-struct LightItem { pos: vec4<f32>, col: vec4<f32> };      // xyz position, w range | rgb colour * intensity
+struct LightItem { pos: vec4<f32>, col: vec4<f32>, dir: vec4<f32>, sh: vec4<f32> };   // sh: x = first shadow layer (-1 = no shadow), y = 1 for a point light (6 cube faces), z = depth bias   // xyz position, w range | rgb colour * intensity, w cos(inner) | xyz spot direction, w cos(outer) (-2 = point light)
 struct Lights { n: vec4<u32>, items: array<LightItem, 8> };
 
 @group(0) @binding(1) var<storage, read> mats: array<mat4x4<f32>>;
 @group(0) @binding(2) var<uniform> mu: MeshU;
 @group(0) @binding(3) var<uniform> lights: Lights;
+// Shadows of point / spot lights: one depth layer per spot light, six per point light (cube faces +X -X +Y -Y +Z -Z), rendered by MeshPass.renderLightShadows.
+struct LightShadowU { vp: array<mat4x4<f32>, 16>, info: vec4<f32> };      // info.x = 1 / map size
+@group(0) @binding(11) var lsTex: texture_depth_2d_array;
+@group(0) @binding(12) var lsSamp: sampler_comparison;
+@group(0) @binding(13) var<uniform> lsu: LightShadowU;
+
+/// 1 = lit, 0 = in this light's shadow (3x3 PCF, normal-offset bias that grows with distance).
+fn lightShadow(item: LightItem, wp: vec3<f32>, n: vec3<f32>) -> f32 {
+  if (item.sh.x < -0.5) { return 1.0; }
+  let toL = wp - item.pos.xyz;
+  let d = length(toL);
+  let wo = wp + n * (0.06 + 0.012 * d);
+  var layer = i32(item.sh.x);
+  if (item.sh.y > 0.5) {
+    let a = abs(toL);
+    if (a.x >= a.y && a.x >= a.z) { layer += select(1, 0, toL.x > 0.0); }
+    else if (a.y >= a.z) { layer += select(3, 2, toL.y > 0.0); }
+    else { layer += select(5, 4, toL.z > 0.0); }
+  }
+  let lp = lsu.vp[layer] * vec4<f32>(wo, 1.0);
+  if (lp.w <= 0.0) { return 1.0; }
+  let ndc = lp.xyz / lp.w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0 || ndc.z < 0.0) { return 1.0; }
+  let t = lsu.info.x;
+  var sum = 0.0;
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      sum += textureSampleCompareLevel(lsTex, lsSamp, uv + vec2<f32>(f32(i), f32(j)) * t, layer, ndc.z - item.sh.z);
+    }
+  }
+  return sum / 9.0;
+}
 @group(0) @binding(4) var baseTex: texture_2d<f32>;
 @group(0) @binding(5) var baseSamp: sampler;
 @group(0) @binding(6) var normalTex: texture_2d<f32>;
@@ -25,6 +60,23 @@ struct Lights { n: vec4<u32>, items: array<LightItem, 8> };
 @group(0) @binding(8) var emissiveTex: texture_2d<f32>;
 @group(0) @binding(9) var aoTex: texture_2d<f32>;
 @group(0) @binding(10) var<storage, read> jointMats: array<mat4x4<f32>>;   // skinned meshes only (entry point vsSkin): joint world x inverse bind
+@group(0) @binding(14) var<storage, read> morphD: array<vec4<f32>>;        // blend-shape offsets (a 32 byte dummy when the mesh has none)
+
+/// Blend shapes: offsets of up to 8 targets weighted by mu.morphW (target t, vertex v at (t * vertexCount + v) * 2: position offset, normal offset).
+fn morphed(p: vec3<f32>, n: vec3<f32>, vid: u32) -> array<vec3<f32>, 2> {
+  var pm = p; var nm = n;
+  let mcount = u32(mu.morph.x);
+  for (var t = 0u; t < mcount; t++) {
+    let w = mu.morphW[t >> 2u][t & 3u];
+    if (w != 0.0) {
+      let o = (t * u32(mu.morph.y) + vid) * 2u;
+      pm += morphD[o].xyz * w;
+      nm += morphD[o + 1u].xyz * w;
+    }
+  }
+  return array<vec3<f32>, 2>(pm, nm);
+}
+
 
 struct VSOut {
   @builtin(position) clip: vec4<f32>,
@@ -35,8 +87,10 @@ struct VSOut {
 };
 
 @vertex
-fn vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) col: vec4<f32>,
-      @builtin(instance_index) inst: u32) -> VSOut {
+fn vs(@location(0) p0: vec3<f32>, @location(1) n0: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) col: vec4<f32>,
+      @builtin(instance_index) inst: u32, @builtin(vertex_index) vid: u32) -> VSOut {
+  let pn = morphed(p0, n0, vid);
+  let p = pn[0]; let n = pn[1];
   let m = mu.world * mats[inst * 2u];
   let nm = mu.worldN * mats[inst * 2u + 1u];
   let wp = (m * vec4<f32>(p, 1.0)).xyz;
@@ -52,8 +106,10 @@ fn vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec
 /// Skinned variant: the vertex is blended between up to 4 joint matrices, which already include the joints' world transforms
 /// (so the mesh's own world matrix is not applied, as the glTF spec says).
 @vertex
-fn vsSkin(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) col: vec4<f32>,
-          @location(4) j: vec4<u32>, @location(5) w: vec4<f32>) -> VSOut {
+fn vsSkin(@location(0) p0: vec3<f32>, @location(1) n0: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) col: vec4<f32>,
+          @location(4) j: vec4<u32>, @location(5) w: vec4<f32>, @builtin(vertex_index) vid: u32) -> VSOut {
+  let pn = morphed(p0, n0, vid);
+  let p = pn[0]; let n = pn[1];
   let sk = jointMats[j.x] * w.x + jointMats[j.y] * w.y + jointMats[j.z] * w.z + jointMats[j.w] * w.w;
   let wp = (sk * vec4<f32>(p, 1.0)).xyz;
   var o: VSOut;
@@ -95,8 +151,11 @@ fn pointLight(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, metal: 
   let spec = distGGX(NdotH, a) * geomSchlick(NdotV, k) * geomSchlick(NdotL, k) * F / max(4.0 * NdotV * NdotL, 0.001);
   let kd = (vec3<f32>(1.0) - F) * (1.0 - metal);
   let w = clamp(1.0 - pow(d / range, 4.0), 0.0, 1.0);
-  let att = w * w / (d * d + 1.0);
-  return (kd * albedo / PI + spec) * item.col.rgb * att * NdotL;
+  var att = w * w / (d * d + 1.0);
+  if (item.dir.w > -1.5) {
+    att *= smoothstep(item.dir.w, max(item.col.w, item.dir.w + 0.001), dot(-l, item.dir.xyz));
+  }
+  return (kd * albedo / PI + spec) * item.col.rgb * att * NdotL * lightShadow(item, wp, n);
 }
 
 /// Tangent frame from screen-space derivatives (no tangent attribute needed): bends n by a tangent-space normal-map sample.

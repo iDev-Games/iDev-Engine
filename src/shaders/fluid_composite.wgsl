@@ -3,6 +3,8 @@
 @group(0) @binding(2) var thickTex: texture_2d<f32>;
 @group(0) @binding(3) var sceneTex: texture_2d<f32>;
 @group(0) @binding(4) var sceneDepthTex: texture_2d<f32>;
+@group(0) @binding(5) var bloomTex: texture_2d<f32>;
+@group(0) @binding(6) var bloomSamp: sampler;
 
 fn viewPos(p: vec2<i32>, depth: f32) -> vec3<f32> {
   let ndc = pixelNdc(vec2<f32>(p) + vec2<f32>(0.5));
@@ -32,21 +34,45 @@ fn fxaaScene(p: vec2<i32>, dims: vec2<i32>) -> vec3<f32> {
   return mix(c, avg, clamp((range - 0.04) * 4.0, 0.0, 0.55));
 }
 
-/** Screen-space ambient occlusion from the linear scene depth (12 noisy taps, spiral pattern). */
+/**
+ * Screen-space ambient occlusion from the linear scene depth (12 fixed taps, spiral pattern). A tap only occludes when its view-space
+ * position is ABOVE the tangent plane of the pixel (normal rebuilt from the depth neighbours): flat ground therefore never darkens
+ * itself, which used to leave straight horizontal bands across the terrain where the tap count crossed a depth threshold.
+ */
 fn sceneAO(p: vec2<i32>, sd: f32, dims: vec2<i32>) -> f32 {
   if (sd > 1.0e8) { return 1.0; }
   let focal = cam.proj.w * 0.5 / cam.proj.x;
   let R = 1.7;                                             // world-space radius
   let rpx = clamp(R * focal / sd, 3.0, 56.0);
-  let ang0 = 0.0;                                          // fixed pattern: no per-pixel noise grain
+  let P = viewPos(p, sd);
+  // view-space normal from the smaller one-sided depth differences (stable at silhouettes)
+  let pl = clamp(p - vec2<i32>(1, 0), vec2<i32>(0), dims - vec2<i32>(1));
+  let pr = clamp(p + vec2<i32>(1, 0), vec2<i32>(0), dims - vec2<i32>(1));
+  let pu = clamp(p - vec2<i32>(0, 1), vec2<i32>(0), dims - vec2<i32>(1));
+  let pd = clamp(p + vec2<i32>(0, 1), vec2<i32>(0), dims - vec2<i32>(1));
+  var dl = textureLoad(sceneDepthTex, pl, 0).r; if (dl > 1.0e8) { dl = sd; }
+  var dr = textureLoad(sceneDepthTex, pr, 0).r; if (dr > 1.0e8) { dr = sd; }
+  var du = textureLoad(sceneDepthTex, pu, 0).r; if (du > 1.0e8) { du = sd; }
+  var dd = textureLoad(sceneDepthTex, pd, 0).r; if (dd > 1.0e8) { dd = sd; }
+  var ex = viewPos(pr, dr) - P;
+  if (abs(dl - sd) < abs(dr - sd)) { ex = P - viewPos(pl, dl); }
+  var ey = viewPos(pd, dd) - P;
+  if (abs(du - sd) < abs(dd - sd)) { ey = P - viewPos(pu, du); }
+  var nv = normalize(cross(ex, ey));
+  if (dot(nv, P) > 0.0) { nv = -nv; }                      // face the camera
   var occ = 0.0;
   for (var i = 0; i < 12; i++) {
     let t = (f32(i) + 0.5) / 12.0;
-    let a = ang0 + f32(i) * 2.39996;
+    let a = f32(i) * 2.39996;
     let off = vec2<i32>(vec2<f32>(cos(a), sin(a)) * (t * t * 0.9 + 0.1) * rpx);
     let q = clamp(p + off, vec2<i32>(0), dims - vec2<i32>(1));
-    let diff = sd - textureLoad(sceneDepthTex, q, 0).r;   // > 0: the neighbour is nearer the camera
-    if (diff > 0.08 && diff < R * 2.5) { occ += 1.0 - diff / (R * 2.5); }
+    let dq = textureLoad(sceneDepthTex, q, 0).r;
+    if (dq > 1.0e8) { continue; }
+    let v = viewPos(q, dq) - P;
+    let dist = length(v);
+    if (dist < 1.0e-4 || dist > R * 2.5) { continue; }
+    let above = dot(nv, v) / dist;                         // 1 = straight above the surface, 0 = in its plane
+    if (above > 0.2) { occ += (1.0 - dist / (R * 2.5)) * smoothstep(0.2, 0.45, above); }
   }
   return 1.0 - clamp(occ / 12.0 * 1.25, 0.0, 0.6);
 }
@@ -66,7 +92,8 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
   let dims = vec2<i32>(textureDimensions(depthTex));
   let sd = textureLoad(sceneDepthTex, p, 0).r;
   let rdn = normalize(camRay(pixelNdc(frag.xy)));
-  let scene = fxaaScene(p, dims) * sceneAO(p, sd, dims);
+  let scene = fxaaScene(p, dims) * sceneAO(p, sd, dims)
+    + textureSampleLevel(bloomTex, bloomSamp, (vec2<f32>(p) + vec2<f32>(0.5)) / vec2<f32>(dims), 0.0).rgb;
   if (cam.info.w > 0.5) { return vec4<f32>(tonemap(applyFog(scene, sd, rdn)), 1.0); }   // no fluid this frame
   let d = textureLoad(depthTex, p, 0).r;
   if (d <= 0.0 || sd < d) { return vec4<f32>(tonemap(applyFog(scene, sd, rdn)), 1.0); }

@@ -168,6 +168,7 @@ var<private> V: array<vec3<f32>, 11>;
 var<private> W: array<vec3<f32>, 11>;
 var<private> LAM: array<f32, 44>;
 var<private> RC: array<vec3<f32>, 44>;
+var<private> NC: array<vec3<f32>, 44>;      // contact normals (the terrain surface normal)
 
 fn invIw(i: u32, v: vec3<f32>) -> vec3<f32> {
   let l = qrot(qconj(Q[i]), v);
@@ -235,7 +236,7 @@ fn substep(h: f32) {
       }
     }
   }
-  // ground contacts (the plane y = 0)
+  // ground contacts (the terrain surface, or the plane y = 0 without a terrain)
   for (var i = 0u; i < NB; i++) {
     let spec = bodySpec[i];
     for (var s = 0u; s < 4u; s++) {
@@ -245,9 +246,10 @@ fn substep(h: f32) {
       let sp = spec.sph[s];
       let r = qrot(Q[i], sp.xyz);
       let p = X[i] + r;
-      let pen = sp.w - p.y;
+      let gy = terrainHeight(p.x, p.z);
+      let nn = terrainNormal(p.x, p.z);
+      let pen = sp.w - dot(p - vec3<f32>(p.x, gy, p.z), nn);
       if (pen <= 0.0) { continue; }
-      let nn = vec3<f32>(0.0, 1.0, 0.0);
       let cr = cross(r, nn);
       let w = spec.invM + dot(cr, invIw(i, cr));
       let dl = pen / w;
@@ -255,6 +257,7 @@ fn substep(h: f32) {
       rotateB(i, invIw(i, cross(r, nn * dl)));
       LAM[idx] = dl;
       RC[idx] = r;
+      NC[idx] = nn;
     }
   }
   // velocities from positions
@@ -285,7 +288,8 @@ fn substep(h: f32) {
       if (LAM[idx] <= 0.0) { continue; }
       let r = RC[idx];
       let vp = V[i] + cross(W[i], r);
-      let vt = vec3<f32>(vp.x, 0.0, vp.z);
+      let nc = NC[idx];
+      let vt = vp - nc * dot(vp, nc);
       let sp = length(vt);
       if (sp < 1e-9) { continue; }
       let t = vt / sp;
@@ -328,7 +332,7 @@ fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
   rag[base] = hdr;
   // keep the soldier record near its body (the culling pass and the "dead" logic read it)
   let owner = bitcast<u32>(hdr.x);
-  soldiers[owner].pos = vec3<f32>(X[0].x, 0.0, X[0].z);
+  soldiers[owner].pos = vec3<f32>(X[0].x, terrainHeight(X[0].x, X[0].z), X[0].z);
 }
 
 // ---------------------------------------------------------------------------------------------- emit (one thread per ragdoll)

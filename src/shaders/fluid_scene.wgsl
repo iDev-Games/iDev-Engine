@@ -131,7 +131,9 @@ fn fs_scene(@builtin(position) frag: vec4<f32>) -> SceneOut {
     out.color = vec4<f32>(col, 1.0);
     out.depth = tf;
   } else {
-    out.color = vec4<f32>(select(sky(rdn), cam.studio.yzw, cam.studio.x > 0.5), 1.0);
+    var bg = sky(rdn);
+    if (envOn() && shadowU.env.w > 0.5) { bg = envRadiance(rdn, 0.0); }
+    out.color = vec4<f32>(select(bg, cam.studio.yzw, cam.studio.x > 0.5), 1.0);
     out.depth = 1e9;
   }  return out;
 }

@@ -1,6 +1,9 @@
 import commonWgsl from '../shaders/common.wgsl?raw';
+import { readBuffers } from '../core/readback';
 import neighboursWgsl from '../shaders/grid_neighbors.wgsl?raw';
 import memberWgsl from '../shaders/rigid_member.wgsl?raw';
+import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
+import type { TerrainGpu } from './terrainGpu';
 import initWgsl from '../shaders/rigid_init.wgsl?raw';
 import wheelWgsl from '../shaders/rigid_wheel.wgsl?raw';
 import { urlParams } from '../core/query';
@@ -34,6 +37,8 @@ export interface RigidDeps {
   idMap: GPUBuffer;
   bonds: GPUBuffer;
   sleepBuf: GPUBuffer;
+  /** Terrain heights for the ground contact of chunks. */
+  terrain: TerrainGpu;
 }
 
 /**
@@ -93,12 +98,25 @@ export class RigidChunks {
     this.ctl = mk(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'wheelCtl');
   }
 
+  /** (Re)create the member-force bind group (the terrain height buffer may have been replaced). */
+  rebuildBindGroups() {
+    const d = this.d;
+    this.bgMembers = d.device.createBindGroup({
+      layout: this.pMembers.getBindGroupLayout(0),
+      entries: [
+        ...([[0, d.params], [1, d.sortedPos], [2, d.sortedVel], [3, d.offsets], [4, d.pos], [5, d.vel], [6, this.local], [7, this.bodies], [8, this.acc], [9, d.terrain.uniform]] as [number, GPUBuffer][])
+          .map(([binding, buffer]) => ({ binding, resource: { buffer } })),
+        { binding: 10, resource: d.terrain.view },
+      ],
+    });
+  }
+
   async build() {
     const d = this.d;
     const dev = d.device;
     const wgs = (code: string) => code.replaceAll('@workgroup_size(64)', `@workgroup_size(${d.wg})`);
     const breakForce = Number(urlParams.get('rb')) || 2200;
-    const memberMod = dev.createShaderModule({ label: 'rigidMember', code: wgs(commonWgsl + '\n' + neighboursWgsl + '\n' + memberWgsl) });
+    const memberMod = dev.createShaderModule({ label: 'rigidMember', code: wgs(commonWgsl + '\n' + neighboursWgsl + '\n' + terrainHeightWgsl.replace('@binding(7)', '@binding(9)').replace('@binding(8)', '@binding(10)') + '\n' + memberWgsl) });
     const initMod = dev.createShaderModule({ label: 'rigidInit', code: wgs(initWgsl) });
     const cp = (label: string, module: GPUShaderModule, entryPoint: string, constants?: Record<string, number>) =>
       dev.createComputePipelineAsync({ label, layout: 'auto', compute: { module, entryPoint, constants } });
@@ -118,7 +136,7 @@ export class RigidChunks {
     this.pInit = { sums: s, com: c, inertia: n, finalize: f, mark: k };
     const bg = (p: GPUComputePipeline, list: [number, GPUBuffer][]) =>
       dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: list.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
-    this.bgMembers = bg(m, [[0, d.params], [1, d.sortedPos], [2, d.sortedVel], [3, d.offsets], [4, d.pos], [5, d.vel], [6, this.local], [7, this.bodies], [8, this.acc]]);
+    this.rebuildBindGroups();
     this.bgIntegrate = bg(i, [[0, d.params], [7, this.bodies], [8, this.acc]]);
     this.bgWheel = bg(this.pWheel, [[0, d.params], [1, this.joints], [2, d.idMap], [3, d.pos], [4, d.vel], [5, this.bodies], [6, this.acc], [7, this.ctl]]);
     const B = this.bodies, P = this.pacc, I = this.info;
@@ -161,15 +179,7 @@ export class RigidChunks {
   }
 
   private async readBuffers(srcs: [GPUBuffer, number][]): Promise<ArrayBuffer[]> {
-    const dev = this.d.device;
-    const stages = srcs.map(([, bytes]) => dev.createBuffer({ size: Math.max(16, bytes), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
-    const enc = dev.createCommandEncoder();
-    srcs.forEach(([buf, bytes], i) => enc.copyBufferToBuffer(buf, 0, stages[i], 0, Math.max(16, Math.ceil(bytes / 4) * 4)));
-    dev.queue.submit([enc.finish()]);
-    await Promise.all(stages.map((s) => s.mapAsync(GPUMapMode.READ)));
-    const out = stages.map((s) => s.getMappedRange().slice(0));
-    stages.forEach((s) => s.destroy());
-    return out;
+    return readBuffers(this.d.device, srcs);
   }
 
   /**

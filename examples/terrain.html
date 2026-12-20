@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Example: heightfield terrain - iDev Engine</title>
+  <link rel="stylesheet" href="./example.css" />
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="caption"><b>Heightfield terrain</b> - generated in code, lit and shadowed like every other mesh, with trees placed on the ground by height and slope, a flattened building pad, and live editing.<br>
+    <span><b>Click</b> raises a hill, <b>Shift+click</b> digs a crater, <b>F</b> walks on it in first person (mouse look, WASD, Shift run, Space jump, C crouch, Esc or F to leave), <b>B</b> blasts the marching legion into ragdolls that tumble down the hill. Source: <code>examples/terrain.ts</code>.</span></div>
+  <a id="back" href="../examples.html">&larr; all examples</a>
+  <div id="err"></div>
+  <script type="module" src="./terrain.ts"></script>
+</body>
+</html>

@@ -1,0 +1,418 @@
+import { Geometry } from './geometry';
+import { Material, Texture } from './material';
+import { Group, Mesh } from './sceneMesh';
+
+/**
+ * Heightfield terrain: a grid of heights drawn as chunked meshes with the same lighting, shadows, fog and picking as every other mesh.
+ * Heights are in lattice cells (1 cell = 0.5 m), the grid spans `size` cells from `origin` along +X and +Z. Edit it at runtime with
+ * `raise`, `flatten` or `setHeight` + `refresh()` (craters, paths, building pads). `heightAt` / `normalAt` answer in O(1) for walking,
+ * placing objects and your own physics. @experimental
+ *
+ * Phase 1 limits: the GPU particle world, crowds and GPU ragdolls still treat the ground as the flat plane y = 0 (they do not collide with
+ * the terrain yet); the player (`FpsController.ground = terrain.heightAt`) and your own code do.
+ */
+export interface TerrainOptions {
+  /** World size in cells along X and Z (default 256 = 128 m). */
+  size?: number;
+  /** Height samples per side (default 257, i.e. one per cell for size 256). More = finer relief and more triangles. */
+  resolution?: number;
+  /** World position of the (x, z) corner (default [0, 0]). */
+  origin?: [number, number];
+  /** Tallest feature in cells for `generate` (default 40). */
+  height?: number;
+  /** Random seed for `generate` (default 1). */
+  seed?: number;
+  /** Feature size: larger = broader hills (default 1). */
+  scale?: number;
+  /** 0 = rolling hills, 1 = sharp mountain ridges (default 0.35). */
+  ridge?: number;
+  /** Samples per chunk side (default 64): chunks are the unit of frustum culling and re-meshing. */
+  chunk?: number;
+  /** Sea / lowest level: heights are shifted so the minimum is at this y (default 0, where the engine's endless ground plane is). */
+  baseY?: number;
+  /** Fraction of the size (0..0.5) over which the heights fade to `baseY` at the border so the terrain melts into the endless plain (default 0.18). */
+  edgeBlend?: number;
+  /** Colours by terrain type (sRGB hex). */
+  palette?: Partial<TerrainPalette>;
+  /** Cast shadows from hills onto the ground (default true). */
+  castShadow?: boolean;
+  /** Level of detail: far chunks use every 2nd / 4th height sample (default true). `distances` are the cell distances where level 1 and 2 start. */
+  lod?: boolean | { distances?: [number, number] };
+  /** Cells per repeat of the detail textures (default 12). */
+  detailTile?: number;
+  /** `engine.addTerrain` only: add the generated grain + normal-map detail textures (default true). */
+  detail?: boolean;
+}
+
+export interface TerrainPalette { grass: number; grass2: number; dirt: number; rock: number; sand: number; snow: number }
+
+const DEFAULT_PALETTE: TerrainPalette = { grass: 0x3f6b2a, grass2: 0x5f8238, dirt: 0x7a5d3e, rock: 0x6d6a66, sand: 0xb9a878, snow: 0xe8eef2 };
+
+function hash2(x: number, y: number, seed: number): number {
+  let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed | 0, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function valueNoise(x: number, y: number, seed: number): number {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const a = hash2(xi, yi, seed), b = hash2(xi + 1, yi, seed), c = hash2(xi, yi + 1, seed), d = hash2(xi + 1, yi + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+function fbm(x: number, y: number, seed: number, octaves: number, ridge: number): number {
+  let sum = 0, amp = 0.5, norm = 0, f = 1;
+  for (let o = 0; o < octaves; o++) {
+    let n = valueNoise(x * f, y * f, seed + o * 17);
+    const r = 1 - Math.abs(n * 2 - 1);        // ridged noise
+    n = n * (1 - ridge) + r * r * ridge;
+    sum += n * amp; norm += amp; amp *= 0.5; f *= 2.03;
+  }
+  return sum / norm;
+}
+
+export class Terrain extends Group {
+  readonly size: number;
+  readonly resolution: number;
+  readonly origin: [number, number];
+  /** Height samples, row-major: index = z * resolution + x. Edit then call `refresh()`. */
+  readonly heights: Float32Array;
+  readonly material: Material;
+  readonly palette: TerrainPalette;
+  private readonly chunkSize: number;
+  private chunks: { mesh: Mesh; cx: number; cz: number }[] = [];
+  private castShadow: boolean;
+  private dirty = new Set<number>();
+  private listeners: (() => void)[] = [];
+  /** Be told whenever `refresh()` has rebuilt the meshes after an edit (the engine uses it to re-upload the heights to the GPU). */
+  onChange(cb: () => void): () => void { this.listeners.push(cb); return () => { this.listeners = this.listeners.filter((l) => l !== cb); }; }
+  private colorSeed: number;
+  private edgeBlend: number;
+  private lodOn: boolean;
+  private lodDistances: [number, number];
+  private tile: number;
+  private detail = false;
+  private range: [number, number] | null = null;
+  /** Per chunk: the three level-of-detail geometries (built on first use) and the level currently shown. */
+  private lodGeo: (Geometry | null)[][] = [];
+  private lodLevel: number[] = [];
+
+  constructor(heights: Float32Array, resolution: number, opts: TerrainOptions = {}) {
+    super();
+    if (heights.length !== resolution * resolution) throw new Error(`Terrain: heights has ${heights.length} samples, expected ${resolution}x${resolution}.`);
+    this.heights = heights;
+    this.resolution = resolution;
+    this.size = opts.size ?? resolution - 1;
+    this.origin = opts.origin ?? [0, 0];
+    this.chunkSize = Math.max(8, Math.min(opts.chunk ?? 64, resolution - 1));
+    this.palette = { ...DEFAULT_PALETTE, ...opts.palette };
+    this.castShadow = opts.castShadow ?? true;
+    this.colorSeed = opts.seed ?? 1;
+    this.edgeBlend = Math.min(Math.max(opts.edgeBlend ?? 0.18, 0), 0.5);
+    this.lodOn = opts.lod !== false;
+    this.lodDistances = (typeof opts.lod === 'object' && opts.lod.distances) || [110, 260];
+    this.tile = opts.detailTile ?? 12;
+    this.material = new Material({ color: 0xffffff, roughness: 0.96, metalness: 0 });
+    this.buildAll();
+  }
+
+  /** A procedural landscape (fractal noise, optionally ridged), shifted so its lowest point is at `baseY`. */
+  static generate(opts: TerrainOptions = {}): Terrain {
+    const size = opts.size ?? 256, res = opts.resolution ?? size + 1, seed = opts.seed ?? 1, scale = opts.scale ?? 1;
+    const H = opts.height ?? 40, ridge = Math.min(Math.max(opts.ridge ?? 0.35, 0), 1);
+    const heights = new Float32Array(res * res);
+    let min = Infinity;
+    for (let z = 0; z < res; z++) for (let x = 0; x < res; x++) {
+      const wx = (x / (res - 1)) * size / (90 * scale), wz = (z / (res - 1)) * size / (90 * scale);
+      // domain warp for less regular hills
+      const qx = wx + 0.35 * (valueNoise(wx * 1.7 + 5.2, wz * 1.7 + 1.3, seed + 101) - 0.5);
+      const qz = wz + 0.35 * (valueNoise(wx * 1.7 + 8.1, wz * 1.7 + 4.7, seed + 202) - 0.5);
+      const v = fbm(qx, qz, seed, 6, ridge);
+      const h = Math.pow(v, 1.6) * H;
+      heights[z * res + x] = h;
+      if (h < min) min = h;
+    }
+    const base = opts.baseY ?? 0, eb = Math.min(Math.max(opts.edgeBlend ?? 0.18, 0), 0.5);
+    for (let z = 0; z < res; z++) for (let x = 0; x < res; x++) {
+      const i = z * res + x;
+      let f = 1;
+      if (eb > 0) {
+        const d = Math.min(x, z, res - 1 - x, res - 1 - z) / (res - 1) / eb;       // 0 at the border, 1 inside the blend band
+        f = d >= 1 ? 1 : d * d * (3 - 2 * d);
+      }
+      heights[i] = base + (heights[i] - min) * f;
+    }
+    return new Terrain(heights, res, { ...opts, size, resolution: res });
+  }
+
+  /** From your own heights (row-major, `resolution` x `resolution`, cells above y = 0). */
+  static fromHeights(heights: Float32Array | number[], resolution: number, opts: TerrainOptions = {}): Terrain {
+    return new Terrain(Float32Array.from(heights), resolution, opts);
+  }
+
+  /** From a greyscale image (URL, Blob or ImageBitmap): black = 0, white = `height` cells. Needs a browser (canvas). */
+  static async fromHeightmap(source: string | Blob | ImageBitmap, opts: TerrainOptions = {}): Promise<Terrain> {
+    let bmp: ImageBitmap;
+    if (typeof source === 'string') bmp = await createImageBitmap(await (await fetch(source)).blob());
+    else if (source instanceof Blob) bmp = await createImageBitmap(source);
+    else bmp = source;
+    const n = Math.min(bmp.width, bmp.height);
+    const c = new OffscreenCanvas(n, n), g = c.getContext('2d')!;
+    g.drawImage(bmp, 0, 0, n, n);
+    const px = g.getImageData(0, 0, n, n).data, H = opts.height ?? 40, heights = new Float32Array(n * n);
+    for (let i = 0; i < n * n; i++) heights[i] = (px[i * 4] / 255) * H + (opts.baseY ?? 0);
+    return new Terrain(heights, n, { ...opts, size: opts.size ?? n - 1 });
+  }
+
+  private get cell(): number { return this.size / (this.resolution - 1); }
+
+  /** Height of the ground at a world position (bilinear; outside the grid the nearest edge height). */
+  heightAt(x: number, z: number): number {
+    const r = this.resolution, c = this.cell;
+    const gx = Math.min(Math.max((x - this.origin[0]) / c, 0), r - 1.0001), gz = Math.min(Math.max((z - this.origin[1]) / c, 0), r - 1.0001);
+    const x0 = Math.floor(gx), z0 = Math.floor(gz), fx = gx - x0, fz = gz - z0, h = this.heights;
+    const a = h[z0 * r + x0], b = h[z0 * r + x0 + 1], d = h[(z0 + 1) * r + x0], e = h[(z0 + 1) * r + x0 + 1];
+    return a + (b - a) * fx + (d - a) * fz + (a - b - d + e) * fx * fz;
+  }
+
+  /** Unit surface normal at a world position. */
+  normalAt(x: number, z: number): [number, number, number] {
+    const e = this.cell, dx = this.heightAt(x + e, z) - this.heightAt(x - e, z), dz = this.heightAt(x, z + e) - this.heightAt(x, z - e);
+    const nx = -dx / (2 * e), nz = -dz / (2 * e), l = Math.hypot(nx, 1, nz);
+    return [nx / l, 1 / l, nz / l];
+  }
+
+  /** `terrain.ground` for `FpsController.ground = terrain.ground` (a bound `heightAt`). */
+  readonly ground = (x: number, z: number): number => this.heightAt(x, z);
+
+  /** Set one height sample (grid coordinates). Call `refresh()` afterwards to rebuild the meshes. */
+  setHeight(ix: number, iz: number, h: number) {
+    const r = this.resolution;
+    if (ix < 0 || iz < 0 || ix >= r || iz >= r) return;
+    this.heights[iz * r + ix] = h;
+    this.markDirty(ix, iz);
+  }
+
+  /** Raise (positive) or dig (negative) a smooth round hill/crater at a world position. */
+  raise(x: number, z: number, radius: number, amount: number) {
+    const r = this.resolution, c = this.cell;
+    const x0 = Math.floor((x - radius - this.origin[0]) / c), x1 = Math.ceil((x + radius - this.origin[0]) / c);
+    const z0 = Math.floor((z - radius - this.origin[1]) / c), z1 = Math.ceil((z + radius - this.origin[1]) / c);
+    for (let iz = Math.max(0, z0); iz <= Math.min(r - 1, z1); iz++) for (let ix = Math.max(0, x0); ix <= Math.min(r - 1, x1); ix++) {
+      const d = Math.hypot(this.origin[0] + ix * c - x, this.origin[1] + iz * c - z) / radius;
+      if (d >= 1) continue;
+      const w = 0.5 + 0.5 * Math.cos(d * Math.PI);
+      this.heights[iz * r + ix] += amount * w;
+      this.markDirty(ix, iz);
+    }
+  }
+
+  /** Blend the ground inside `radius` towards height `level` (building pads, roads). `strength` 0..1 per call. */
+  flatten(x: number, z: number, radius: number, level: number, strength = 1) {
+    const r = this.resolution, c = this.cell;
+    const x0 = Math.floor((x - radius - this.origin[0]) / c), x1 = Math.ceil((x + radius - this.origin[0]) / c);
+    const z0 = Math.floor((z - radius - this.origin[1]) / c), z1 = Math.ceil((z + radius - this.origin[1]) / c);
+    for (let iz = Math.max(0, z0); iz <= Math.min(r - 1, z1); iz++) for (let ix = Math.max(0, x0); ix <= Math.min(r - 1, x1); ix++) {
+      const d = Math.hypot(this.origin[0] + ix * c - x, this.origin[1] + iz * c - z) / radius;
+      if (d >= 1) continue;
+      const w = (0.5 + 0.5 * Math.cos(d * Math.PI)) * strength;
+      const i = iz * r + ix;
+      this.heights[i] += (level - this.heights[i]) * w;
+      this.markDirty(ix, iz);
+    }
+  }
+
+  private markDirty(ix: number, iz: number) {
+    const cs = this.chunkSize, nc = Math.ceil((this.resolution - 1) / cs);
+    // a sample on a chunk border (and its normal) affects the neighbouring chunks too
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const cx = Math.floor((ix + dx) / cs), cz = Math.floor((iz + dz) / cs);
+      if (cx >= 0 && cz >= 0 && cx < nc && cz < nc) this.dirty.add(cz * nc + cx);
+    }
+  }
+
+  /** Rebuild the meshes of every chunk touched by `setHeight` / `raise` / `flatten`. */
+  refresh() {
+    this.range = null;
+    for (const id of this.dirty) {
+      const ch = this.chunks[id];
+      if (!ch) continue;
+      for (let l = 0; l < 3; l++) { const g = this.lodGeo[id][l]; if (g && g !== ch.mesh.geometry) g.dispose(); this.lodGeo[id][l] = null; }
+      const old = ch.mesh.geometry;
+      const lvl = this.lodLevel[id];
+      ch.mesh.geometry = this.geometryFor(id, lvl);
+      old.dispose();
+    }
+    this.dirty.clear();
+    for (const l of this.listeners) l();
+  }
+
+  /**
+   * Pick the level of detail of every chunk from its distance to `eye` (world position of the camera): level 0 = every height sample,
+   * 1 = every 2nd, 2 = every 4th. Chunk borders carry a short vertical skirt so the different levels never show cracks.
+   * `engine.addTerrain` calls this every frame; call it yourself for terrains you add with `scene.add`. Returns the number of chunks per level.
+   */
+  updateLOD(eye: [number, number, number]): [number, number, number] {
+    const counts: [number, number, number] = [0, 0, 0];
+    const cs = this.chunkSize, c = this.cell;
+    for (let id = 0; id < this.chunks.length; id++) {
+      const ch = this.chunks[id];
+      let lvl = 0;
+      if (this.lodOn) {
+        const cx = this.origin[0] + (ch.cx * cs + cs / 2) * c, cz = this.origin[1] + (ch.cz * cs + cs / 2) * c;
+        const d = Math.hypot(cx - eye[0], cz - eye[2]) - cs * c * 0.7;      // distance to the near edge, roughly
+        lvl = d > this.lodDistances[1] ? 2 : d > this.lodDistances[0] ? 1 : 0;
+      }
+      counts[lvl]++;
+      if (lvl !== this.lodLevel[id]) {
+        this.lodLevel[id] = lvl;
+        ch.mesh.geometry = this.geometryFor(id, lvl);
+      }
+    }
+    return counts;
+  }
+
+  /** The chunk meshes (for custom materials or hiding). */
+  get meshes(): Mesh[] { return this.chunks.map((c) => c.mesh); }
+
+  /**
+   * Add fine detail up close: a tiling albedo grain and a tiling normal map, generated in code (no files) and multiplied into the
+   * vertex colours. `engine.addTerrain` calls it for you. Pass your own `Texture`s to `terrain.material.map` / `normalMap` instead for real
+   * ground photos (the UVs are world position divided by `detailTile`).
+   */
+  addDetail(device: GPUDevice, seed = 3) {
+    const s = seed, N = 256, albedo = new Uint8Array(N * N * 4), h = new Float32Array(N * N), normal = new Uint8Array(N * N * 4);
+    const tn = (x: number, y: number, period: number, s: number) => {
+      const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+      const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+      const p = (i: number, j: number) => hash2(((i % period) + period) % period, ((j % period) + period) % period, s);
+      const a = p(xi, yi), b = p(xi + 1, yi), c = p(xi, yi + 1), d = p(xi + 1, yi + 1);
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      let v = 0, amp = 0.5, norm = 0;
+      for (let o = 0; o < 5; o++) { const per = 8 << o; v += tn((x / N) * per, (y / N) * per, per, s + o) * amp; norm += amp; amp *= 0.55; }
+      h[y * N + x] = v / norm;
+    }
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x, g = h[i];
+      const dx = h[y * N + ((x + 1) % N)] - h[y * N + ((x + N - 1) % N)], dy = h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x];
+      const k = 9, nx = -dx * k, ny = -dy * k, nl = Math.hypot(nx, ny, 1);
+      normal[i * 4] = (nx / nl * 0.5 + 0.5) * 255; normal[i * 4 + 1] = (ny / nl * 0.5 + 0.5) * 255; normal[i * 4 + 2] = (1 / nl * 0.5 + 0.5) * 255; normal[i * 4 + 3] = 255;
+      const a = 255 * (0.74 + 0.26 * Math.min(Math.max((g - 0.3) * 2.2, 0), 1));
+      albedo[i * 4] = a; albedo[i * 4 + 1] = a; albedo[i * 4 + 2] = a; albedo[i * 4 + 3] = 255;
+    }
+    this.material.map = Texture.fromPixels(device, N, N, albedo);
+    this.material.normalMap = Texture.fromPixels(device, N, N, normal, { srgb: false });
+    this.material.normalScale = 0.9;
+    this.detail = true;
+    for (let id = 0; id < this.chunks.length; id++) this.dirty.add(id);    // vertex colours are brightened to offset the albedo grain
+    this.refresh();
+  }
+
+  private buildAll() {
+    const nc = Math.ceil((this.resolution - 1) / this.chunkSize);
+    for (let cz = 0; cz < nc; cz++) for (let cx = 0; cx < nc; cx++) {
+      const id = cz * nc + cx;
+      this.lodGeo[id] = [null, null, null];
+      this.lodLevel[id] = 0;
+      const mesh = new Mesh(this.geometryFor(id, 0), this.material);
+      mesh.castShadow = this.castShadow;
+      mesh.name = `terrain ${cx},${cz}`;
+      this.add(mesh);
+      this.chunks.push({ mesh, cx, cz });
+    }
+  }
+
+  private geometryFor(id: number, level: number): Geometry {
+    let g = this.lodGeo[id][level];
+    if (!g) {
+      const ch = this.chunks[id] ?? { cx: id % Math.ceil((this.resolution - 1) / this.chunkSize), cz: Math.floor(id / Math.ceil((this.resolution - 1) / this.chunkSize)) };
+      g = this.chunkGeometry(ch.cx, ch.cz, level);
+      this.lodGeo[id][level] = g;
+    }
+    return g;
+  }
+
+  private hAt(ix: number, iz: number): number {
+    const r = this.resolution;
+    return this.heights[Math.min(Math.max(iz, 0), r - 1) * r + Math.min(Math.max(ix, 0), r - 1)];
+  }
+
+  private heightRange(): [number, number] {
+    if (!this.range) {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < this.heights.length; i++) { const v = this.heights[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      this.range = [lo, hi];
+    }
+    return this.range;
+  }
+
+  private chunkGeometry(cx: number, cz: number, level = 0): Geometry {
+    const r = this.resolution, cs = this.chunkSize, c = this.cell;
+    const ix0 = cx * cs, iz0 = cz * cs, ix1 = Math.min(ix0 + cs, r - 1), iz1 = Math.min(iz0 + cs, r - 1);
+    let s = 1 << level;
+    while (s > 1 && ((ix1 - ix0) % s !== 0 || (iz1 - iz0) % s !== 0)) s >>= 1;
+    const w = (ix1 - ix0) / s + 1, h = (iz1 - iz0) / s + 1;
+    const skirtN = 2 * (w + h);                                   // one duplicate vertex per border vertex, lowered
+    const total = w * h + skirtN;
+    const positions = new Float32Array(total * 3), normals = new Float32Array(total * 3), uvs = new Float32Array(total * 2), colors = new Uint8Array(total * 4);
+    const pal = this.palette;
+    const rgb = (hex: number) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+    const cGrass = rgb(pal.grass), cGrass2 = rgb(pal.grass2), cDirt = rgb(pal.dirt), cRock = rgb(pal.rock), cSand = rgb(pal.sand), cSnow = rgb(pal.snow);
+    const [hmin, hmax] = this.heightRange();
+    const span = Math.max(hmax - hmin, 1e-3);
+    const boost = this.detail ? 1.13 : 1;                         // the albedo grain texture averages about 0.88
+    let k = 0;
+    for (let iz = iz0; iz <= iz1; iz += s) for (let ix = ix0; ix <= ix1; ix += s, k++) {
+      const hh = this.hAt(ix, iz);
+      const wx = this.origin[0] + ix * c, wz = this.origin[1] + iz * c;
+      positions[k * 3] = wx; positions[k * 3 + 1] = hh; positions[k * 3 + 2] = wz;
+      const dx = (this.hAt(ix + s, iz) - this.hAt(ix - s, iz)) / (2 * c * s), dz = (this.hAt(ix, iz + s) - this.hAt(ix, iz - s)) / (2 * c * s);
+      const nl = Math.hypot(dx, 1, dz);
+      normals[k * 3] = -dx / nl; normals[k * 3 + 1] = 1 / nl; normals[k * 3 + 2] = -dz / nl;
+      uvs[k * 2] = wx / this.tile; uvs[k * 2 + 1] = wz / this.tile;
+      // colour by slope and altitude, broken up with noise
+      const slope = 1 - 1 / nl;                             // 0 flat .. 1 vertical
+      const alt = (hh - hmin) / span;
+      const n1 = valueNoise(ix * 0.09, iz * 0.09, this.colorSeed + 5), n2 = valueNoise(ix * 0.6, iz * 0.6, this.colorSeed + 9), n3 = valueNoise(ix * 0.031, iz * 0.031, this.colorSeed + 13);
+      const mix = (a: number[], b: number[], t: number) => a.map((v, q) => v + (b[q] - v) * Math.min(Math.max(t, 0), 1));
+      let col = mix(cGrass, cGrass2, n1 * 1.4 - 0.2);
+      col = mix(col, cDirt, (n3 - 0.52) * 4 * (1 - slope * 2));        // worn dirt patches
+      // low ground is sandy, except in the border band where the terrain melts into the grassy plain
+      const edge = this.edgeBlend > 0 ? Math.min(Math.min(ix, iz, r - 1 - ix, r - 1 - iz) / (r - 1) / this.edgeBlend, 1) : 1;
+      col = mix(col, cSand, (0.12 - alt) * 14 * edge);
+      col = mix(col, cRock, (slope - 0.16) * 9 + (n2 - 0.5) * 0.6);    // steep faces
+      col = mix(col, cSnow, (alt - 0.78) * 12 * (1 - slope * 1.6));    // high, gentle ground
+      const grain = (0.88 + 0.24 * n2) * boost;
+      colors[k * 4] = Math.min(255, col[0] * grain); colors[k * 4 + 1] = Math.min(255, col[1] * grain); colors[k * 4 + 2] = Math.min(255, col[2] * grain); colors[k * 4 + 3] = 255;
+    }
+    const idx: number[] = [];
+    for (let z = 0; z < h - 1; z++) for (let x = 0; x < w - 1; x++) {
+      const a = z * w + x, b = a + 1, d = a + w, e = d + 1;
+      idx.push(a, d, b, b, d, e);
+    }
+    // skirts: a copy of each border vertex pushed down, joined to the border by a vertical strip (hides LOD cracks between chunks)
+    const drop = Math.max(2, c * s * 1.6);
+    const border: number[][] = [
+      Array.from({ length: w }, (_, i) => i),                              // z = first row
+      Array.from({ length: w }, (_, i) => (h - 1) * w + i),                // z = last row
+      Array.from({ length: h }, (_, j) => j * w),                          // x = first column
+      Array.from({ length: h }, (_, j) => j * w + (w - 1)),                // x = last column
+    ];
+    let sk = w * h;
+    for (const edge of border) {
+      const first = sk;
+      for (const vi of edge) {
+        positions.copyWithin(sk * 3, vi * 3, vi * 3 + 3); positions[sk * 3 + 1] -= drop;
+        normals.copyWithin(sk * 3, vi * 3, vi * 3 + 3);
+        uvs.copyWithin(sk * 2, vi * 2, vi * 2 + 2);
+        colors.copyWithin(sk * 4, vi * 4, vi * 4 + 4);
+        sk++;
+      }
+      for (let i = 0; i < edge.length - 1; i++) idx.push(edge[i], first + i, edge[i + 1], edge[i + 1], first + i, first + i + 1);
+    }
+    return new Geometry({ positions, normals, uvs, colors, indices: Uint32Array.from(idx) });
+  }
+}

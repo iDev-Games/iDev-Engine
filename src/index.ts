@@ -20,7 +20,7 @@
 // ================================================================================================
 
 // ---- the one-stop facade ---------------------------------------------------------------------------
-export { Engine, type EngineOptions } from './engine';
+export { Engine, type EngineOptions, type EngineStatus } from './engine';
 
 // ---- crowds and animation ---------------------------------------------------------------------------
 export { Crowd, STATE, type SoldierInit } from './crowd/crowd';
@@ -32,10 +32,14 @@ export { FOOTMAN_CLIPS, RIFLEMAN_CLIPS, ARCHER_CLIPS, LEGIONARY_CLIPS } from './
 // ---- general rendering: meshes, materials, lights, glTF (new in 0.3, experimental) ---------------------
 export { Geometry, boxGeometry, planeGeometry, sphereGeometry, cylinderGeometry, torusGeometry, geometryFromModel, type GeometryData } from './render/geometry';
 export { Material, Texture, type MaterialOptions } from './render/material';
-export { Object3D, Group, Mesh, InstancedMesh, PointLight, Scene, Skeleton } from './render/sceneMesh';
+export { Object3D, Group, Mesh, InstancedMesh, PointLight, SpotLight, Scene, Skeleton } from './render/sceneMesh';
 export { AnimationClip, AnimationMixer, AnimationAction, type AnimationTrack } from './render/animation';
 export { loadGLTF, type GltfOptions, type GltfResult } from './render/gltf';
 export { Raycaster, type RayHit } from './render/raycaster';
+export { CharacterController, type CharacterOptions } from './physics/character';
+export { PhysicsWorld, RigidBody, BallJoint, HingeJoint, DistanceJoint, FixedJoint, type ShapeDef, type SimpleShape, type CompoundChild, type BodyOptions, type RayBodyHit, type GroundSurface } from './physics/bodies';
+export { Terrain, type TerrainOptions, type TerrainPalette } from './render/terrain';
+export { Environment, brightestDirection, parseHDR, gradientEquirect, type EquirectImage, type GradientOptions, type EnvironmentOptions } from './render/environment';
 
 // ---- procedural modelling ---------------------------------------------------------------------------
 export {

@@ -227,22 +227,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (p.z > hi.z) { p.z = hi.z; v.z = -abs(v.z) * rest; }
     if (p.y > hi.y) { p.y = hi.y; v.y = -abs(v.y) * rest; }
   }
-  if (p.y < lo.y) {
-    let vyIn = v.y;
-    p.y = lo.y;
-    v.y = select(abs(v.y) * rest, 0.0, status > 1.0);   // bonded masonry settles on the ground instead of bouncing
+  // Ground: the terrain surface (height + slope), or the plane y = 0.5 above the floor without a terrain.
+  let gnd = terrainHeight(p.x, p.z) + 0.5;
+  if (p.y < gnd) {
+    let nn = terrainNormal(p.x, p.z);
+    let vnIn = dot(v, nn);
+    p.y = gnd;
+    if (vnIn < 0.0) {
+      // remove the normal speed (bonded masonry settles on the ground instead of bouncing)
+      v -= nn * vnIn * (1.0 + select(rest, 0.0, status > 1.0));
+    }
     if (BONDS) {
       // Coulomb friction: the ground can remove at most mu x (the normal speed it just took away) of sliding speed per step.
       // A resting particle gets g*dt of normal speed every step, so rubble stops in a realistic distance (v^2 / 2 mu g).
-      let vt = vec2<f32>(v.x, v.z);
+      let vt = v - nn * dot(v, nn);
       let sp = length(vt);
-      let dmax = fric * max(-vyIn, 0.0);
-      if (sp <= dmax) { v.x = 0.0; v.z = 0.0; }
-      else { v.x -= vt.x / sp * dmax; v.z -= vt.y / sp * dmax; }
+      let dmax = fric * max(-vnIn, 0.0);
+      if (sp <= dmax) { v -= vt; }
+      else { v -= vt / sp * dmax; }
     } else {
       let f = 1.0 - min(fric * dt, 1.0);
-      v.x *= f;
-      v.z *= f;
+      let vn = nn * dot(v, nn);
+      v = vn + (v - vn) * f;
     }
   }
 

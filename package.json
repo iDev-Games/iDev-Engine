@@ -1,7 +1,7 @@
 {
   "name": "idev-engine",
-  "version": "0.4.0",
-  "description": "A code-only WebGPU engine: GPU physics (destructible solids, grains, water), skinned crowds of thousands, procedural modelling and active ragdolls. No asset files.",
+  "version": "0.5.0",
+  "description": "The WebGPU game engine for worlds that break, flow and move: GPU physics (destruction, water, sand, armies of a hundred thousand, ragdolls, reshapeable terrain), a full 3D renderer, rigid bodies and a character controller. No asset files, built to be driven by AI coding assistants. TypeScript, MIT.",
   "license": "MIT",
   "author": "iDev Games",
   "homepage": "https://idev-games.github.io/iDev-Engine/",
@@ -36,20 +36,37 @@
     "llms.txt",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "sideEffects": false,
   "keywords": [
     "webgpu",
     "game-engine",
+    "3d",
+    "browser-game",
     "physics",
+    "physics-engine",
+    "gpu-physics",
     "destruction",
+    "fluid-simulation",
+    "water",
+    "voxel",
     "ragdoll",
+    "crowd-simulation",
+    "terrain",
+    "terraforming",
     "procedural",
-    "crowd",
-    "typescript",
+    "rigid-body",
+    "character-controller",
+    "gltf",
+    "pbr",
     "wgsl",
-    "ai"
+    "typescript",
+    "ai",
+    "llm",
+    "ai-first",
+    "three-js-alternative"
   ],
   "scripts": {
     "dev": "vite",
@@ -61,10 +78,12 @@
     "smoke": "node tools/smoke.mjs",
     "site:sync": "node tools/site-sync.mjs",
     "prepublishOnly": "npm run build:lib && node tools/smoke.mjs --lib",
-    "ai": "node tools/idev.mjs"
+    "ai": "node tools/idev.mjs",
+    "test:meshopt": "node tools/meshopt-test.mjs"
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.40",
+    "meshoptimizer": "^1.3.0",
     "typescript": "^5.4.0",
     "vite": "^5.4.0",
     "ws": "^8.23.4"

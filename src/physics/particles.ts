@@ -1,4 +1,5 @@
 import commonWgsl from '../shaders/common.wgsl?raw';
+import { readBuffer, readBuffers } from '../core/readback';
 import pbfCommonWgsl from '../shaders/pbf_common.wgsl?raw';
 import countWgsl from '../shaders/count.wgsl?raw';
 import scanWgsl from '../shaders/scan.wgsl?raw';
@@ -6,6 +7,12 @@ import scanSumsWgsl from '../shaders/scan_sums.wgsl?raw';
 import scanAddWgsl from '../shaders/scan_add.wgsl?raw';
 import scatterWgsl from '../shaders/scatter.wgsl?raw';
 import simWgsl from '../shaders/sim.wgsl?raw';
+import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
+import { TerrainGpu } from './terrainGpu';
+import type { Terrain } from '../render/terrain';
+
+/** The terrain-height snippet with its two bindings moved to 9 / 10 (the sim and rigid-member kernels already use 0-8). */
+const TERRAIN_WGSL_9 = terrainHeightWgsl.replace('@binding(7)', '@binding(9)').replace('@binding(8)', '@binding(10)');
 import neighboursWgsl from '../shaders/grid_neighbors.wgsl?raw';
 import { RigidChunks } from './rigid';
 import pbfPredictWgsl from '../shaders/pbf_predict.wgsl?raw';
@@ -289,18 +296,14 @@ export class ParticleWorld {
     try {
       this.device.queue.writeBuffer(this.meterOut, 0, new Uint32Array(4));
       this.device.queue.writeBuffer(this.meterInfo, 0, new Uint32Array([this.solidCount, 0, 0, 0]));
-      const staging = this.device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       const enc = this.device.createCommandEncoder();
       const pass = enc.beginComputePass({ label: 'meter' });
       pass.setPipeline(this.pMeter);
       pass.setBindGroup(0, this.bgMeter);
       pass.dispatchWorkgroups(Math.ceil(this.solidCount / WG));
       pass.end();
-      enc.copyBufferToBuffer(this.meterOut, 0, staging, 0, 16);
       this.device.queue.submit([enc.finish()]);
-      await staging.mapAsync(GPUMapMode.READ);
-      const r = new Uint32Array(staging.getMappedRange().slice(0));
-      staging.destroy();
+      const r = new Uint32Array(await readBuffer(this.device, this.meterOut, 16));
       return { bondsAlive: r[0] / 2, free: r[1] };
     } finally {
       this.meterBusy = false;
@@ -317,18 +320,14 @@ export class ParticleWorld {
     maxDist = 1500,
   ): Promise<{ kind: 'particle' | 'floor' | 'none'; point: [number, number, number] }> {
     this.device.queue.writeBuffer(this.rayBuf, 0, new Float32Array([...origin, maxDist, ...dir, 0]));
-    const staging = this.device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginComputePass({ label: 'pick' });
     pass.setPipeline(this.pPick);
     pass.setBindGroup(0, this.bgPick);
     pass.dispatchWorkgroups(1);
     pass.end();
-    enc.copyBufferToBuffer(this.pickOut, 0, staging, 0, 16);
     this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const r = new Float32Array(staging.getMappedRange().slice(0));
-    staging.destroy();
+    const r = new Float32Array(await readBuffer(this.device, this.pickOut, 16));
     return { kind: r[3] === 1 ? 'particle' : r[3] === 2 ? 'floor' : 'none', point: [r[0], r[1], r[2]] };
   }
 
@@ -454,7 +453,37 @@ export class ParticleWorld {
     this.settings = settingsFor(material);
   }
 
+  /** The terrain heights on the GPU, shared with crowds and rigid chunks (flat floor until `setTerrain`). */
+  terrainGpu!: TerrainGpu;
+
+  /**
+   * Make solids, debris and grains collide with a terrain instead of the flat floor y = 0 (water inside a walled box keeps its flat floor).
+   * Returns true when the GPU buffer was re-allocated, in which case the bind groups here were rebuilt (crowds must rebuild theirs).
+   * `engine.useTerrain` does all of this for you. @experimental
+   */
+  setTerrain(t: Terrain | null): boolean {
+    const replaced = this.terrainGpu.set(t);
+    if (replaced) { this.makeSimBindGroups(); this.rigid.rebuildBindGroups(); }
+    return replaced;
+  }
+
+  private makeSimBindGroups() {
+    const bg = (p: GPUComputePipeline, bufs: GPUBuffer[]) =>
+      this.device.createBindGroup({
+        layout: p.getBindGroupLayout(0),
+        entries: [
+          ...[this.params, ...bufs, this.terrainGpu.uniform].map((buffer, binding) => ({ binding, resource: { buffer } })),
+          { binding: 10, resource: this.terrainGpu.view },
+        ],
+      });
+    const simBufs = [this.sortedPos, this.sortedVel, this.offsets, this.pos, this.vel, this.bonds, this.idMap, this.sleepBuf];
+    this.bgSim = bg(this.pSim, simBufs);
+    this.bgSimSolid = bg(this.pSimSolid, simBufs);
+    this.bgSimMixed = bg(this.pSimMixed, simBufs);
+  }
+
   private async buildPipelines() {
+    this.terrainGpu = new TerrainGpu(this.device);
     const mkPipe = (
       code: string,
       entryPoint: string,
@@ -489,9 +518,9 @@ export class ParticleWorld {
       mkPipe(scatterWgsl, 'main', 'scatterPbf', { constants: { PBF: 1 } }),
       mkPipe(scatterWgsl, 'main', 'scatterSolid', { constants: { IDMAP: 1 } }),
       mkPipe(scatterWgsl, 'main', 'scatterMixed', { constants: { PBF: 1, IDMAP: 1, MIXED: 1 } }),
-      mkPipe(neighboursWgsl + '\n' + simWgsl, 'main', 'sim'),
-      mkPipe(neighboursWgsl + '\n' + simWgsl, 'main', 'simSolid', { constants: { BONDS: 1, SLEEP: params.get('sleep') === '0' ? 0 : 1 } }),
-      mkPipe(neighboursWgsl + '\n' + simWgsl, 'main', 'simMixed', { constants: { BONDS: 1, MIXED: 1 } }),
+      mkPipe(neighboursWgsl + '\n' + TERRAIN_WGSL_9 + '\n' + simWgsl, 'main', 'sim'),
+      mkPipe(neighboursWgsl + '\n' + TERRAIN_WGSL_9 + '\n' + simWgsl, 'main', 'simSolid', { constants: { BONDS: 1, SLEEP: params.get('sleep') === '0' ? 0 : 1 } }),
+      mkPipe(neighboursWgsl + '\n' + TERRAIN_WGSL_9 + '\n' + simWgsl, 'main', 'simMixed', { constants: { BONDS: 1, MIXED: 1 } }),
       mkPipe(pbfPredictWgsl, 'main', 'pbfPredict'),
       mkPipe(pbfLambdaWgsl, 'main', 'pbfLambda', { pbf: true }),
       mkPipe(pbfDeltaWgsl, 'main', 'pbfDelta', { pbf: true }),
@@ -515,15 +544,12 @@ export class ParticleWorld {
     this.bgScatterPbf = bg(this.pScatterPbf, scatterBufs);
     this.bgScatterSolid = bg(this.pScatterSolid, scatterBufs);
     this.bgScatterMixed = bg(this.pScatterMixed, scatterBufs);
-    const simBufs = [A, this.sortedVel, this.offsets, this.pos, this.vel, this.bonds, this.idMap, this.sleepBuf];
-    this.bgSim = bg(this.pSim, simBufs);
-    this.bgSimSolid = bg(this.pSimSolid, simBufs);
-    this.bgSimMixed = bg(this.pSimMixed, simBufs);
+    this.makeSimBindGroups();
     this.pExplode = await mkPipe(explodeWgsl, 'main', 'explode');
     this.rigid = new RigidChunks({
       device: this.device, maxIds: Math.min(this.capacity, BOND_MAX_PARTICLES), wg: WG, params: this.params,
       sortedPos: A, sortedVel: this.sortedVel, offsets: this.offsets, pos: this.pos, vel: this.vel,
-      idMap: this.idMap, bonds: this.bonds, sleepBuf: this.sleepBuf,
+      idMap: this.idMap, bonds: this.bonds, sleepBuf: this.sleepBuf, terrain: this.terrainGpu,
     });
     await this.rigid.build();
     this.bgExplode = bg(this.pExplode, [this.blastBuf, this.pos, this.vel, this.bonds, this.rigid.bodies, this.rigid.acc]);
@@ -781,13 +807,7 @@ export class ParticleWorld {
   async sleepCount(): Promise<number> {
     const nSolid = this.settings.material === 'mixed' ? this.nSolidMixed : this.count;
     const bytes = nSolid * 4;
-    const rb = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.sleepBuf, 0, rb, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await rb.mapAsync(GPUMapMode.READ);
-    const s = new Uint32Array(rb.getMappedRange().slice(0));
-    rb.destroy();
+    const s = new Uint32Array(await readBuffer(this.device, this.sleepBuf, bytes));
     let n = 0;
     for (let i = 0; i < nSolid; i++) if (s[i] >= SLEEP_FRAMES) n++;
     return n;
@@ -796,13 +816,7 @@ export class ParticleWorld {
   async solidStats(): Promise<{ bondsInitial: number; bondsAlive: number; brokenPct: number; freeParticles: number; maxY: number; particles: number }> {
     const nSolid = this.settings.material === 'mixed' ? this.nSolidMixed : this.count;
     const bytes = nSolid * BOND_SLOTS * 4;
-    const rb = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.bonds, 0, rb, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await rb.mapAsync(GPUMapMode.READ);
-    const b = new Uint32Array(rb.getMappedRange().slice(0));
-    rb.destroy();
+    const b = new Uint32Array(await readBuffer(this.device, this.bonds, bytes));
     let ends = 0;
     let free = 0;
     for (let i = 0; i < nSolid; i++) {
@@ -1054,31 +1068,12 @@ export class ParticleWorld {
   /** Debug/validation: read back positions + velocities (slow, not for the hot path). */
   /** Positions of all particles (x, y, z, id bits) as read back from the GPU: 16 bytes per particle, so poll sparingly. */
   async readPositions(): Promise<Float32Array> {
-    const bytes = Math.max(16, this.count * 16);
-    const rb = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.pos, 0, rb, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await rb.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(rb.getMappedRange().slice(0));
-    rb.destroy();
-    return out;
+    return new Float32Array(await readBuffer(this.device, this.pos, Math.max(16, this.count * 16)));
   }
 
   async readback(): Promise<{ pos: Float32Array; vel: Float32Array }> {
     const bytes = this.count * 16;
-    const mk = () =>
-      this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const rp = mk();
-    const rv = mk();
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.pos, 0, rp, 0, bytes);
-    enc.copyBufferToBuffer(this.vel, 0, rv, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await Promise.all([rp.mapAsync(GPUMapMode.READ), rv.mapAsync(GPUMapMode.READ)]);
-    const out = { pos: new Float32Array(rp.getMappedRange().slice(0)), vel: new Float32Array(rv.getMappedRange().slice(0)) };
-    rp.destroy();
-    rv.destroy();
-    return out;
+    const [p, v] = await readBuffers(this.device, [[this.pos, bytes], [this.vel, bytes]]);
+    return { pos: new Float32Array(p), vel: new Float32Array(v) };
   }
 }

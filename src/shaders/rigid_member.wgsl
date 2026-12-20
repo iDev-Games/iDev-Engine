@@ -93,20 +93,21 @@ fn members(@builtin(global_invocation_id) gid: vec3<u32>) {
       f += nn * max(4.0 * k * (sr - dl) - 2.0 * damp * vrel, 0.0);
     }
   }
-  // Ground.
-  let pen = 0.5 - p.y;
+  // Ground: the terrain surface (or the plane y = 0.5 without one).
+  let gnd = terrainHeight(p.x, p.z);
+  let gn = terrainNormal(p.x, p.z);
+  let pen = 0.5 - dot(p - vec3<f32>(p.x, gnd, p.z), gn);
   if (pen > 0.0) {
-    let fy = max(k * pen - damp * v0.y, 0.0);
-    f.y += fy;
+    let fy = max(k * pen - damp * dot(v0.xyz, gn), 0.0);
+    f += gn * fy;
     // Coulomb friction at the contact point (v0 includes the body's spin): at most mu x normal force, never more than
     // what stops the slip this step. Tyres (grip body, bodies[7].w > 1.5) are rubber: mu 1.5.
     let mu = select(params.sim2.z, 1.5, bodies[base + 7u].w > 1.5);
-    let vt = vec2<f32>(v0.x, v0.z);
+    let vt = v0.xyz - gn * dot(v0.xyz, gn);
     let sp = length(vt);
     if (sp > 1e-4) {
       let ft = min(mu * fy, sp / params.sim.x);
-      f.x -= vt.x / sp * ft;
-      f.z -= vt.y / sp * ft;
+      f -= vt / sp * ft;
     }
   }
   let fl = length(f);
