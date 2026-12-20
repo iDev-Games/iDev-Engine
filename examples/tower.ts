@@ -1,11 +1,13 @@
-import { Engine, FpsController } from '../src/index';
+import { Engine, FpsController, PlayerCollider } from '../src/index';
 
 // A hollow stone tower you can walk around and blow up, built with the public API only:
 //   world.initEmptySolid()  prepare an empty destructible world
 //   world.addBody()         add bonded voxels (integer cells)         -> the tower
 //   world.pick() + explode  aim and detonate                          -> the destruction
 //   world.promoteChunks()   turn pieces that break off into rigid bodies (they then tumble as solid chunks)
-// Click the canvas to capture the mouse, WASD / Shift to walk and run, left-click to blast the tower, R to add a fresh tower.
+//   world.pushBrick()       free and fling the single brick you aim at
+//   PlayerCollider          the player is stopped by walls and tall rubble and can climb low rubble
+// Click the canvas to capture the mouse, WASD / Shift to walk and run, left-click to blast the tower, F to push one brick, R to add a fresh tower.
 async function main() {
   const engine = await Engine.create(document.getElementById('c') as HTMLCanvasElement, { maxParticles: 120_000 });
   const world = engine.world;
@@ -31,20 +33,14 @@ async function main() {
   }
   addTower();
 
-  // first person: the controller only needs a function that keeps the player out of solid things (here: the tower's footprint)
-  const half = SIZE / 2 + 1.5;
-  const collide = (x: number, z: number): [number, number] => {
-    const dx = x - CX, dz = z - CZ;
-    if (Math.abs(dx) < half && Math.abs(dz) < half) {
-      if (half - Math.abs(dx) < half - Math.abs(dz)) x = CX + Math.sign(dx || 1) * half;
-      else z = CZ + Math.sign(dz || 1) * half;
-    }
-    return [x, z];
-  };
-  const fps = new FpsController(engine.canvas, engine.camera, collide);
+  // first person: PlayerCollider maps the solids around the player (walls block, low rubble can be climbed) and the controller asks it
+  const pc = new PlayerCollider(world);
+  const fps = new FpsController(engine.canvas, engine.camera, pc.collide);
+  fps.ground = pc.ground;
   fps.x = CX; fps.z = CZ - 40; fps.yaw = 0;
+  await pc.refresh(fps.x, fps.z);
   engine.renderer.shadowFocus = { center: [CX, 10, CZ], radius: 60 };
-  engine.onFrame((dt) => fps.update(dt));
+  engine.onFrame((dt) => { fps.update(dt); pc.update(fps.x, fps.z); });
 
   // left click: aim the crosshair ray at the first solid thing and detonate a little inside it
   fps.clicks.push(async () => {
@@ -54,11 +50,14 @@ async function main() {
     world.explode(hit.point[0] + dir[0] * 1.5, hit.point[1] + dir[1] * 1.5, hit.point[2] + dir[2] * 1.5, 7, 120);
   });
   setInterval(() => void world.promoteChunks(), 400);
-  window.addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') addTower(); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'r' || e.key === 'R') addTower();
+    if (e.key === 'f' || e.key === 'F') { const { origin, dir } = fps.ray(); void world.pushBrick(origin, dir, 14); }   // free and fling ONE brick
+  });
 
   engine.start();
   (window as unknown as { __started: boolean }).__started = true;
-  (window as unknown as { __example: unknown }).__example = { engine, fps };
+  (window as unknown as { __example: unknown }).__example = { engine, fps, pc };
 }
 
 main().catch((e) => {

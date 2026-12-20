@@ -26,7 +26,7 @@ engine.start();
 - [Examples](examples.html): live demos; [crowd.ts](docs/examples/crowd.ts.txt) and [ragdoll.ts](docs/examples/ragdoll.ts.txt) use only the public API.
 
 ## Destructible world recipe (tested in examples/tower.ts)
-`world.initEmptySolid(max); world.rigid.enabled = true;` (initEmptySolid turns chunk promotion off) then `world.addBody({x,y,z: Int32Array, count}, {asleep:true})` for bonded voxels, `await world.pick(origin, dir)` to aim, `world.explode(x,y,z,radius,impulse)` to cut bonds and push (small radius = push one brick), `world.promoteChunks()` a few times a second (detached pieces become rigid bodies once they settle). Not a general engine: no scene graph, no per-object rigid bodies; the player does not collide with rubble (supply `collide(x,z)` to FpsController).
+`world.initEmptySolid(max); world.rigid.enabled = true;` (initEmptySolid turns chunk promotion off) then `world.addBody({x,y,z: Int32Array, count}, {asleep:true})` for bonded voxels, `await world.pick(origin, dir)` to aim, `world.explode(x,y,z,radius,impulse)` to cut bonds and blast, `await world.pushBrick(origin, dir, speed)` to free and fling the ONE brick you aim at (`world.knock(x,y,z,radius,[vx,vy,vz])` is the low-level version), `world.promoteChunks()` a few times a second (detached pieces become rigid bodies once they settle). Not a general engine: no scene graph, no per-object rigid bodies; `PlayerCollider` (`pc.collide` + `pc.ground` for FpsController, `pc.update(x,z)` per frame) stops one player at walls / tall rubble and lets them climb low rubble.
 
 ## Key entry points (src/index.ts)
 - `Engine` (src/engine.ts): device + physics world + renderer + camera + frame loop. `engine.addCrowd(unit, capacity)`, `engine.onFrame(cb)`, `engine.start()`.

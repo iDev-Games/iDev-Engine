@@ -362,6 +362,29 @@ export class ParticleWorld {
     this.blastPending = true;
   }
 
+  /**
+   * Free every cell within `radius` of a point (their bonds are cut) and give them this velocity (cells/s): a directional push, the
+   * single-brick counterpart of `explode`. A radius of about 0.9 frees exactly the one cell around the point; 1.5 to 2.5 knocks out a
+   * few. Cells outside the radius are untouched. Runs next frame; one blast or knock per frame (the last call wins).
+   */
+  knock(x: number, y: number, z: number, radius: number, velocity: [number, number, number]) {
+    this.device.queue.writeBuffer(this.blastBuf, 0, new Float32Array([x, y, z, radius, velocity[0], velocity[1], velocity[2], 1]));
+    this.blastPending = true;
+  }
+
+  /**
+   * Push the single brick (cell) a ray hits: picks along the ray, then knocks the cell just inside the surface away along the ray at
+   * `speed` cells/s (with a little lift). Returns what the ray hit, so callers can tell a miss.
+   */
+  async pushBrick(origin: [number, number, number], dir: [number, number, number], speed = 12) {
+    const hit = await this.pick(origin, dir);
+    if (hit.kind === 'particle') {
+      const p = hit.point;
+      this.knock(p[0] + dir[0] * 0.5, p[1] + dir[1] * 0.5, p[2] + dir[2] * 0.5, 0.9, [dir[0] * speed, dir[1] * speed + speed * 0.3, dir[2] * speed]);
+    }
+    return hit;
+  }
+
   private constructor(
     private device: GPUDevice,
     readonly maxGrid: [number, number, number],
@@ -1029,6 +1052,19 @@ export class ParticleWorld {
   }
 
   /** Debug/validation: read back positions + velocities (slow, not for the hot path). */
+  /** Positions of all particles (x, y, z, id bits) as read back from the GPU: 16 bytes per particle, so poll sparingly. */
+  async readPositions(): Promise<Float32Array> {
+    const bytes = Math.max(16, this.count * 16);
+    const rb = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.pos, 0, rb, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(rb.getMappedRange().slice(0));
+    rb.destroy();
+    return out;
+  }
+
   async readback(): Promise<{ pos: Float32Array; vel: Float32Array }> {
     const bytes = this.count * 16;
     const mk = () =>

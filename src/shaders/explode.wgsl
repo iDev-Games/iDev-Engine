@@ -1,10 +1,10 @@
-// Explosive charge for bonded solids.
+// Explosive charge for bonded solids (and "knock": a directional push of the few cells around a point).
 //  - inside the blast radius: every bond is severed (both ends), leaving free debris
 //  - out to 1.5x the radius: a radial velocity impulse (the shock wave) that tears the
 //    material just outside the crater and throws debris
 struct Blast {
   c: vec4<f32>,   // centre xyz, radius
-  s: vec4<f32>,   // x = impulse speed at the centre
+  s: vec4<f32>,   // radial blast: x = impulse speed at the centre. knock (w = 1): xyz = the velocity every cell inside the radius gets
 };
 @group(0) @binding(1) var<uniform> blast: Blast;
 @group(0) @binding(2) var<storage, read> pos: array<vec4<f32>>;
@@ -32,10 +32,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let d = p.xyz - blast.c.xyz;
   let r = length(d);
   let R = blast.c.w;
-  if (r > R * 1.5) { return; }
+  let knock = blast.s.w > 0.5;
+  if (r > select(R * 1.5, R, knock)) { return; }       // a knock only touches what is inside the radius (no shock zone)
 
-  let fall = 1.0 - r / (R * 1.5);
-  let impulse = (d / max(r, 1e-3)) * blast.s.x * fall * fall;
+  var impulse = blast.s.xyz;
+  if (!knock) {
+    let fall = 1.0 - r / (R * 1.5);
+    impulse = (d / max(r, 1e-3)) * blast.s.x * fall * fall;
+  }
   let wv = vel[i].w;
   if (wv >= 3.0) {
     let b = u32(wv - 2.5);

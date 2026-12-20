@@ -48,6 +48,8 @@ export { FpsController } from './game/fps';
 
 /** @experimental GPU physics world: destructible solids, grains, water. The surface will be tidied before 1.0. */
 export { ParticleWorld, substepsFor, type Material } from './physics/particles';
+/** @experimental keeps a first-person player out of walls and rubble and lets them climb low rubble (reads solids back from the GPU). */
+export { PlayerCollider, type PlayerColliderOptions } from './physics/playerCollider';
 /** @experimental the CPU articulated-body solver under Ragdoll, and its quaternion helpers. */
 export { ArticulatedWorld, Body, qmul, qconj, qnorm, qrot, qaxis, qfromto, qlog, type Joint, type Sphere, type Contact, type V3, type Q } from './physics/articulated';
 /** @experimental skinned render meshes that follow physics nodes or bones. */

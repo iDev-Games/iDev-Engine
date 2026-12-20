@@ -1,6 +1,6 @@
 {
   "name": "idev-engine",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A code-only WebGPU engine: GPU physics (destructible solids, grains, water), skinned crowds of thousands, procedural modelling and active ragdolls. No asset files.",
   "license": "MIT",
   "author": "iDev Games",

@@ -11,6 +11,11 @@ export class FpsController {
   yaw = 0;
   pitch = 0;
   eyeHeight = 3.4;      // cells (0.5 m): a 1.7 m person
+  /** Height of the floor under a point (cells). Set it (e.g. `playerCollider.ground`) to walk over rubble and stairs; default flat ground at 0. */
+  ground: ((x: number, z: number) => number) | null = null;
+  /** Where the eyes are right now (floor + eyeHeight, smoothed). Used by `ray()`. */
+  eyeY = 3.4;
+  private floorY = 0;
   walk = 7;             // cells / s
   run = 15;
   clicks: (() => void)[] = [];
@@ -59,7 +64,10 @@ export class FpsController {
       [this.x, this.z] = this.collide(nx, nz);
       this.bob += dt * (k.has('shift') ? 11 : 7.5);
     }
-    const y = this.eyeHeight + (moving ? Math.sin(this.bob) * 0.1 : 0);
+    const want = this.ground ? this.ground(this.x, this.z) : 0;
+    this.floorY += (want - this.floorY) * Math.min(1, dt * 14);   // smooth steps up and down
+    this.eyeY = this.floorY + this.eyeHeight;
+    const y = this.eyeY + (moving ? Math.sin(this.bob) * 0.1 : 0);
     const cp = Math.cos(this.pitch);
     const dir: [number, number, number] = [Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp];
     const eye: [number, number, number] = [this.x, y, this.z];
@@ -69,6 +77,6 @@ export class FpsController {
   /** World-space ray of the crosshair. */
   ray(): { origin: [number, number, number]; dir: [number, number, number] } {
     const cp = Math.cos(this.pitch);
-    return { origin: [this.x, this.eyeHeight, this.z], dir: [Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp] };
+    return { origin: [this.x, this.eyeY, this.z], dir: [Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp] };
   }
 }

@@ -89,8 +89,8 @@ subsystem, with the measurements and the mistakes already made.
 ## What it is, and what it is not
 
 - **Not a general game engine**: no scene graph, no editor, no per-object rigid bodies you create at will, no asset pipeline. It does GPU voxel / particle destruction, water and grains, skinned crowds, procedural models and ragdolls.
-- You build destructible things from **integer voxel cells** (`world.addBody`), aim with `world.pick`, and push things with `world.explode` (a small radius pushes or knocks out a single brick). See the "Controlling the physics world" section of the [docs page](public/docs.html) and `examples/tower.ts` (a tower you can walk around and blow up).
-- The first-person controller does **not** collide with the voxel world or rubble; you pass it a `collide(x, z)` function.
+- You build destructible things from **integer voxel cells** (`world.addBody`), aim with `world.pick`, blast with `world.explode`, and push ONE brick with `world.pushBrick(origin, dir)` (or `world.knock` for a few). See the "Controlling the physics world" section of the [docs page](public/docs.html) and `examples/tower.ts` (a tower you can walk around and blow up).
+- `PlayerCollider` keeps one first-person player out of walls and rubble (and lets them climb low rubble); it reads the solids around the player back from the GPU a few times a second, so it is a single-player helper, not for crowds.
 
 ## Honest limits
 

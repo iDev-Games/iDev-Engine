@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- **Push a single brick:** `world.pushBrick(origin, dir, speed)` and `world.knock(x, y, z, radius, velocity)` (a directional mode in the explode kernel): free one cell (or a few) and fling it, without a blast.
+- **Player vs rubble:** new `PlayerCollider` (experimental): walls and tall rubble block the first-person player, low rubble can be climbed. `FpsController` gained `ground` (floor height) and `eyeY`; `world.readPositions()` added.
+- The tower example uses both (F pushes the brick you aim at). New smoke checks for the brick push, wall blocking and step climbing.
+
 ## 0.2.0
 
 - **GPU ragdolls for crowds:** `crowd.blast(center, radius)`, `crowd.knock(i, v)`, `crowd.ragdollStats()`. Thousands of soldiers become articulated ragdolls solved on the GPU (one thread per ragdoll); soldiers killed by flying debris or by a collapsing wall ragdoll automatically (`crowd.autoRagdoll`). 4,000 at once cost about 2 ms per frame. The crowd example now explodes where you click.
