@@ -133,11 +133,11 @@ engine.start();</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.2 preview</h2>
+      <h2>Status: v0.4 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
         <li>WebGPU only: recent Chrome or Edge, or Safari 26+, on https or localhost. There is no WebGL fallback.</li>
-        <li>Not a general game engine: no scene graph, no editor, no per-object rigid bodies you create at will. It does GPU voxel destruction, water, crowds, procedural models and ragdolls (<a href="docs.html#scope">details</a>).</li>
+        <li>Not a drop-in three.js replacement. It renders your own meshes, PBR materials, transparency, a scene graph, picking and animated glTF, but has no editor, no compressed glTF, no post-processing, no point-light shadows and no per-object rigid bodies you create at will. Its speciality is GPU voxel destruction, water, crowds, procedural models and ragdolls (<a href="docs.html#scope">details</a>).</li>
         <li>Player-versus-rubble collision (<code>PlayerCollider</code>) is a single-player helper: it maps the solids around one player and is not meant for crowds.</li>
         <li>Crowd ragdolls run on the GPU by the thousand but are passive: they fall and lie down, collide with the ground only, and do not get up. The balancing ragdoll is a CPU solver for one hero character.</li>
         <li>The API is not stable yet and will change before 1.0 (the main entry point is the supported surface; <code>idev-engine/advanced</code> has no promise).</li>
