@@ -81,7 +81,7 @@ fn fs_scene(@builtin(position) frag: vec4<f32>) -> SceneOut {
           let win = q.y > bd.w * 0.30 && q.y < bd.w * 0.78 && (abs(nl.z) > 0.7 || nl.x > 0.7);
           if (win) { albedo = vec3<f32>(0.03, 0.06, 0.10); glossy = 1.0; }
         }
-        let sun = normalize(SUN);
+        let sun = normalize(cam.sun.xyz);
         let diff = max(dot(n, sun), 0.0);
         let v = -rdn;
         let rr = reflect(-v, n);

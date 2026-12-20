@@ -46,11 +46,11 @@ engine.start();
 https://cdn.jsdelivr.net/npm/idev-engine/dist-lib/idev-engine.min.js
 ```
 
-That URL always serves the latest release; for a page you want to keep working, pin the version (`idev-engine@0.3` instead of `idev-engine`). No bundler? Load it like this (pinned; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
+That URL always serves the latest release; for a page you want to keep working, pin the version (`idev-engine@0.4` instead of `idev-engine`). No bundler? Load it like this (pinned; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
 
 ```html
 <script type="module">
-  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.3/dist-lib/idev-engine.min.js';
+  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.4/dist-lib/idev-engine.min.js';
   const engine = await Engine.create(document.getElementById('c'));
   // ...
 </script>
@@ -67,7 +67,7 @@ More: [`examples/`](examples) (`crowd.ts`, `ragdoll.ts` use only the public API)
 | **Crowds** | `Crowd`: GPU-culled, two-LOD, skinned soldiers with per-soldier variation; 100k soldiers + a 100k-voxel castle about 14 ms/frame (dev GPU) |
 | **Procedural modelling** | `buildModel`: box, cylinder, sphere, cone, wedge, capsule, frustum, arc, lathe + procedural patterns; `voxelizeModel` turns any model into destructible physics |
 | **Ragdolls** | `Ragdoll` (active: muscles, capture-point balance, stepping, bracing) and `crowd.blast()` (thousands of passive GPU ragdolls at once) |
-| **Rendering** | PBR, sun shadows, SSAO, aerial fog, procedural terrain and masonry, skinned soft meshes that tear; **your own meshes** (`Mesh`, `InstancedMesh`, `Material`, `Texture`, point lights) and **glTF import** (`loadGLTF`) in the same world |
+| **Rendering** | PBR, sun shadows, SSAO, aerial fog, procedural terrain and masonry, skinned soft meshes that tear; **your own meshes** (`Mesh`, `InstancedMesh`, `Group`, `Material` with texture / normal maps / transparency, point lights, a movable sun, `Raycaster` picking) and **glTF import with skinning and animation** (`loadGLTF`, `AnimationMixer`) in the same world |
 | **AI tooling** | headless GPU loop (`npm run ai`), model inspector (contact sheets, proportion checks, reference overlay), generated `docs/MODELS.md` |
 
 ## Develop
@@ -88,7 +88,7 @@ subsystem, with the measurements and the mistakes already made.
 
 ## What it is, and what it is not
 
-- **Not a full general-purpose engine yet**: you can render your own meshes, PBR materials, textures, point lights and glTF models (static), but there is no scene-graph hierarchy, editor, transparency or skeletal animation for imported models, and no per-object rigid bodies you create at will. Its strengths are GPU voxel / particle destruction, water and grains, skinned crowds, procedural models and ragdolls.
+- **Not a full general-purpose engine yet**: you can render your own meshes, PBR materials, textures and normal maps, transparency, a scene graph, point lights, a movable sun, and animated glTF models, but there is no editor, no per-object rigid bodies you create at will, no Draco / KTX2-compressed glTF, no post-processing and no point-light shadows. Its strengths are GPU voxel / particle destruction, water and grains, skinned crowds, procedural models and ragdolls.
 - You build destructible things from **integer voxel cells** (`world.addBody`), aim with `world.pick`, blast with `world.explode`, and push ONE brick with `world.pushBrick(origin, dir)` (or `world.knock` for a few). See the "Controlling the physics world" section of the [docs page](public/docs.html) and `examples/tower.ts` (a tower you can walk around and blow up).
 - `PlayerCollider` keeps one first-person player out of walls and rubble (and lets them climb low rubble); it reads the solids around the player back from the GPU a few times a second, so it is a single-player helper, not for crowds.
 

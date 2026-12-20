@@ -1,6 +1,6 @@
 import { lookAt, mul, normalize, ortho, type Vec3 } from '../core/math';
 
-/** Must equal SUN in shaders/fluid_common.wgsl (direction TOWARDS the sun, roughly unit length). */
+/** The default sun (direction TOWARDS the sun, roughly unit length). The live value is `FluidRenderer.sun`, written into the camera uniform. */
 const SUN: Vec3 = [0.5, 0.69, 0.44];
 
 /**
@@ -36,8 +36,8 @@ export class ShadowMap {
   }
 
   /** Fit the light's orthographic box around a sphere (centre, radius in world units) and upload it. */
-  update(center: Vec3, radius: number, solidCount: number) {
-    const l = normalize(SUN);
+  update(center: Vec3, radius: number, solidCount: number, sun: Vec3 = SUN) {
+    const l = normalize(sun);
     const eye: Vec3 = [center[0] + l[0] * radius * 1.8, center[1] + l[1] * radius * 1.8, center[2] + l[2] * radius * 1.8];
     const { view } = lookAt(eye, center, [0, 1, 0]);
     const proj = ortho(-radius, radius, -radius, radius, 0.1, radius * 3.8);

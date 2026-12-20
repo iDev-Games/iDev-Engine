@@ -1,10 +1,16 @@
 // General-purpose lit mesh: any triangle geometry with a PBR material, drawn into the same opaque scene pass as crowds, soft meshes and
 // the voxel world (so depth, sun shadows, SSAO and fog all just work). Instances come from a storage buffer holding TWO mat4 per
-// instance: [model, normal matrix]. Point lights (up to 8) light meshes only; the sun, sky and ambient are the world's.
+// instance: [model, normal matrix]; the mesh's own world transform (scene graph) is applied on top from the uniform.
+// Point lights (up to 8) light meshes only; the sun, sky and ambient are the world's.
+// Two fragment entry points: fs (opaque, writes depth) and fsBlend (alpha blended, drawn after everything opaque, no depth write).
 struct MeshU {
-  color: vec4<f32>,       // linear base colour
+  world: mat4x4<f32>,
+  worldN: mat4x4<f32>,
+  color: vec4<f32>,       // linear base colour, a = opacity
   emissive: vec4<f32>,    // rgb = linear emissive * intensity, a = alpha cutoff (0 = off)
   params: vec4<f32>,      // x = roughness, y = metalness, z = 1 when a base-colour texture is bound, w = 1 when the vertex colours count
+  maps: vec4<f32>,        // x = normal map, y = metal/rough map, z = emissive map, w = occlusion map  (1 when bound)
+  extra: vec4<f32>,       // x = normal scale
 };
 struct LightItem { pos: vec4<f32>, col: vec4<f32> };      // xyz position, w range | rgb colour * intensity
 struct Lights { n: vec4<u32>, items: array<LightItem, 8> };
@@ -14,6 +20,11 @@ struct Lights { n: vec4<u32>, items: array<LightItem, 8> };
 @group(0) @binding(3) var<uniform> lights: Lights;
 @group(0) @binding(4) var baseTex: texture_2d<f32>;
 @group(0) @binding(5) var baseSamp: sampler;
+@group(0) @binding(6) var normalTex: texture_2d<f32>;
+@group(0) @binding(7) var mrTex: texture_2d<f32>;
+@group(0) @binding(8) var emissiveTex: texture_2d<f32>;
+@group(0) @binding(9) var aoTex: texture_2d<f32>;
+@group(0) @binding(10) var<storage, read> jointMats: array<mat4x4<f32>>;   // skinned meshes only (entry point vsSkin): joint world x inverse bind
 
 struct VSOut {
   @builtin(position) clip: vec4<f32>,
@@ -26,8 +37,8 @@ struct VSOut {
 @vertex
 fn vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) col: vec4<f32>,
       @builtin(instance_index) inst: u32) -> VSOut {
-  let m = mats[inst * 2u];
-  let nm = mats[inst * 2u + 1u];
+  let m = mu.world * mats[inst * 2u];
+  let nm = mu.worldN * mats[inst * 2u + 1u];
   let wp = (m * vec4<f32>(p, 1.0)).xyz;
   var o: VSOut;
   o.clip = cam.viewProj * vec4<f32>(wp, 1.0);
@@ -38,10 +49,30 @@ fn vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec
   return o;
 }
 
+/// Skinned variant: the vertex is blended between up to 4 joint matrices, which already include the joints' world transforms
+/// (so the mesh's own world matrix is not applied, as the glTF spec says).
+@vertex
+fn vsSkin(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) col: vec4<f32>,
+          @location(4) j: vec4<u32>, @location(5) w: vec4<f32>) -> VSOut {
+  let sk = jointMats[j.x] * w.x + jointMats[j.y] * w.y + jointMats[j.z] * w.z + jointMats[j.w] * w.w;
+  let wp = (sk * vec4<f32>(p, 1.0)).xyz;
+  var o: VSOut;
+  o.clip = cam.viewProj * vec4<f32>(wp, 1.0);
+  o.worldPos = wp;
+  o.normal = normalize((sk * vec4<f32>(n, 0.0)).xyz);
+  o.uv = uv;
+  o.vcol = pow(col.rgb, vec3<f32>(2.2));
+  return o;
+}
+
 struct Out {
   @location(0) color: vec4<f32>,
   @location(1) depth: f32,
   @builtin(frag_depth) fd: f32,
+};
+struct OutBlend {
+  @location(0) color: vec4<f32>,
+  @location(1) depth: f32,
 };
 
 /// Direct light from one point light: GGX specular + Lambert diffuse, smooth range falloff.
@@ -68,29 +99,78 @@ fn pointLight(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, metal: 
   return (kd * albedo / PI + spec) * item.col.rgb * att * NdotL;
 }
 
-@fragment
-fn fs(in: VSOut, @builtin(front_facing) front: bool) -> Out {
+/// Tangent frame from screen-space derivatives (no tangent attribute needed): bends n by a tangent-space normal-map sample.
+fn perturbNormal(n: vec3<f32>, wp: vec3<f32>, uv: vec2<f32>, tn: vec3<f32>) -> vec3<f32> {
+  let dp1 = dpdx(wp); let dp2 = dpdy(wp);
+  let duv1 = dpdx(uv); let duv2 = dpdy(uv);
+  let dp2perp = cross(dp2, n);
+  let dp1perp = cross(n, dp1);
+  let T = dp2perp * duv1.x + dp1perp * duv2.x;
+  let B = dp2perp * duv1.y + dp1perp * duv2.y;
+  let invmax = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-12));
+  return normalize(T * invmax * tn.x + B * invmax * tn.y + n * tn.z);
+}
+
+struct Shaded { rgb: vec3<f32>, alpha: f32, keep: bool };
+
+fn shade(in: VSOut, front: bool) -> Shaded {
+  // every texture is sampled up front, in uniform control flow (derivatives and sampling must not sit behind a branch)
+  let texel = textureSample(baseTex, baseSamp, in.uv);
+  let ntex = textureSample(normalTex, baseSamp, in.uv);
+  let mrtex = textureSample(mrTex, baseSamp, in.uv);
+  let etex = textureSample(emissiveTex, baseSamp, in.uv);
+  let atex = textureSample(aoTex, baseSamp, in.uv);
+
   var albedo = mu.color.rgb;
-  var alpha = 1.0;
-  let texel = textureSample(baseTex, baseSamp, in.uv);      // sampled in uniform control flow, used below
-  if (mu.params.z > 0.5) { albedo *= texel.rgb; alpha = texel.a; }
+  var alpha = mu.color.a;
+  if (mu.params.z > 0.5) { albedo *= texel.rgb; alpha *= texel.a; }
   if (mu.params.w > 0.5) { albedo *= in.vcol; }
-  if (mu.emissive.a > 0.0 && alpha < mu.emissive.a) { discard; }
+  var rough = mu.params.x;
+  var metal = mu.params.y;
+  if (mu.maps.y > 0.5) { rough *= mrtex.g; metal *= mrtex.b; }
 
   var n = normalize(in.normal);
   if (!front) { n = -n; }
+  if (mu.maps.x > 0.5) {
+    var tn = ntex.xyz * 2.0 - 1.0;
+    tn = vec3<f32>(tn.xy * mu.extra.x, tn.z);
+    n = perturbNormal(n, in.worldPos, in.uv, normalize(tn));
+  }
   let v = normalize(cam.eye.xyz - in.worldPos);
   let vis = sunVisibility(in.worldPos, n);
-  var col = pbrLight(albedo, n, v, mu.params.x, mu.params.y, vis, 1.0);
+  var ao = 1.0;
+  if (mu.maps.w > 0.5) { ao = atex.r; }
+  var col = pbrLight(albedo, n, v, rough, metal, vis, ao);
   for (var i = 0u; i < lights.n.x; i++) {
-    col += pointLight(albedo, n, v, mu.params.x, mu.params.y, in.worldPos, lights.items[i]);
+    col += pointLight(albedo, n, v, rough, metal, in.worldPos, lights.items[i]);
   }
-  col += mu.emissive.rgb;
+  var em = mu.emissive.rgb;
+  if (mu.maps.z > 0.5) { em *= etex.rgb; }
+  col += em;
+  var s: Shaded;
+  s.rgb = col; s.alpha = alpha;
+  s.keep = !(mu.emissive.a > 0.0 && alpha < mu.emissive.a);
+  return s;
+}
 
+@fragment
+fn fs(in: VSOut, @builtin(front_facing) front: bool) -> Out {
+  let s = shade(in, front);
+  if (!s.keep) { discard; }
   let c = cam.viewProj * vec4<f32>(in.worldPos, 1.0);
   var o: Out;
-  o.color = vec4<f32>(col, 1.0);
+  o.color = vec4<f32>(s.rgb, 1.0);
   o.depth = dot(in.worldPos - cam.eye.xyz, cam.fwd.xyz);
   o.fd = c.z / c.w;
+  return o;
+}
+
+@fragment
+fn fsBlend(in: VSOut, @builtin(front_facing) front: bool) -> OutBlend {
+  let s = shade(in, front);
+  if (!s.keep) { discard; }
+  var o: OutBlend;
+  o.color = vec4<f32>(s.rgb, s.alpha);
+  o.depth = dot(in.worldPos - cam.eye.xyz, cam.fwd.xyz);
   return o;
 }

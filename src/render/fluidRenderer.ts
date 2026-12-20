@@ -67,7 +67,13 @@ export class FluidRenderer {
   /** Skinned render meshes that follow the physics (vehicles). While any exist the vehicle's physics cubes are hidden unless showNodes. */
   softMeshes: SoftMesh[] = [];
   /** General-purpose meshes (see render/sceneMesh.ts); `Engine` sets this. Drawn with the crowds, shadowed and fogged like them. */
-  meshPass: { hasContent(): boolean; draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void; drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer): void } | null = null;
+  meshPass: {
+    hasContent(): boolean;
+    prepare(viewProj: ArrayLike<number>, eye: [number, number, number]): void;
+    draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
+    drawTransparent(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
+    drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer): void;
+  } | null = null;
   /** Debug: draw the physics nodes (cubes) of vehicles as well, like BeamNG's node view. */
   showNodes = false;
   /** The camera is inside the vehicle: glass panels are skipped. */
@@ -84,9 +90,15 @@ export class FluidRenderer {
   private bgShadowSolid!: GPUBindGroup;
 
   private camBuf: GPUBuffer;
-  private camData = new Float32Array(68);
+  private camData = new Float32Array(72);
   /** 0 = normal world, 1 = studio (neutral ground, flat backdrop), 2 = key (flat backdrop only, for silhouettes). Used by the model inspector. */
   studio: { mode: 0 | 1 | 2; color: [number, number, number] } = { mode: 0, color: [0.2, 0.2, 0.22] };
+  /**
+   * The sun: `direction` points TOWARDS the sun (any length, but not straight down for the shadows' sake), `intensity` multiplies its light
+   * (1 = default). It drives the lighting of everything (voxels, crowds, meshes, terrain), the sun shadows, the sky's sun disc and the fog
+   * glow. The sky colour and ambient light do not change with it: a low sun with a blue sky is a stylised sunset, not a simulated one.
+   */
+  sun: { direction: [number, number, number]; intensity: number } = { direction: [0.5, 0.69, 0.44], intensity: 1 };
   private blurBufH: GPUBuffer;
   private blurBufV: GPUBuffer;
   private blurData = new ArrayBuffer(32);
@@ -327,6 +339,7 @@ export class FluidRenderer {
     c.set([this.world.solidCount, this.showFrame ? 1 : 0, time, this.world.vehicleStart], 56);
     c.set([this.world.wheelStart, this.softMeshes.length > 0 && !this.showNodes ? 1 : 0, this.cockpit ? 1 : 0, this.hideBondedNodes && !this.showNodes ? 1 : 0], 60);   // veh: first tyre id, hide vehicle nodes, cockpit   // ids below this are drawn as solids, the rest as water
     c.set([this.studio.mode, ...this.studio.color], 64);
+    c.set([...this.sun.direction, this.sun.intensity], 68);
     this.device.queue.writeBuffer(this.camBuf, 0, c);
 
     const focal = h / 2 / tanHalf;
@@ -343,12 +356,13 @@ export class FluidRenderer {
     // Cull + LOD-sort every army for this camera (feeds both the shadow pass and the scene pass).
     for (const crowd of this.crowds) crowd.cull(encoder, viewProj, eye);
     for (const sm of this.softMeshes) sm.skin(encoder);
+    this.meshPass?.prepare(viewProj, eye);   // scene-graph world matrices, frustum culling, transparent sorting
 
     // 0. Sun shadow map: solid cubes and every crowd draw depth-only from the sun's point of view.
     {
       const g = this.world.grid;
       const focus = this.shadowFocus ?? { center: [g[0] / 2, 0, g[2] / 2] as [number, number, number], radius: Math.max(g[0], g[2]) * 0.85 };
-      this.shadows.update(focus.center, focus.radius, this.world.solidCount);
+      this.shadows.update(focus.center, focus.radius, this.world.solidCount, this.sun.direction);
       const sp = this.shadows.begin(encoder);
       if (mode.solids && this.world.count > 0) {
         sp.setPipeline(this.pShadowSolid);
@@ -406,6 +420,7 @@ export class FluidRenderer {
       for (const sm of this.softMeshes) sm.draw(pass, this.camBuf, this.shadows);
       this.meshPass?.draw(pass, this.camBuf, this.shadows);
       for (const sm of this.softMeshes) sm.drawGlass(pass, this.camBuf);
+      this.meshPass?.drawTransparent(pass, this.camBuf, this.shadows);
       pass.end();
     }
 

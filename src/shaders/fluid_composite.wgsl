@@ -55,7 +55,7 @@ fn sceneAO(p: vec2<i32>, sd: f32, dims: vec2<i32>) -> f32 {
 fn applyFog(col: vec3<f32>, dist: f32, rdn: vec3<f32>) -> vec3<f32> {
   if (dist > 1.0e8) { return col; }                        // the sky already carries its own haze
   let f = min(1.0 - exp(-dist * 0.00042), 0.7);
-  let sunAmt = pow(max(dot(rdn, normalize(SUN)), 0.0), 6.0);
+  let sunAmt = pow(max(dot(rdn, normalize(cam.sun.xyz)), 0.0), 6.0);
   let fogCol = mix(vec3<f32>(0.60, 0.70, 0.84), vec3<f32>(1.0, 0.85, 0.62), sunAmt * 0.65);
   return mix(col, fogCol, f);
 }
@@ -99,7 +99,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
   let rd = camRay(pixelNdc(frag.xy));
   let V = -normalize(rd);
   let NdotV = clamp(dot(N, V), 0.0, 1.0);
-  let sun = normalize(SUN);
+  let sun = normalize(cam.sun.xyz);
 
   let th = textureLoad(thickTex, p, 0).rg;
   let t = th.x * cam.info.z;                       // thickness in world units

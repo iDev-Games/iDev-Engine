@@ -18,6 +18,18 @@ export interface MaterialOptions {
   map?: Texture | null;
   /** Pixels whose texture alpha is below this are discarded (cut-out leaves, fences). 0 = off. */
   alphaCutoff?: number;
+  /** 1 = opaque. Below 1 (or with `transparent: true`) the mesh is alpha-blended, sorted back to front, and casts no shadow. */
+  opacity?: number;
+  transparent?: boolean;
+  /** Tangent-space normal map (load it with `{ srgb: false }`) and how strongly it bends the normal (1 = as authored). */
+  normalMap?: Texture | null;
+  normalScale?: number;
+  /** glTF-style packed map: green = roughness, blue = metalness (both multiply the factors). Load with `{ srgb: false }`. */
+  metalnessRoughnessMap?: Texture | null;
+  /** Emissive colour map (sRGB), multiplied with `emissive` x `emissiveIntensity`. */
+  emissiveMap?: Texture | null;
+  /** Ambient-occlusion map (red channel; load with `{ srgb: false }`). */
+  aoMap?: Texture | null;
 }
 
 /**
@@ -33,6 +45,15 @@ export class Material {
   emissiveIntensity: number;
   map: Texture | null;
   alphaCutoff: number;
+  opacity: number;
+  transparent: boolean;
+  normalMap: Texture | null;
+  normalScale: number;
+  metalnessRoughnessMap: Texture | null;
+  emissiveMap: Texture | null;
+  aoMap: Texture | null;
+  /** True when the mesh must be drawn in the blended pass. */
+  get isTransparent(): boolean { return this.transparent || this.opacity < 1; }
   constructor(o: MaterialOptions = {}) {
     this.color = o.color ?? 0xffffff;
     this.roughness = o.roughness ?? 0.8;
@@ -41,6 +62,13 @@ export class Material {
     this.emissiveIntensity = o.emissiveIntensity ?? 1;
     this.map = o.map ?? null;
     this.alphaCutoff = o.alphaCutoff ?? 0;
+    this.opacity = o.opacity ?? 1;
+    this.transparent = o.transparent ?? false;
+    this.normalMap = o.normalMap ?? null;
+    this.normalScale = o.normalScale ?? 1;
+    this.metalnessRoughnessMap = o.metalnessRoughnessMap ?? null;
+    this.emissiveMap = o.emissiveMap ?? null;
+    this.aoMap = o.aoMap ?? null;
   }
 }
 

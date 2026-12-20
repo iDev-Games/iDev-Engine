@@ -12,6 +12,9 @@ export interface GeometryData {
   colors?: Uint8Array | number[];
   /** Triangle list. Omit for non-indexed geometry (every 3 vertices form a triangle). */
   indices?: Uint32Array | Uint16Array | number[];
+  /** Skinning: 4 joint indices per vertex (into the mesh's `Skeleton`) and their 4 weights (summing to 1). Both or neither. */
+  joints?: Uint16Array | Uint8Array | number[];
+  weights?: Float32Array | number[];
 }
 
 /**
@@ -25,6 +28,9 @@ export class Geometry {
   readonly normals: Float32Array;
   readonly uvs: Float32Array;
   readonly colors: Uint8Array | null;
+  /** 4 joint indices per vertex, or null for a rigid (unskinned) mesh. */
+  readonly joints: Uint16Array | null;
+  readonly weights: Float32Array | null;
   readonly indices: Uint32Array;
   readonly vertexCount: number;
   readonly indexCount: number;
@@ -37,6 +43,8 @@ export class Geometry {
     this.indexCount = this.indices.length;
     this.uvs = data.uvs ? (data.uvs instanceof Float32Array ? data.uvs : Float32Array.from(data.uvs)) : new Float32Array(this.vertexCount * 2);
     this.colors = data.colors ? (data.colors instanceof Uint8Array ? data.colors : Uint8Array.from(data.colors)) : null;
+    this.joints = data.joints && data.weights ? (data.joints instanceof Uint16Array ? data.joints : Uint16Array.from(data.joints)) : null;
+    this.weights = data.joints && data.weights ? (data.weights instanceof Float32Array ? data.weights : Float32Array.from(data.weights)) : null;
     this.normals = data.normals ? (data.normals instanceof Float32Array ? data.normals : Float32Array.from(data.normals)) : this.smoothNormals();
   }
 
@@ -56,6 +64,17 @@ export class Geometry {
       n[i * 3] /= l; n[i * 3 + 1] /= l; n[i * 3 + 2] /= l;
     }
     return n;
+  }
+
+  get isSkinned(): boolean { return this.joints !== null; }
+
+  /** GPU layout of the skin data: 4 joint indices (u16) then 4 weights (f32) = 24 bytes per vertex. */
+  skinBuffer(): ArrayBuffer {
+    const buf = new ArrayBuffer(this.vertexCount * 24), u16 = new Uint16Array(buf), f = new Float32Array(buf);
+    for (let i = 0; i < this.vertexCount; i++) {
+      for (let k = 0; k < 4; k++) { u16[i * 12 + k] = this.joints![i * 4 + k]; f[i * 6 + 2 + k] = this.weights![i * 4 + k]; }
+    }
+    return buf;
   }
 
   /** Axis-aligned bounding box. */

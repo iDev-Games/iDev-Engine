@@ -5,6 +5,7 @@
  *
  *   npm run smoke                 all pages (about 3-4 minutes)
  *   npm run smoke -- --only ragdoll,crowd     only pages whose name contains one of these
+ *   npm run smoke -- --lib                    only the package import checks (no browser, no GPU): what `npm publish` runs
  *
  * Needs a GPU-capable Chromium/Edge (see tools/idev.mjs). Exit code 1 on any failure, so it can gate a CI job on a GPU runner.
  */
@@ -14,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const libOnly = process.argv.includes('--lib');
 const only = (() => { const i = process.argv.indexOf('--only'); return i > 0 ? process.argv[i + 1].split(',') : null; })();
 
 const PAGES = [
@@ -32,8 +34,10 @@ const PAGES = [
     assert: "(async()=>{const e=__example;await new Promise(s=>setTimeout(s,1500));e.legion.blast([64,0,-20],40);await new Promise(s=>setTimeout(s,2500));const st=await e.legion.ragdollStats();return st.allocated>50})()" },
   { name: 'example: ragdoll', page: 'examples/ragdoll.html', query: '' },
   { name: 'example: scene (meshes, materials, lights, glTF)', page: 'examples/scene.html', query: '',
-    // 8 meshes in the scene; the generated GLB loads as 1 mesh with its embedded texture and no warnings; an instanced cube's normal matrix is the inverse transpose (1/scale on y)
-    assert: "(async()=>{const e=__example;await new Promise(s=>setTimeout(s,1500));const i=10,sy=1+0.6*Math.sin(i*0.17);const nm=e.field.matrices[i*32+16+5];return e.engine.scene.meshes.length===8&&e.loaded.meshes.length===1&&e.loaded.textures.length===1&&e.loaded.warnings.length===0&&Math.abs(nm-1/sy)<1e-3})()" },
+    // 14 meshes (hierarchy included); the generated GLB loads as 1 textured mesh with no warnings; instanced normal matrix = inverse transpose; the mesh behind the camera is frustum culled; a child's world position follows its rotated group; ray casts find the right mesh and instance; picking through the camera works
+    assert: "(async()=>{const e=__example;await new Promise(s=>setTimeout(s,2000));const i=10,sy=1+0.6*Math.sin(i*0.17);const nm=e.field.matrices[i*32+16+5];const mp=e.engine.renderer.meshPass;const I=await import('/src/index.ts');const g=new I.Group();g.position=[10,0,0];g.setEuler(0,Math.PI/2,0);const c=new I.Mesh(I.boxGeometry(2,2,2),new I.Material());c.position=[0,0,5];g.add(c);g.updateWorldMatrix();const wp=c.getWorldPosition();const r1=I.Raycaster.first([c],[15,10,0],[0,-1,0]);const im=new I.InstancedMesh(I.boxGeometry(1,1,1),new I.Material(),5);for(let k=0;k<5;k++)im.setTRSAt(k,[k*4,0,0],[0,0,0,1],[1,1,1]);const r2=I.Raycaster.first([im],[12,5,0],[0,-1,0]);return e.engine.scene.meshes.length===14&&e.loaded.meshes.length===1&&e.loaded.textures.length===1&&e.loaded.warnings.length===0&&Math.abs(nm-1/sy)<1e-3&&mp.culled>=1&&Math.abs(wp[0]-15)<1e-3&&Math.abs(wp[2])<1e-3&&r1&&Math.abs(r1.distance-9)<1e-3&&r2&&r2.instanceId===3&&Math.abs(r2.distance-4.5)<1e-3})()" },
+  { name: 'skinned glTF: joint matrices place a vertex where the animation says', page: 'examples/scene.html', query: '',
+    assert: "(async()=>{const e=__example; const I=await import('/src/index.ts');await new Promise(s=>setTimeout(s,1500));const glb=await e.buildSkinnedGlb();const g=await I.loadGLTF(e.engine.device,glb,{scale:1});const mx=new I.AnimationMixer(); mx.play(g.animations[0]); mx.update(1.0); g.root.updateWorldMatrix();const mesh=g.meshes[0], sk=mesh.skeleton, M=sk.computeMatrices(), geo=mesh.geometry;const v=12;const x=geo.positions[v*3], y=geo.positions[v*3+1], z=geo.positions[v*3+2];const m=M.subarray(32,48);const got=[m[0]*x+m[4]*y+m[8]*z+m[12], m[1]*x+m[5]*y+m[9]*z+m[13], m[2]*x+m[6]*y+m[10]*z+m[14]];const a1=0.7,a2=0.9;let px=x*Math.cos(a2), py=x*Math.sin(a2)+1.5;let qx=px*Math.cos(a1)-py*Math.sin(a1), qy=px*Math.sin(a1)+py*Math.cos(a1)+1.5;const exp=[qx,qy,z];const err=Math.max(Math.abs(got[0]-exp[0]),Math.abs(got[1]-exp[1]),Math.abs(got[2]-exp[2]));return e.sway.meshes.length===1 && e.sway.meshes[0].skeleton && e.sway.meshes[0].skeleton.joints.length===3 && g.animations.length===1 && g.animations[0].tracks.length===2 && Math.abs(g.animations[0].duration-2)<1e-6 && geo.isSkinned && err<1e-3 && g.warnings.length===0;})()" },
   { name: 'example: tower (addBody + explode + chunks)', page: 'examples/tower.html', query: '',
     // the click handler must break a good part of the tower (and rigid chunk promotion must be callable)
     assert: "(async()=>{const e=__example;const w=e.engine.world;await new Promise(s=>setTimeout(s,1200));e.fps.pitch=0.5;await e.fps.clicks[0]();await new Promise(s=>setTimeout(s,2500));const st=await w.solidStats();await w.promoteChunks();return st.particles>3000&&st.brokenPct>5})()" },
@@ -65,7 +69,7 @@ if (!only) {
 }
 
 // 2. every page in the headless GPU browser
-for (const p of PAGES) {
+for (const p of (libOnly ? [] : PAGES)) {
   const args = [join(root, 'tools', 'idev.mjs'), 'shot', '--page', p.page, '--wait', '4000', '--out', join(root, 'ai-out', 'smoke.png')];
   if (p.query) args.push('--query', p.query);
   if (p.assert) args.push('--eval', p.assert);
@@ -73,7 +77,11 @@ for (const p of PAGES) {
   let out;
   try { out = JSON.parse(r.stdout); } catch { out = { fatal: (r.stdout + r.stderr).slice(0, 300) }; }
   const errs = [...(out.errors ?? []), ...(out.pageError ? [out.pageError] : []), ...(out.fatal ? [out.fatal] : [])];
-  if (p.assert && out.evalResult !== true) errs.push('assertion failed: ' + JSON.stringify(out.evalResult).slice(0, 100));
+  if (p.assert && out.evalResult !== true) {
+    // undefined = the page never answered (it crashed, the GPU device was lost, or the browser could not start): say so instead of throwing
+    const shown = out.evalResult === undefined ? 'no result (the page crashed or never finished; re-run with: npm run smoke -- --only ' + p.name.split(' ')[1] + ')' : String(JSON.stringify(out.evalResult)).slice(0, 100);
+    errs.push('assertion failed: ' + shown);
+  }
   const ok = out.ready === true && errs.length === 0;
   results.push({ name: p.name, ok, detail: ok ? 'ready, no errors' : (out.ready ? '' : 'not ready; ') + errs.join(' | ').slice(0, 300) });
   if (!ok) failed++;

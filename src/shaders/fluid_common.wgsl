@@ -14,6 +14,7 @@ struct Cam {
                       // y = 1 to draw the engine debug frame (tank outline + grid), z = time (s),
                       // w = first VEHICLE particle id (0 = none): ids from here are painted metal instead of stone
   veh: vec4<f32>,     // x = first WHEEL (tyre) particle id, y = hide VEHICLE nodes, z = camera inside cab, w = hide ALL bonded nodes (castle mesh)
+  sun: vec4<f32>,     // xyz = direction TOWARDS the sun (any length), w = sun light intensity multiplier (1 = default)
   studio: vec4<f32>,  // x = 0 normal world, 1 = studio (neutral ground + flat backdrop), 2 = key (flat backdrop only, for silhouettes); yzw = backdrop colour
 };
 @group(0) @binding(0) var<uniform> cam: Cam;
@@ -33,7 +34,7 @@ const SUN = vec3<f32>(0.5, 0.69, 0.44);  // roughly unit length
 
 fn sky(d: vec3<f32>) -> vec3<f32> {
   // Clear daylight: pale haze at the horizon deepening to blue overhead, a hard sun disc and a soft glow.
-  let sun = normalize(SUN);
+  let sun = normalize(cam.sun.xyz);
   let h = clamp(d.y, -1.0, 1.0);
   let t = pow(clamp(h, 0.0, 1.0), 0.42);
   var c = mix(vec3<f32>(0.66, 0.76, 0.90), vec3<f32>(0.16, 0.36, 0.78), t);

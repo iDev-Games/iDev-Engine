@@ -6,6 +6,8 @@ import { Crowd } from './crowd/crowd';
 import { UNITS, type UnitSpec } from './modeling/registry';
 import { GpuTimer } from './core/timer';
 import { MeshPass, Scene } from './render/sceneMesh';
+import { Raycaster, type RayHit } from './render/raycaster';
+import type { AnimationMixer } from './render/animation';
 
 export interface EngineOptions {
   /** Voxel / particle domain (cells; 1 cell = 0.5 m). Default [128, 64, 128]. Bigger = more GPU memory. */
@@ -36,6 +38,8 @@ export class Engine {
   readonly timer: GpuTimer;
   /** Meshes and point lights you add yourself: `engine.scene.add(new Mesh(boxGeometry(), new Material({ color: 0xff8800 })))`. */
   readonly scene = new Scene();
+  /** Animation mixers updated every frame before your `onFrame` callbacks: `engine.mixers.push(mixer)`. */
+  readonly mixers: AnimationMixer[] = [];
   /** Simulation time in seconds. */
   time = 0;
   paused = false;
@@ -59,6 +63,16 @@ export class Engine {
     fluid.crowds = this.crowds;
     fluid.showFrame = false;
     fluid.meshPass = new MeshPass(device, this.scene);
+  }
+
+  /** Cast a ray (world space) against the meshes in `engine.scene`: all hits, nearest first. */
+  raycast(origin: [number, number, number], direction: [number, number, number], maxDistance = Infinity): RayHit[] {
+    return Raycaster.intersect(this.scene, origin, direction, maxDistance);
+  }
+  /** The nearest mesh under a canvas pixel (CSS pixels, e.g. from `camera.onClick`), or null. */
+  pickMesh(px: number, py: number): RayHit | null {
+    const r = this.camera.rayFromPixel(px, py);
+    return Raycaster.first(this.scene, r.origin, r.dir);
   }
 
   /** The scene renderer: PBR, sun shadows, SSAO, crowds, soft meshes. `shadowFocus` sets what the sun shadow covers. */
@@ -139,6 +153,7 @@ export class Engine {
     }
     if (this.acc > this.tick * 2) this.acc = 0;
     for (const c of this.crowds) c.pose(encoder);
+    for (const m of this.mixers) m.update(dt);
     for (const l of this.listeners) l(dt, this.time);
     this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: false, solids: true });
     this.timer.encodeResolve(encoder);

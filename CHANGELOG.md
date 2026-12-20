@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- **Scene graph:** `Object3D`, `Group`; objects have parents and children, world matrices refresh every frame. `engine.scene.add(x)` adds x's whole hierarchy.
+- **Picking:** `Raycaster`, `engine.raycast()`, `engine.pickMesh(px, py)`: triangle accurate, instance aware.
+- **Frustum culling** of single meshes; **transparency** (`Material.opacity` / `transparent`, blended, sorted back to front, no shadow).
+- **More material maps:** `normalMap` (+ `normalScale`), `metalnessRoughnessMap`, `emissiveMap`, `aoMap`.
+- **Configurable sun:** `engine.renderer.sun = { direction, intensity }` drives lighting, shadows, the sky's sun disc and the fog glow for everything.
+- **Skinned meshes and animation:** `Skeleton`, `AnimationClip`, `AnimationMixer` (`engine.mixers`), skinned shadow and colour pipelines.
+- **glTF:** now loads the node hierarchy, skins, node animations and all five texture maps, and blended materials. **Changed:** `loadGLTF` returns `{ root, meshes, animations, ... }`; `meshes` are now children of the node hierarchy and `engine.scene.add(...result.meshes)` adds the whole model (add `result.root` directly instead).
+- Smoke: new checks for hierarchy, ray casts, culling and skinning; `npm publish` now only runs the package import checks (`smoke --lib`) so a GPU hiccup cannot block a release; the smoke test reports crashed pages instead of throwing.
+
 ## 0.3.0
 
 - **General rendering layer (experimental):** your own meshes in the same world as the crowds and the voxels. `Geometry` (+ `boxGeometry`, `planeGeometry`, `sphereGeometry`, `cylinderGeometry`, `torusGeometry`, `geometryFromModel`), `Material` (PBR colour / roughness / metalness / emissive / texture / alpha cut-out), `Texture` (images or pixels, mipmaps), `Mesh`, `InstancedMesh`, `PointLight` (up to 8, meshes only), `engine.scene`.

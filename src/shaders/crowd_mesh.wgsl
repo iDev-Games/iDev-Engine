@@ -151,7 +151,7 @@ fn fs(in: VSOut) -> Out {
   albedo = mix(albedo, vec3<f32>(0.10, 0.075, 0.05), 0.55 * (1.0 - smoothstep(0.0, 1.5, in.worldPos.y)) * (0.35 + 0.65 * hsh));   // mud splash on feet and shins
   var col = pbrLight(albedo, n, v, rough, metal, vis, ao);
   if (in.pattern == 9u) {                  // leaves let sunlight through: glow when looking towards the sun
-    let sunD = normalize(vec3<f32>(0.5, 0.69, 0.44));
+    let sunD = normalize(cam.sun.xyz);
     col += albedo * pow(max(dot(-v, sunD), 0.0), 2.5) * 0.55 * vis * vec3<f32>(1.0, 1.0, 0.55);
   }
 

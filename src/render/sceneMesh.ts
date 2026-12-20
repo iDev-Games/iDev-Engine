@@ -30,11 +30,22 @@ export function normalMatrixOf(m: ArrayLike<number>, out: Float32Array, o: numbe
   const c20 = b * f - c * e, c21 = c * d - a * f, c22 = a * e - b * d;
   const det = a * c00 + b * c01 + c * c02;
   const k = Math.abs(det) < 1e-12 ? 0 : 1 / det;
-  // out column j = cofactor column j (cofactor / det = inverse transpose)
   out[o] = c00 * k; out[o + 1] = c10 * k; out[o + 2] = c20 * k; out[o + 3] = 0;
   out[o + 4] = c01 * k; out[o + 5] = c11 * k; out[o + 6] = c21 * k; out[o + 7] = 0;
   out[o + 8] = c02 * k; out[o + 9] = c12 * k; out[o + 10] = c22 * k; out[o + 11] = 0;
   out[o + 12] = 0; out[o + 13] = 0; out[o + 14] = 0; out[o + 15] = 1;
+}
+
+/** a * b for column-major 4x4 matrices. */
+export function multiplyMatrices(a: ArrayLike<number>, b: ArrayLike<number>, out: Float32Array = new Float32Array(16)): Float32Array {
+  const r = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let row = 0; row < 4; row++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += a[k * 4 + row] * b[c * 4 + k];
+    r[c * 4 + row] = s;
+  }
+  out.set(r);
+  return out;
 }
 
 const qmul = (a: Q4, b: Q4): Q4 => [
@@ -44,49 +55,113 @@ const qmul = (a: Q4, b: Q4): Q4 => [
   a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
 ];
 
+/** Six frustum planes (nx, ny, nz, d; inside = positive) from a column-major view-projection matrix (WebGPU depth 0..1). */
+export function frustumPlanesOf(m: ArrayLike<number>): Float32Array {
+  const row = (i: number) => [m[i], m[4 + i], m[8 + i], m[12 + i]];
+  const r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
+  const planes = [
+    r3.map((v, i) => v + r0[i]), r3.map((v, i) => v - r0[i]),
+    r3.map((v, i) => v + r1[i]), r3.map((v, i) => v - r1[i]),
+    r2.slice(), r3.map((v, i) => v - r2[i]),
+  ];
+  const out = new Float32Array(24);
+  planes.forEach((p, k) => { const l = Math.hypot(p[0], p[1], p[2]) || 1; out.set([p[0] / l, p[1] / l, p[2] / l, p[3] / l], k * 4); });
+  return out;
+}
+
 /**
- * A geometry with a material at a position: the basic thing you put in the scene (`engine.scene.add(mesh)`).
- * Set `position`, `quaternion` (x, y, z, w) and `scale`, or use `setEuler` / `setMatrix`.
+ * Anything with a place in the world: position, rotation (quaternion x, y, z, w), scale and a list of children whose transforms
+ * are relative to it. `Mesh`, `Group` and `PointLight` are Object3Ds. Add roots with `engine.scene.add(...)`.
  * @experimental
  */
-export class Mesh {
+export class Object3D {
   position: V3 = [0, 0, 0];
   quaternion: Q4 = [0, 0, 0, 1];
   scale: V3 = [1, 1, 1];
   visible = true;
-  /** Casts a sun shadow (default true). Every mesh receives shadows. */
-  castShadow = true;
   name = '';
-  /** Instances drawn by this mesh (1 for a Mesh; set by InstancedMesh). */
-  get instanceCount(): number { return 1; }
-  /** When set, replaces position / quaternion / scale (a column-major 4x4). */
+  parent: Object3D | null = null;
+  readonly children: Object3D[] = [];
+  /** World transform (column-major 4x4), refreshed by `updateWorldMatrix` (the renderer does this every frame). */
+  readonly worldMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   protected manual: Float32Array | null = null;
+  private local = new Float32Array(16);
 
-  constructor(public geometry: Geometry, public material: Material) {}
-
+  add(...objects: Object3D[]): this {
+    for (const o of objects) { o.parent?.remove(o); o.parent = this; this.children.push(o); }
+    return this;
+  }
+  remove(...objects: Object3D[]): this {
+    for (const o of objects) { const i = this.children.indexOf(o); if (i >= 0) { this.children.splice(i, 1); o.parent = null; } }
+    return this;
+  }
   /** Rotation from Euler angles in radians, applied in X, then Y, then Z order (like three.js's default). */
   setEuler(x: number, y: number, z: number): this {
     const qx: Q4 = [Math.sin(x / 2), 0, 0, Math.cos(x / 2)], qy: Q4 = [0, Math.sin(y / 2), 0, Math.cos(y / 2)], qz: Q4 = [0, 0, Math.sin(z / 2), Math.cos(z / 2)];
     this.quaternion = qmul(qmul(qx, qy), qz);
     return this;
   }
-  /** Use this matrix instead of position / quaternion / scale (pass null to go back). */
+  /** Use this 4x4 instead of position / quaternion / scale (pass null to go back). */
   setMatrix(m: ArrayLike<number> | null): this { this.manual = m ? Float32Array.from(m) : null; return this; }
-
-  /** Fill `out[o..o+31]` with the model matrix and the normal matrix of instance 0. */
-  writeMatrices(out: Float32Array, o = 0): void {
-    if (this.manual) out.set(this.manual, o); else composeMatrix(this.position, this.quaternion, this.scale, out, o);
-    normalMatrixOf(out.subarray(o, o + 16), out, o + 16);
+  /** Recompute `worldMatrix` (parent world x local) for this object and everything below it. */
+  updateWorldMatrix(parentWorld?: Float32Array): void {
+    if (this.manual) this.local.set(this.manual); else composeMatrix(this.position, this.quaternion, this.scale, this.local);
+    if (parentWorld) multiplyMatrices(parentWorld, this.local, this.worldMatrix); else this.worldMatrix.set(this.local);
+    for (const c of this.children) c.updateWorldMatrix(this.worldMatrix);
   }
+  /** Visit this object and every descendant (parents first). */
+  traverse(fn: (o: Object3D) => void): void { fn(this); for (const c of this.children) c.traverse(fn); }
+  /** World-space position (valid after the renderer's per-frame update, or after calling `updateWorldMatrix`). */
+  getWorldPosition(): V3 { return [this.worldMatrix[12], this.worldMatrix[13], this.worldMatrix[14]]; }
+  /** True when this object and all its ancestors are visible. */
+  get worldVisible(): boolean { return this.visible && (!this.parent || this.parent.worldVisible); }
+}
+
+/** An empty node to group objects and move them together. @experimental */
+export class Group extends Object3D {}
+
+/**
+ * The bones of a skinned mesh: the nodes that act as joints and each joint's inverse bind matrix (column-major mat4, 16 floats per
+ * joint, stored one after another). Move / animate the joint nodes and the skinned vertices follow.
+ * @experimental
+ */
+export class Skeleton {
+  constructor(public joints: Object3D[], public inverseBindMatrices: Float32Array) {}
+  /** Joint matrices for the GPU: each joint's world matrix times its inverse bind matrix (needs up-to-date world matrices). */
+  computeMatrices(out: Float32Array = new Float32Array(this.joints.length * 16)): Float32Array {
+    const tmp = new Float32Array(16);
+    for (let k = 0; k < this.joints.length; k++) {
+      multiplyMatrices(this.joints[k].worldMatrix, this.inverseBindMatrices.subarray(k * 16, k * 16 + 16), tmp);
+      out.set(tmp, k * 16);
+    }
+    return out;
+  }
+}
+
+/**
+ * A geometry with a material at a place in the world: the basic thing you draw (`engine.scene.add(mesh)`).
+ * @experimental
+ */
+export class Mesh extends Object3D {
+  /** For a skinned mesh (geometry with joints + weights): the bones that deform it. The mesh's own transform is then ignored (glTF rule). */
+  skeleton: Skeleton | null = null;
+  /** Casts a sun shadow (default true; transparent meshes never do). Every mesh receives shadows. */
+  castShadow = true;
+  /** Skip drawing when the mesh is outside the camera frustum (default true; ignored for InstancedMesh). */
+  frustumCulled = true;
+  constructor(public geometry: Geometry, public material: Material) { super(); }
+  /** Instances drawn by this mesh (1 for a Mesh; set by InstancedMesh). */
+  get instanceCount(): number { return 1; }
 }
 
 /** Many copies of one geometry + material in a single draw call. Set each instance's transform with `setMatrixAt` / `setTRSAt`. @experimental */
 export class InstancedMesh extends Mesh {
-  /** model matrix + normal matrix (32 floats) per instance */
+  /** model matrix + normal matrix (32 floats) per instance, relative to the mesh's own world transform */
   readonly matrices: Float32Array<ArrayBuffer>;
   dirty = true;
   constructor(geometry: Geometry, material: Material, readonly count: number) {
     super(geometry, material);
+    this.frustumCulled = false;
     this.matrices = new Float32Array(count * 32);
     for (let i = 0; i < count; i++) this.setTRSAt(i, [0, 0, 0], [0, 0, 0, 1], [1, 1, 1]);
   }
@@ -101,69 +176,88 @@ export class InstancedMesh extends Mesh {
     normalMatrixOf(this.matrices.subarray(i * 32, i * 32 + 16), this.matrices, i * 32 + 16);
     this.dirty = true;
   }
-  override writeMatrices(out: Float32Array, o = 0): void { out.set(this.matrices, o); }
 }
 
 /** A light that shines in all directions and lights MESHES only (the sun, sky and ambient are the world's). Up to 8 are used. @experimental */
-export class PointLight {
-  visible = true;
-  constructor(public position: V3 = [0, 5, 0], public color = 0xffffff, public intensity = 40, public range = 30) {}
+export class PointLight extends Object3D {
+  constructor(position: V3 = [0, 5, 0], public color = 0xffffff, public intensity = 40, public range = 30) {
+    super();
+    this.position = position;
+  }
 }
 
-/** The things drawn by the general mesh renderer. `engine.scene` is one of these. @experimental */
+/**
+ * The root of everything the general mesh renderer draws. `engine.scene` is one. `add` takes meshes, groups and lights; `meshes` and
+ * `lights` list every descendant (visible or not). @experimental
+ */
 export class Scene {
-  readonly meshes: Mesh[] = [];
-  readonly lights: PointLight[] = [];
-  add(...objects: (Mesh | PointLight)[]): this {
-    for (const o of objects) {
-      const list = o instanceof PointLight ? this.lights : this.meshes;
-      if (!(list as unknown[]).includes(o)) (list as unknown[]).push(o);
-    }
+  readonly roots: Object3D[] = [];
+  /** Add objects. Passing something that already has a parent adds the TOP of its hierarchy instead (so `scene.add(...gltf.meshes)` keeps the model together). */
+  add(...objects: Object3D[]): this {
+    for (const o of objects) { let top = o; while (top.parent) top = top.parent; if (!this.roots.includes(top)) this.roots.push(top); }
     return this;
   }
-  remove(...objects: (Mesh | PointLight)[]): this {
-    for (const o of objects) {
-      const list = (o instanceof PointLight ? this.lights : this.meshes) as unknown[];
-      const i = list.indexOf(o);
-      if (i >= 0) list.splice(i, 1);
-    }
+  remove(...objects: Object3D[]): this {
+    for (const o of objects) { let top = o; while (top.parent) top = top.parent; const i = this.roots.indexOf(top); if (i >= 0) this.roots.splice(i, 1); }
     return this;
   }
-  clear(): this { this.meshes.length = 0; this.lights.length = 0; return this; }
+  clear(): this { this.roots.length = 0; return this; }
+  /** Every Mesh in the scene, descendants included. */
+  get meshes(): Mesh[] { const out: Mesh[] = []; for (const r of this.roots) r.traverse((o) => { if (o instanceof Mesh) out.push(o); }); return out; }
+  /** Every PointLight in the scene, descendants included. */
+  get lights(): PointLight[] { const out: PointLight[] = []; for (const r of this.roots) r.traverse((o) => { if (o instanceof PointLight) out.push(o); }); return out; }
+  /** Refresh every world matrix. */
+  update(): void { for (const r of this.roots) r.updateWorldMatrix(); }
 }
 
-interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number }
+interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; skin?: GPUBuffer }
 interface MeshGpu {
-  inst: GPUBuffer; cap: number; uni: GPUBuffer; bg?: GPUBindGroup; bgCam?: GPUBuffer; bgMap?: Texture | null | undefined; bgInst?: GPUBuffer;
-  bgShadow?: GPUBindGroup; bgShadowLight?: GPUBuffer; bgShadowInst?: GPUBuffer; last: Float32Array;
+  inst: GPUBuffer; cap: number; uni: GPUBuffer; last: Float32Array; joints?: GPUBuffer; jointCap: number;
+  bg: Map<GPURenderPipeline, { key: unknown[]; group: GPUBindGroup }>;
+  bgShadow?: { key: unknown[]; group: GPUBindGroup };
 }
 
-/** Draws a Scene into the engine's scene and shadow passes. Created by `Engine`; the renderer calls draw / drawShadow. */
+const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** Draws a Scene into the engine's scene and shadow passes. Created by `Engine`; the renderer calls prepare / draw / drawShadow / drawTransparent. */
 export class MeshPass {
   private pDraw: GPURenderPipeline | null = null;
+  private pBlend: GPURenderPipeline | null = null;
   private pShadow: GPURenderPipeline | null = null;
+  private pDrawS: GPURenderPipeline | null = null;     // skinned variants
+  private pBlendS: GPURenderPipeline | null = null;
+  private pShadowS: GPURenderPipeline | null = null;
   private geos = new WeakMap<Geometry, GeoGpu>();
+  private boundsCache = new WeakMap<Geometry, { c: V3; r: number }>();
   private meshes = new WeakMap<Mesh, MeshGpu>();
   private lightBuf: GPUBuffer;
   private white: GPUTexture;
   private whiteView: GPUTextureView;
   private sampler: GPUSampler;
-  private uniData = new Float32Array(12);
-  private scratch = new Float32Array(32);
+  private uniData = new Float32Array(52);
   private lightData = new ArrayBuffer(16 + 8 * 32);
+  private opaque: Mesh[] = [];
+  private blended: Mesh[] = [];
+  private casters: Mesh[] = [];
+  private lights: PointLight[] = [];
+  private prepared = false;
+  /** Meshes skipped by frustum culling in the last frame (for tests and stats). */
+  culled = 0;
+  /** Meshes drawn (opaque + blended) in the last frame. */
+  drawn = 0;
 
   constructor(private device: GPUDevice, readonly scene: Scene) {
     this.lightBuf = device.createBuffer({ size: 16 + 8 * 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshLights' });
-    this.white = device.createTexture({ size: [1, 1], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    this.white = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: this.white }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1]);
     this.whiteView = this.white.createView();
     this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 4 });
   }
 
-  hasContent(): boolean { return this.scene.meshes.some((m) => m.visible); }
+  hasContent(): boolean { return this.scene.roots.length > 0 && this.scene.meshes.some((m) => m.worldVisible); }
 
   private pipelines() {
-    if (this.pDraw && this.pShadow) return;
+    if (this.pDraw) return;
     const d = this.device;
     const layout = (locs: number[]): GPUVertexBufferLayout => ({
       arrayStride: 36,
@@ -174,21 +268,41 @@ export class MeshPass {
         { shaderLocation: 3, offset: 32, format: 'unorm8x4' as GPUVertexFormat },
       ]).filter((a) => locs.includes(a.shaderLocation)),
     });
+    const skinLayout: GPUVertexBufferLayout = {
+      arrayStride: 24,
+      attributes: [{ shaderLocation: 4, offset: 0, format: 'uint16x4' }, { shaderLocation: 5, offset: 8, format: 'float32x4' }],
+    };
     const mod = d.createShaderModule({ label: 'sceneMesh', code: [fluidCommonWgsl, noiseWgsl, pbrWgsl, shadowWgsl, meshWgsl].join('\n') });
     const smod = d.createShaderModule({ label: 'sceneMeshShadow', code: meshShadowWgsl });
-    this.pDraw = d.createRenderPipeline({
-      label: 'sceneMesh', layout: 'auto',
-      vertex: { module: mod, entryPoint: 'vs', buffers: [layout([0, 1, 2, 3])] },
-      fragment: { module: mod, entryPoint: 'fs', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-    });
-    this.pShadow = d.createRenderPipeline({
-      label: 'sceneMeshShadow', layout: 'auto',
-      vertex: { module: smod, entryPoint: 'vs', buffers: [layout([0])] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 3, depthBiasSlopeScale: 2.0 },
-    });
+    const blend: GPUBlendState = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+    const make = (skinned: boolean) => {
+      const vs = skinned ? 'vsSkin' : 'vs';
+      return {
+        draw: d.createRenderPipeline({
+          label: 'sceneMesh' + (skinned ? 'Skin' : ''), layout: 'auto',
+          vertex: { module: mod, entryPoint: vs, buffers: skinned ? [layout([0, 1, 2, 3]), skinLayout] : [layout([0, 1, 2, 3])] },
+          fragment: { module: mod, entryPoint: 'fs', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+        }),
+        blend: d.createRenderPipeline({
+          label: 'sceneMeshBlend' + (skinned ? 'Skin' : ''), layout: 'auto',
+          vertex: { module: mod, entryPoint: vs, buffers: skinned ? [layout([0, 1, 2, 3]), skinLayout] : [layout([0, 1, 2, 3])] },
+          fragment: { module: mod, entryPoint: 'fsBlend', targets: [{ format: 'rgba16float', blend }, { format: 'r32float', writeMask: 0 }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
+        }),
+        shadow: d.createRenderPipeline({
+          label: 'sceneMeshShadow' + (skinned ? 'Skin' : ''), layout: 'auto',
+          vertex: { module: smod, entryPoint: vs, buffers: skinned ? [layout([0]), skinLayout] : [layout([0])] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 3, depthBiasSlopeScale: 2.0 },
+        }),
+      };
+    };
+    const rigid = make(false), skin = make(true);
+    this.pDraw = rigid.draw; this.pBlend = rigid.blend; this.pShadow = rigid.shadow;
+    this.pDrawS = skin.draw; this.pBlendS = skin.blend; this.pShadowS = skin.shadow;
   }
 
   private geo(g: Geometry): GeoGpu {
@@ -200,12 +314,62 @@ export class MeshPass {
       const ib = this.device.createBuffer({ size: Math.max(16, g.indices.byteLength), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, label: 'meshIB' });
       this.device.queue.writeBuffer(ib, 0, g.indices as unknown as GPUAllowSharedBufferSource);
       r = { vb, ib, indexCount: g.indexCount };
+      if (g.isSkinned) {
+        const sd = g.skinBuffer();
+        r.skin = this.device.createBuffer({ size: Math.max(16, sd.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, label: 'meshSkinVB' });
+        this.device.queue.writeBuffer(r.skin, 0, sd);
+      }
       this.geos.set(g, r);
     }
     return r;
   }
 
-  /** Per-mesh GPU state: instance matrices (uploaded when they change) and material uniform. */
+  /** Bounding sphere of a (single) mesh in world space. */
+  private worldSphere(m: Mesh): { c: V3; r: number } {
+    let b = this.boundsCache.get(m.geometry);
+    if (!b) {
+      const { min, max } = m.geometry.bounds();
+      b = { c: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2], r: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 };
+      this.boundsCache.set(m.geometry, b);
+    }
+    const w = m.worldMatrix;
+    const sx = Math.hypot(w[0], w[1], w[2]), sy = Math.hypot(w[4], w[5], w[6]), sz = Math.hypot(w[8], w[9], w[10]);
+    return {
+      c: [w[0] * b.c[0] + w[4] * b.c[1] + w[8] * b.c[2] + w[12], w[1] * b.c[0] + w[5] * b.c[1] + w[9] * b.c[2] + w[13], w[2] * b.c[0] + w[6] * b.c[1] + w[10] * b.c[2] + w[14]],
+      r: b.r * Math.max(sx, sy, sz),
+    };
+  }
+
+  /**
+   * Per-frame setup, called by the renderer before the shadow pass: refresh the scene graph's world matrices and sort the visible meshes
+   * into opaque (frustum culled), blended (sorted far to near) and shadow casters (not culled: an off-screen mesh can shadow the view).
+   */
+  prepare(viewProj: ArrayLike<number>, eye: V3) {
+    this.scene.update();
+    const planes = frustumPlanesOf(viewProj);
+    this.opaque = []; this.blended = []; this.casters = [];
+    this.culled = 0;
+    const dist = new Map<Mesh, number>();
+    for (const m of this.scene.meshes) {
+      if (!m.worldVisible) continue;
+      const transparent = m.material.isTransparent;
+      if (!transparent && m.castShadow) this.casters.push(m);
+      if (m.frustumCulled && !(m instanceof InstancedMesh) && !m.skeleton) {
+        const { c, r } = this.worldSphere(m);
+        let out = false;
+        for (let k = 0; k < 6 && !out; k++) if (planes[k * 4] * c[0] + planes[k * 4 + 1] * c[1] + planes[k * 4 + 2] * c[2] + planes[k * 4 + 3] < -r) out = true;
+        if (out) { this.culled++; continue; }
+      }
+      if (transparent) { this.blended.push(m); dist.set(m, Math.hypot(m.worldMatrix[12] - eye[0], m.worldMatrix[13] - eye[1], m.worldMatrix[14] - eye[2])); }
+      else this.opaque.push(m);
+    }
+    this.blended.sort((a, b) => dist.get(b)! - dist.get(a)!);
+    this.lights = this.scene.lights.filter((l) => l.worldVisible).slice(0, 8);
+    this.drawn = this.opaque.length + this.blended.length;
+    this.prepared = true;
+  }
+
+  /** Per-mesh GPU state: the instance matrices (uploaded when they change) and the material / transform uniform. */
   private state(m: Mesh): MeshGpu {
     const n = m.instanceCount;
     let s = this.meshes.get(m);
@@ -214,89 +378,141 @@ export class MeshPass {
       s = {
         inst: this.device.createBuffer({ size: n * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshInst' }),
         cap: n,
-        uni: s?.uni ?? this.device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
-        last: new Float32Array(0),
+        uni: s?.uni ?? this.device.createBuffer({ size: 208, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
+        last: new Float32Array(0), bg: new Map(), jointCap: 0, joints: s?.joints,
       };
       this.meshes.set(m, s);
     }
     if (m instanceof InstancedMesh) {
-      if (m.dirty || s.last.length === 0 || Number.isNaN(s.last[0])) { this.device.queue.writeBuffer(s.inst, 0, m.matrices as unknown as GPUAllowSharedBufferSource); m.dirty = false; s.last = new Float32Array(1); }
-    } else {
-      const mats = this.scratch;
-      m.writeMatrices(mats, 0);
-      let same = s.last.length === 32;
-      for (let i = 0; same && i < 32; i++) if (mats[i] !== s.last[i]) same = false;
-      if (!same) { this.device.queue.writeBuffer(s.inst, 0, mats); s.last = Float32Array.from(mats); }
+      if (m.dirty || s.last.length === 0) { this.device.queue.writeBuffer(s.inst, 0, m.matrices as unknown as GPUAllowSharedBufferSource); m.dirty = false; s.last = new Float32Array(1); }
+    } else if (s.last.length === 0) {                       // a single mesh: identity instance, uploaded once (its transform is the world matrix in the uniform)
+      const id = new Float32Array(32);
+      id[0] = id[5] = id[10] = id[15] = id[16] = id[21] = id[26] = id[31] = 1;
+      this.device.queue.writeBuffer(s.inst, 0, id);
+      s.last = id;
     }
-    const mt = m.material, c = hexToLinear(mt.color), e = hexToLinear(mt.emissive);
-    const u = this.uniData;
-    u.set([c[0], c[1], c[2], 1, e[0] * mt.emissiveIntensity, e[1] * mt.emissiveIntensity, e[2] * mt.emissiveIntensity, mt.alphaCutoff, mt.roughness, mt.metalness, mt.map ? 1 : 0, m.geometry.colors ? 1 : 0]);
+    if (m.skeleton) {
+      const nj = m.skeleton.joints.length;
+      if (!s.joints || s.jointCap < nj) {
+        s.joints?.destroy();
+        s.joints = this.device.createBuffer({ size: Math.max(64, nj * 64), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshJoints' });
+        s.jointCap = nj;
+      }
+      this.device.queue.writeBuffer(s.joints, 0, m.skeleton.computeMatrices() as unknown as GPUAllowSharedBufferSource);
+    }
+    const u = this.uniData, mt = m.material, c = hexToLinear(mt.color), e = hexToLinear(mt.emissive);
+    u.set(m.worldMatrix, 0);
+    normalMatrixOf(m.worldMatrix, u, 16);
+    u.set([c[0], c[1], c[2], mt.opacity, e[0] * mt.emissiveIntensity, e[1] * mt.emissiveIntensity, e[2] * mt.emissiveIntensity, mt.alphaCutoff,
+      mt.roughness, mt.metalness, mt.map ? 1 : 0, m.geometry.colors ? 1 : 0,
+      mt.normalMap ? 1 : 0, mt.metalnessRoughnessMap ? 1 : 0, mt.emissiveMap ? 1 : 0, mt.aoMap ? 1 : 0,
+      mt.normalScale, 0, 0, 0], 32);
     this.device.queue.writeBuffer(s.uni, 0, u);
     return s;
   }
 
   private uploadLights() {
-    const lights = this.scene.lights.filter((l) => l.visible).slice(0, 8);
     const f = new Float32Array(this.lightData), u = new Uint32Array(this.lightData);
-    u[0] = lights.length;
-    lights.forEach((l, i) => {
-      const c = hexToLinear(l.color), o = 4 + i * 8;
-      f.set([l.position[0], l.position[1], l.position[2], l.range, c[0] * l.intensity, c[1] * l.intensity, c[2] * l.intensity, 0], o);
+    u[0] = this.lights.length;
+    this.lights.forEach((l, i) => {
+      const c = hexToLinear(l.color), o = 4 + i * 8, p = l.getWorldPosition();
+      f.set([p[0], p[1], p[2], l.range, c[0] * l.intensity, c[1] * l.intensity, c[2] * l.intensity, 0], o);
     });
     this.device.queue.writeBuffer(this.lightBuf, 0, this.lightData);
   }
 
-  /** Draw all visible meshes into the open scene pass. */
-  draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap) {
-    const list = this.scene.meshes.filter((m) => m.visible);
+  private bindGroup(s: MeshGpu, m: Mesh, pipe: GPURenderPipeline, camBuf: GPUBuffer): GPUBindGroup {
+    const mt = m.material;
+    const key = [camBuf, s.inst, s.joints, mt.map, mt.normalMap, mt.metalnessRoughnessMap, mt.emissiveMap, mt.aoMap];
+    const cached = s.bg.get(pipe);
+    if (cached && same(cached.key, key)) return cached.group;
+    const view = (t: Texture | null) => (t ? t.view : this.whiteView);
+    // a skinned vertex shader does not read the per-instance matrices, so its (auto) layout has no binding 1
+    const skinned = !!m.skeleton && !!s.joints;
+    const entries: GPUBindGroupEntry[] = [
+        { binding: 0, resource: { buffer: camBuf } },
+        ...(skinned ? [] : [{ binding: 1, resource: { buffer: s.inst } }]),
+        { binding: 2, resource: { buffer: s.uni } },
+        { binding: 3, resource: { buffer: this.lightBuf } },
+        { binding: 4, resource: view(mt.map) },
+        { binding: 5, resource: this.sampler },
+        { binding: 6, resource: view(mt.normalMap) },
+        { binding: 7, resource: view(mt.metalnessRoughnessMap) },
+        { binding: 8, resource: view(mt.emissiveMap) },
+        { binding: 9, resource: view(mt.aoMap) },
+    ];
+    if (skinned) entries.push({ binding: 10, resource: { buffer: s.joints! } });
+    const group = this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
+    s.bg.set(pipe, { key, group });
+    return group;
+  }
+
+  private drawList(pass: GPURenderPassEncoder, list: Mesh[], rigid: GPURenderPipeline, skinned: GPURenderPipeline, camBuf: GPUBuffer, shadows: ShadowMap) {
     if (list.length === 0) return;
-    this.pipelines();
     this.uploadLights();
-    pass.setPipeline(this.pDraw!);
-    pass.setBindGroup(1, shadows.bindGroup(this.pDraw!));
+    let current: GPURenderPipeline | null = null;
     for (const m of list) {
       const s = this.state(m), g = this.geo(m.geometry);
-      const map = m.material.map;
-      if (!s.bg || s.bgCam !== camBuf || s.bgMap !== map || s.bgInst !== s.inst) {
-        s.bg = this.device.createBindGroup({
-          layout: this.pDraw!.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: camBuf } },
-            { binding: 1, resource: { buffer: s.inst } },
-            { binding: 2, resource: { buffer: s.uni } },
-            { binding: 3, resource: { buffer: this.lightBuf } },
-            { binding: 4, resource: map ? map.view : this.whiteView },
-            { binding: 5, resource: this.sampler },
-          ],
-        });
-        s.bgCam = camBuf; s.bgMap = map; s.bgInst = s.inst;
-      }
-      pass.setBindGroup(0, s.bg);
+      const skin = !!m.skeleton && !!g.skin && !!s.joints;
+      const pipe = skin ? skinned : rigid;
+      if (pipe !== current) { pass.setPipeline(pipe); pass.setBindGroup(1, shadows.bindGroup(pipe)); current = pipe; }
+      pass.setBindGroup(0, this.bindGroup(s, m, pipe, camBuf));
       pass.setVertexBuffer(0, g.vb);
+      if (skin) pass.setVertexBuffer(1, g.skin!);
       pass.setIndexBuffer(g.ib, 'uint32');
       pass.drawIndexed(g.indexCount, m.instanceCount);
     }
   }
 
+  /** Draw the opaque meshes into the open scene pass. */
+  draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap) {
+    this.ensurePrepared();
+    this.pipelines();
+    this.drawList(pass, this.opaque, this.pDraw!, this.pDrawS!, camBuf, shadows);
+  }
+
+  /** Draw the transparent meshes (far to near, blended, no depth write). Call after every opaque draw of the scene pass. */
+  drawTransparent(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap) {
+    this.ensurePrepared();
+    this.pipelines();
+    this.drawList(pass, this.blended, this.pBlend!, this.pBlendS!, camBuf, shadows);
+  }
+
   /** Draw all shadow-casting meshes into the sun shadow pass. */
   drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer) {
-    const list = this.scene.meshes.filter((m) => m.visible && m.castShadow);
-    if (list.length === 0) return;
+    this.ensurePrepared();
+    if (this.casters.length === 0) return;
     this.pipelines();
-    pass.setPipeline(this.pShadow!);
-    for (const m of list) {
+    let current: GPURenderPipeline | null = null;
+    for (const m of this.casters) {
       const s = this.state(m), g = this.geo(m.geometry);
-      if (!s.bgShadow || s.bgShadowLight !== lightBuf || s.bgShadowInst !== s.inst) {
-        s.bgShadow = this.device.createBindGroup({
-          layout: this.pShadow!.getBindGroupLayout(0),
-          entries: [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 1, resource: { buffer: s.inst } }],
-        });
-        s.bgShadowLight = lightBuf; s.bgShadowInst = s.inst;
+      const skin = !!m.skeleton && !!g.skin && !!s.joints;
+      const pipe = skin ? this.pShadowS! : this.pShadow!;
+      if (pipe !== current) { pass.setPipeline(pipe); current = pipe; }
+      const key = [lightBuf, s.inst, s.joints, pipe];
+      if (!s.bgShadow || !same(s.bgShadow.key, key)) {
+        // the skinned shadow shader reads only the light and the joint matrices; the rigid one the light, instances and world matrix
+        const entries: GPUBindGroupEntry[] = skin
+          ? [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 3, resource: { buffer: s.joints! } }]
+          : [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 1, resource: { buffer: s.inst } }, { binding: 2, resource: { buffer: s.uni } }];
+        s.bgShadow = { key, group: this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries }) };
       }
-      pass.setBindGroup(0, s.bgShadow);
+      pass.setBindGroup(0, s.bgShadow.group);
       pass.setVertexBuffer(0, g.vb);
+      if (skin) pass.setVertexBuffer(1, g.skin!);
       pass.setIndexBuffer(g.ib, 'uint32');
       pass.drawIndexed(g.indexCount, m.instanceCount);
     }
+  }
+
+  /** If nobody called `prepare` (a custom frame loop), draw everything without culling. */
+  private ensurePrepared() {
+    if (this.prepared) return;
+    this.scene.update();
+    const all = this.scene.meshes.filter((m) => m.worldVisible);
+    this.opaque = all.filter((m) => !m.material.isTransparent);
+    this.blended = all.filter((m) => m.material.isTransparent);
+    this.casters = this.opaque.filter((m) => m.castShadow);
+    this.lights = this.scene.lights.filter((l) => l.worldVisible).slice(0, 8);
   }
 }

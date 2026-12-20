@@ -20,7 +20,7 @@ fn geomSchlick(NdotX: f32, k: f32) -> f32 {
 
 /** Lit colour of a surface point. sunVis = 0..1 shadow visibility, ao = 0..1 ambient occlusion. */
 fn pbrLight(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, metal: f32, sunVis: f32, ao: f32) -> vec3<f32> {
-  let l = normalize(SUN);
+  let l = normalize(cam.sun.xyz);
   let h = normalize(l + v);
   let NdotL = max(dot(n, l), 0.0);
   let NdotV = max(dot(n, v), 0.001);
@@ -33,7 +33,7 @@ fn pbrLight(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, metal: f3
   let F = F0 + (vec3<f32>(1.0) - F0) * pow(1.0 - VdotH, 5.0);
   let spec = distGGX(NdotH, a) * geomSchlick(NdotV, k) * geomSchlick(NdotL, k) * F / max(4.0 * NdotV * NdotL, 0.001);
   let kd = (vec3<f32>(1.0) - F) * (1.0 - metal);
-  let direct = (kd * albedo / PI + spec) * SUN_COLOR * NdotL * sunVis;
+  let direct = (kd * albedo / PI + spec) * SUN_COLOR * cam.sun.w * NdotL * sunVis;
 
   // Ambient: hemisphere diffuse + a rough-blurred sky reflection (Fresnel-weighted), both occluded by ao.
   let refl = reflect(-v, n);

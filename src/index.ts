@@ -32,8 +32,10 @@ export { FOOTMAN_CLIPS, RIFLEMAN_CLIPS, ARCHER_CLIPS, LEGIONARY_CLIPS } from './
 // ---- general rendering: meshes, materials, lights, glTF (new in 0.3, experimental) ---------------------
 export { Geometry, boxGeometry, planeGeometry, sphereGeometry, cylinderGeometry, torusGeometry, geometryFromModel, type GeometryData } from './render/geometry';
 export { Material, Texture, type MaterialOptions } from './render/material';
-export { Mesh, InstancedMesh, PointLight, Scene } from './render/sceneMesh';
+export { Object3D, Group, Mesh, InstancedMesh, PointLight, Scene, Skeleton } from './render/sceneMesh';
+export { AnimationClip, AnimationMixer, AnimationAction, type AnimationTrack } from './render/animation';
 export { loadGLTF, type GltfOptions, type GltfResult } from './render/gltf';
+export { Raycaster, type RayHit } from './render/raycaster';
 
 // ---- procedural modelling ---------------------------------------------------------------------------
 export {

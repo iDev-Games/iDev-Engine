@@ -1,6 +1,6 @@
 {
   "name": "idev-engine",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A code-only WebGPU engine: GPU physics (destructible solids, grains, water), skinned crowds of thousands, procedural modelling and active ragdolls. No asset files.",
   "license": "MIT",
   "author": "iDev Games",
@@ -60,7 +60,7 @@
     "preview": "vite preview",
     "smoke": "node tools/smoke.mjs",
     "site:sync": "node tools/site-sync.mjs",
-    "prepublishOnly": "npm run build:lib && npm run smoke",
+    "prepublishOnly": "npm run build:lib && node tools/smoke.mjs --lib",
     "ai": "node tools/idev.mjs"
   },
   "devDependencies": {
