@@ -1,6 +1,6 @@
 {
   "name": "idev-engine",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The WebGPU game engine for worlds that break, flow and move: GPU physics (destruction, water, sand, armies of a hundred thousand, ragdolls, reshapeable terrain), a full 3D renderer, rigid bodies and a character controller. No asset files, built to be driven by AI coding assistants. TypeScript, MIT.",
   "license": "MIT",
   "author": "iDev Games",

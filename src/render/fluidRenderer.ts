@@ -136,6 +136,9 @@ export class FluidRenderer {
    * Bloom (glow around very bright pixels: the sun on metal, emissive materials, fire). `strength` 0 turns it off; `threshold` is the
    * HDR brightness where glow starts (about 1 = white), `knee` softens the start.
    */
+  /** Re-render the sun shadow map every N frames (default 1; `engine.budget` raises it under load). */
+  shadowInterval = 1;
+  private shadowFrame = 0;
   bloom = { strength: 0.25, threshold: 1.0, knee: 0.6 };
   private blurBGL!: GPUBindGroupLayout;
   private compositeBGL!: GPUBindGroupLayout;
@@ -423,7 +426,7 @@ export class FluidRenderer {
     this.meshPass?.prepare(viewProj, eye);   // scene-graph world matrices, frustum culling, transparent sorting
 
     // 0. Sun shadow map: solid cubes and every crowd draw depth-only from the sun's point of view.
-    {
+    if (this.shadowInterval <= 1 || this.shadowFrame++ % this.shadowInterval === 0) {
       const g = this.world.grid;
       const focus = this.shadowFocus ?? { center: [g[0] / 2, 0, g[2] / 2] as [number, number, number], radius: Math.max(g[0], g[2]) * 0.85 };
       this.shadows.update(focus.center, focus.radius, this.world.solidCount, this.sun.direction);

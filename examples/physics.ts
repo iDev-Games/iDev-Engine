@@ -53,7 +53,16 @@ async function main() {
   const postB = physics.addMesh(post, { mass: 0 });
   const door = new Mesh(boxGeometry(8, 7.4, 0.5), crateMat); door.position = [94.5, 4.2, 60]; scene.add(door);
   const doorB = physics.addMesh(door, { mass: 4, canSleep: false });
-  physics.addJoint(new HingeJoint(postB, doorB, [0.5, 0, 0], [-4, 0, 0], [0, 1, 0], [0, 1, 0]));
+  const hinge = physics.addJoint(new HingeJoint(postB, doorB, [0.5, 0, 0], [-4, 0, 0], [0, 1, 0], [0, 1, 0], [-1.75, 1.75]));   // swings 100 degrees either way
+  void hinge;
+
+  // a motor-driven paddle: a hinge motor spins it at 1.5 rad/s with limited torque, so crates that jam it stall it
+  const axle = new Mesh(cylinderGeometry(0.6, 0.6, 5, 12), ironMat); axle.position = [70, 2.5, 66]; scene.add(axle);
+  const axleB = physics.addMesh(axle, { mass: 0 });
+  const paddle = new Mesh(boxGeometry(14, 1.2, 0.8), crateMat); paddle.position = [70, 2.5, 66]; scene.add(paddle);
+  const paddleB = physics.addMesh(paddle, { mass: 6, canSleep: false });
+  const motorHinge = physics.addJoint(new HingeJoint(paddleB, axleB, [0, 0, 0], [0, 0, 0], [0, 1, 0], [0, 1, 0]));
+  motorHinge.motor = { speed: 1.5, maxTorque: 4000 };
 
   // shoot balls where you click
   engine.camera.onClick = (px, py) => {

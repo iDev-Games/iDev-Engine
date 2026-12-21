@@ -9,3 +9,5 @@ canvas { display: block; width: 100vw; height: 100vh; }
         border: 1px solid #36506b; border-radius: 8px; padding: 8px 12px; text-decoration: none; }
 #back:hover { border-color: #6aa5d6; color: #fff; }
 #err { position: fixed; inset: 0; display: none; place-content: center; padding: 2rem; color: #f88; font: 14px ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+
+body.clean #caption, body.clean #back { display: none; }

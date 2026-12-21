@@ -12,6 +12,8 @@ export interface Voxels {
   inner: { x0: number; x1: number; z0: number; z1: number };
   /** Dimensions of the castle (cells): centre, half footprint L, wall height H, wall thickness t, tower size/height. */
   layout: { cx: number; cz: number; L: number; H: number; t: number; ts: number; towerH: number };
+  /** Water cells (x, y, z triples) for mixed worlds that place their own water instead of flooding the ground (see `damScene`). */
+  water?: number[];
 }
 
 import { voxelizeModel } from '../modeling/voxelize';
@@ -182,5 +184,33 @@ export function modelScene(def: ModelDef, scale: number): Voxels & { barrier: nu
     layout: { cx: 64, cz: 64, L: 20, H: 18, t: 4, ts: 6, towerH: 18 },
     barrier, body: vs.count, wheels: 0, wheelSpecs: [], origin,
     vehicle: { x0: 46, x1: 82, z0: 46, z1: 82, speedDir: [0, 0, 1] },
+  };
+}
+/**
+ * An arch dam holding back a reservoir, with a small village in the valley below: the scene of the `'dam'` mixed world
+ * (`world.mixedScene = 'dam'`). The dam bows upstream (centre nearer the water), is 5 cells thick and 30 high; the reservoir is full to
+ * 26 cells; the village is nine houses (stone block + roof slab) that the flood has to carry off. Fits the default 128 x 64 x 128 domain
+ * (the walls of the domain are the canyon sides). Roughly 20k bonded solid cells, 4k village cells and 200k water cells.
+ */
+export function damScene(grid: [number, number, number]): Voxels {
+  const [gx, gy, gz] = grid;
+  const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+  const seen = new Set<number>();
+  const add = (x: number, y: number, z: number) => { const k = key(x, y, z); if (seen.has(k)) return; seen.add(k); xs.push(x); ys.push(y); zs.push(z); };
+  const midX = (gx - 1) / 2, half = Math.max(1, midX);
+  const front = (x: number) => { const u = (x - midX) / half; return Math.round(gz * 0.47 + 9 * u * u); };
+  const H = Math.min(30, gy - 8), thick = 5, level = Math.min(26, H - 4);
+  for (let x = 0; x < gx; x++) for (let z = front(x); z < front(x) + thick; z++) for (let y = 0; y < H; y++) add(x, y, z);
+  // the village: houses on the valley floor, each a stone block with a wider roof slab
+  const houses: [number, number][] = [[18, 92], [40, 100], [62, 90], [84, 102], [106, 94], [28, 116], [54, 118], [78, 114], [100, 118]];
+  for (const [hx, hz] of houses) {
+    for (let x = hx; x < hx + 7; x++) for (let z = hz; z < hz + 7; z++) for (let y = 0; y < 5; y++) add(x, y, z);
+    for (let x = hx - 1; x < hx + 8; x++) for (let z = hz - 1; z < hz + 8; z++) add(x, 5, z);
+  }
+  const water: number[] = [];
+  for (let y = 0; y < level; y++) for (let x = 1; x < gx - 1; x++) for (let z = 1; z < front(x); z++) water.push(x, y, z);
+  return {
+    x: Int32Array.from(xs), y: Int32Array.from(ys), z: Int32Array.from(zs), count: xs.length, water,
+    inner: { x0: 0, x1: 0, z0: 0, z1: 0 }, layout: { cx: gx / 2, cz: gz / 2, L: gx / 2, H, t: thick, ts: 0, towerH: H },
   };
 }

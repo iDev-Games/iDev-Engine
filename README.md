@@ -2,7 +2,29 @@
 
 > **The WebGPU game engine for worlds that break, flow and move.** Physics that runs on the GPU: castles collapse, water floods, sand piles up, a hundred thousand soldiers march and thousands of ragdolls tumble, while you reshape the terrain under them. A full 3D engine around it, **no asset files**, and documentation written for the AI coding assistants that will use it. `npm i idev-engine`
 
-> **Status: v0.5 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [Honest limits](#honest-limits).
+> **Status: v0.5 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
+
+<p align="center">
+<a href="https://idev-games.github.io/iDev-Engine/app.html?demo=battle"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/castle-readme.gif" width="49%" alt="A castle collapsing under a blast, rubble and soldiers thrown into ragdolls" /></a>
+<a href="https://idev-games.github.io/iDev-Engine/examples/dam.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/dam-readme.gif" width="49%" alt="A dam breaking and flooding a village" /></a>
+</p>
+
+## Try the demos (in your browser, nothing to install)
+
+<table>
+<tr>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/dam.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/dam.png" alt="Break the dam" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/dam.html">Break the dam</a></b><br />Click an arch dam: 200,000 particles of water flood a village.</td>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/terrain.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/terrain.png" alt="Terraform" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/terrain.html">Terraform</a></b><br />Raise hills, dig craters; an army and its ragdolls follow the new ground.</td>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/vehicle.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/vehicle.png" alt="Drive a car" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/vehicle.html">Drive a car</a></b><br />A car made only of rigid bodies and hinge motors.</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/crowd.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/legion.jpg" alt="100,000 soldiers" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/crowd.html">100,000 soldiers</a></b><br />GPU-skinned armies; click to blast them into ragdolls.</td>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/ragdoll.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/ragdoll.jpg" alt="Balancing ragdoll" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/ragdoll.html">Balancing ragdoll</a></b><br />A crash-test dummy that stands, steps and braces.</td>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/physics.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/physics.png" alt="Rigid bodies" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/physics.html">Rigid bodies</a></b><br />Crates, a wrecking ball, a chain, a door, a motor-driven paddle.</td>
+</tr>
+</table>
+
+All demos: https://idev-games.github.io/iDev-Engine/examples.html (needs a WebGPU browser: Chrome, Edge, Safari 26 or Firefox).
 
 ## Why iDev Engine
 
@@ -13,7 +35,7 @@ characters), so a whole game fits in one stack.
 
 ### What it does that a WebGL engine cannot
 
-| | iDev Engine (WebGPU, measured on one dev GPU) | three.js / Babylon.js plus a CPU physics library (typical) |
+| | iDev Engine (WebGPU, measured on an NVIDIA RTX 4070) | three.js / Babylon.js plus a CPU physics library (typical) |
 |---|---|---|
 | Destructible structures | a castle of about 200,000 particles and 1.65 million bonds stands, then collapses after one blast at about 3 ms per frame of physics | hundreds of rigid bodies, or meshes fractured in advance |
 | Water | position-based water, up to about 1 million particles | height fields and shader tricks, or a few thousand particles |
@@ -42,11 +64,11 @@ that touches matter lives in it or reads it:
 
 **How it works, in one frame (all on the GPU):**
 
-1. **Everything is matter.** A castle, a tree or a character model is voxelised into particles on an integer lattice
+1. **Everything is matter.** A castle, a tree or a character model is voxelized into particles on an integer lattice
    (`world.addBody`; `voxelizeModel` turns any procedural model into matter). Each particle has a position, a velocity and a permanent
-   id. What it *is* depends on its bonds: bonded to neighbours (solid), free (rubble, sand) or handled by the fluid solver (water).
+   id. What it *is* depends on its bonds: bonded to neighbors (solid), free (rubble, sand) or handled by the fluid solver (water).
 2. **One sparse grid, rebuilt every frame.** Particles are counted into grid cells, prefix-summed and scattered into sorted order
-   (count, scan, scatter, in parallel), so any particle finds its neighbours in constant time. The grid is a sparse hash of 4x4x4-cell
+   (count, scan, scatter, in parallel), so any particle finds its neighbors in constant time. The grid is a sparse hash of 4x4x4-cell
    regions: only space that holds matter costs anything.
 3. **The solvers read that grid.** Bonds (up to 18 per particle) are springs that yield plastically (crumpling) and snap past a strain
    limit; soft-sphere contacts with Coulomb friction make rubble and sand pile and slide; position-based fluids keep water
@@ -74,20 +96,17 @@ engine can only approximate this at a fraction of the scale. WebGPU ships in Chr
 Chromium-based shell (Electron and friends), so a desktop game gets it everywhere; people choosing WebGL for compatibility are
 usually choosing the technology they know, not the one the browsers are moving to. iDev Engine does not fall back to WebGL, on purpose.
 
-### Built for AI to drive: fast to write, fast to check, fast to iterate
+### Code-first and AI-ready workflow
 
-The engine was developed by an AI coding assistant, for AI coding assistants, and it shows:
+Every model, skeleton, animation, material and sound is generated from TypeScript: no binary asset files and no export pipeline. That
+makes the engine unusually fast to iterate on, for human developers and for AI coding assistants alike:
 
-- **Everything is code.** No binary assets, no export step: one language the assistant can write, diff and regenerate.
-- **It documents itself for machines.** [`llms.txt`](llms.txt) is the map, [`docs/AI_GUIDE.md`](docs/AI_GUIDE.md) is the manual (every
-  feature: how to use it, how to look at it, measured numbers, the mistakes already made), [`docs/MODELS.md`](docs/MODELS.md) is
-  generated from the code, and every API is in the typed `index.ts`.
-- **It can see its own work.** `npm run ai -- shot|eval|bench|inspect` opens any page in a real GPU browser, prints JSON with
-  `errors` and `pageError`, and saves a screenshot the assistant looks at. A model inspector renders contact sheets and checks
-  proportions against references, so an assistant can critique its own character.
-- **It reports its own health.** `engine.status()` is plain data (running, device lost, last GPU errors, sizes), errors name the
-  subsystem, and `npm run smoke` runs every demo and numeric checks in a headless GPU browser (a failing page fails the build).
-- **Fast loop.** Edit code, reload, screenshot, measure: seconds, with no asset pipeline in between.
+- **Self-describing.** [`llms.txt`](llms.txt), [`docs/AI_GUIDE.md`](docs/AI_GUIDE.md) and the generated [`docs/MODELS.md`](docs/MODELS.md)
+  document every subsystem, constraint and measured benchmark, and every API is in the typed `index.ts`.
+- **Headless visual verification.** `npm run ai -- shot` renders any scene in a real GPU browser and returns console and GPU errors as
+  JSON plus a screenshot; `npm run ai -- inspect` renders character contact sheets and proportion reports.
+- **Built-in telemetry.** `engine.status()` exposes frame counts, sizes and GPU errors as plain data, and `npm run smoke` runs every
+  demo and numeric checks in a headless GPU browser (a failing page fails the build).
 
 ### Choose iDev Engine when
 
@@ -99,7 +118,7 @@ from code with its own documentation.
 **What exists today (0.5):** everything above, plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
 metal-rough, emissive and AO maps, transparency, point and spot lights, a movable sun, image-based lighting (environments), shadows, SSAO, bloom, fog, `Raycaster` picking, glTF 2.0 import
 with skinning and animation, first-person and orbit cameras, a player-versus-rubble collider, procedural terrain and models.
-**Not built yet** (being built, in this order): more post-processing (depth of field, TAA, colour grading),
+**Not built yet** (being built, in this order): more post-processing (depth of field, TAA, color grading),
 water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), texture splatting, UI and text, particles. If you need one of
 those today, say so to the user instead of faking it.
 
@@ -206,10 +225,11 @@ More: [`examples/`](examples) (`crowd.ts`, `ragdoll.ts` use only the public API)
 | Area | What you get |
 |---|---|
 | **GPU physics** | `ParticleWorld`: bonded destructible solids (castle, truck), soft-sphere grains, position-based water, mixed flooding; sparse hashed grid, sleeping, rigid chunks |
-| **Crowds** | `Crowd`: GPU-culled, two-LOD, skinned soldiers with per-soldier variation; 100k soldiers + a 100k-voxel castle about 14 ms/frame (dev GPU) |
+| **Crowds** | `Crowd`: GPU-culled, two-LOD, skinned soldiers with per-soldier variation; 100k soldiers + a 100k-voxel castle about 14 ms/frame (RTX 4070) |
 | **Procedural modelling** | `buildModel`: box, cylinder, sphere, cone, wedge, capsule, frustum, arc, lathe + procedural patterns; `voxelizeModel` turns any model into destructible physics |
 | **Ragdolls** | `Ragdoll` (active: muscles, capture-point balance, stepping, bracing) and `crowd.blast()` (thousands of passive GPU ragdolls at once) |
-| **Terrain** | `engine.addTerrain()` / `Terrain`: procedural or heightmap hills, coloured by slope and height, editable (`raise`, `flatten`), queryable (`heightAt`, `normalAt`); crowds, GPU ragdolls, voxel solids, debris, grains and rigid chunks collide with it; walled-box water and vehicles still use a flat floor |
+| **Vehicles** | `new Vehicle(engine.physics!, engine.scene)`: a drivable car (4 wheels on hinge motors, steering, brakes) made of rigid bodies; `car.drive(throttle, steer, brake)` |
+| **Terrain** | `engine.addTerrain()` / `Terrain`: procedural or heightmap hills, colored by slope and height, editable (`raise`, `flatten`), queryable (`heightAt`, `normalAt`); crowds, GPU ragdolls, voxel solids, debris, grains and rigid chunks collide with it; walled-box water and vehicles still use a flat floor |
 | **Rendering** | PBR, sun shadows, SSAO, aerial fog, procedural terrain and masonry, skinned soft meshes that tear; **your own meshes** (`Mesh`, `InstancedMesh`, `Group`, `Material` with texture / normal maps / transparency, point lights, a movable sun, `Raycaster` picking) and **glTF import with skinning, morph targets and animation** (`loadGLTF`, `AnimationMixer`) in the same world |
 | **AI tooling** | headless GPU loop (`npm run ai`), model inspector (contact sheets, proportion checks, reference overlay), generated `docs/MODELS.md` |
 
@@ -238,14 +258,14 @@ subsystem, with the measurements and the mistakes already made.
 ## Not built yet
 
 - Draco and KTX2 / Basis compressed glTF (meshopt-compressed files from `gltfpack -cc` load fine).
-- Depth of field, TAA and colour grading (bloom, FXAA, SSAO and tone mapping exist); mesh level of detail.
+- Depth of field, TAA and color grading (bloom, FXAA, SSAO and tone mapping exist); mesh level of detail.
 - Convex-hull and triangle-mesh colliders for the rigid-body world (boxes, spheres, capsules, compounds and terrain exist).
 - A stable API: it is a preview until 1.0 (the main entry point is the supported surface; `idev-engine/advanced` has no promise).
 - Crowd ragdolls (GPU, thousands at once) are **passive**: they fall and lie down but do not balance or get up. The **active** balancing ragdoll is a CPU solver for one hero character.
-- Performance numbers come from **one development GPU** (headless, +-10% run to run). URL tuning knobs (`?ts=`, `?sub=`...) work only on the demo pages, never in the library.
+- Performance numbers come from **one GPU, an NVIDIA GeForce RTX 4070** (headless, +-10% run to run). URL tuning knobs (`?ts=`, `?sub=`...) work only on the demo pages, never in the library.
 
 **Browsers:** any browser or shell with WebGPU (Chrome, Edge, Safari 26, Firefox, Electron). Firefox compiles shaders with a different compiler (Naga); every engine shader is checked against it (`node tools/naga-check.mjs`) but day-to-day testing is in Chrome and Edge, so please report Firefox problems as issues.
 
-## Licence
+## License
 
 MIT, see [LICENSE](LICENSE). Issues and ideas: https://github.com/iDev-Games/iDev-Engine/issues

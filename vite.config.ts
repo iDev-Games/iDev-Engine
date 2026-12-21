@@ -27,6 +27,8 @@ export default defineConfig({
         tower: resolve(__dirname, 'examples/tower.html'),
         scene: resolve(__dirname, 'examples/scene.html'),
         terrain: resolve(__dirname, 'examples/terrain.html'),
+        vehicle: resolve(__dirname, 'examples/vehicle.html'),
+        dam: resolve(__dirname, 'examples/dam.html'),
         physics: resolve(__dirname, 'examples/physics.html'),
       },
     },

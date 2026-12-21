@@ -80,6 +80,9 @@ export class Crowd {
   /** Soldiers nearer than this use the detailed mesh; farther than `maxDistance` they are not drawn at all. */
   lodDistance = 75;
   maxDistance = 1200;
+  /** Re-pose the skeletons every N frames (default 1; `engine.budget` raises it under load, animation then lags a frame). */
+  poseEvery = 1;
+  private poseFrame = 0;
   /** Extra frustum margin so soldiers just off-screen still cast shadows into view. */
   cullMargin = 30;
   /** Soldiers killed by flying debris or by losing the masonry under their feet become GPU ragdolls (needs the human skeleton). */
@@ -301,6 +304,7 @@ export class Crowd {
   /** Evaluate every soldier's skeleton from the clip tables. Call once per frame before drawing. */
   pose(encoder: GPUCommandEncoder) {
     if (this.count === 0) return;
+    if (this.poseEvery > 1 && this.poseFrame++ % this.poseEvery !== 0) { this.ragdolls?.emit(encoder); return; }
     const pass = encoder.beginComputePass({ label: 'crowdPose' });
     pass.setPipeline(this.pPose);
     pass.setBindGroup(0, this.bgPose);

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1
+
+- **Fix: vehicle wheels no longer splay at odd angles.** Suspension arms and knuckles are heavier, vehicle hinges pull their axes into line harder (`HingeJoint.alignBeta`), and a vehicle raises the solver to 16 iterations. Camber stays under 4 degrees in a slalom (was up to 25).
+- Docs: demos first in the README; "Built for AI" reworded as code-first and AI-ready; the GPU used for measurements named (RTX 4070); American spelling throughout the README.
+- **Vehicle suspension.** Wheels hang from sprung trailing arms (new `HingeJoint.spring` torsion spring, a soft constraint) with bump stops; `suspension: false` keeps rigid axles. The steering knuckle was also made heavier and given hard limits so wheels no longer splay when turning, and steering lock shrinks with speed.
+- **Demo: the dam break** (`examples/dam.ts`): an arch dam holds back 200,000 water particles above a village; click to blast it and the flood pours through. New `world.mixedScene = 'dam'`. Fix: `Engine` now renders the water surface for `'water'` and `'mixed'` worlds (it only drew solids before).
+- **Adaptive quality: `engine.budget`.** Steps resolution, far crowd detail, animation and shadow update rate, water substeps and bloom down when frames run long and back up when there is room; new `engine.renderScale`, `Crowd.poseEvery`, `renderer.shadowInterval`. Measured: helps render- and crowd-bound scenes, little in simulation-bound ones (see the AI guide).
+- **Physics: `Vehicle`.** A drivable car built from ordinary rigid bodies: chassis, four sphere wheels on hinge motors, steering knuckles, brakes. `new Vehicle(engine.physics!, engine.scene, { position })`, `car.drive(throttle, steer, brake)`, `car.speed`. New `examples/vehicle.ts` (terrain, a ramp, a wall of crates, chase camera).
+- **Physics: hinge limits and motors.** `HingeJoint.limits = [min, max]` (radians) stops a door or flap; `hinge.motor = { speed, maxTorque }` drives a wheel, paddle or servo and stalls when the load exceeds the torque; `hinge.angle` reads the unwrapped angle. `examples/physics.ts` has a limited door and a motor-driven paddle.
+
 ## 0.5.0
 
 **Highlights:** a much more general engine. Heightfield **terrain** you can reshape live (crowds, ragdolls, voxels and rigid bodies collide with it), **rigid-body physics** for ordinary objects (boxes, spheres, capsules, compound shapes, joints, a character controller, terrain ground), **image-based lighting**, bloom, **point and spot light shadows**, **morph targets**, **meshopt-compressed glTF**, jump and crouch in first person, engine lifecycle (`dispose`, `status`, device loss), self-describing docs, and fixes for a **swapped sun / studio uniform (0.4.0 lit every scene wrongly)**, terrain banding from SSAO, Firefox / Naga shader compilation and several GPU readback leaks. Upgrade from 0.4.0 if you use `renderer.sun`. API changes: none that break 0.4 code except the `FpsController` constructor taking an optional 4th argument (additive).

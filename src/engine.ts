@@ -5,6 +5,7 @@ import { OrbitCamera } from './render/camera';
 import { Crowd } from './crowd/crowd';
 import { UNITS, type UnitSpec } from './modeling/registry';
 import { GpuTimer } from './core/timer';
+import { Budget, type BudgetStatus } from './core/budget';
 import { MeshPass, Scene } from './render/sceneMesh';
 import { Raycaster, type RayHit } from './render/raycaster';
 import { Terrain, type TerrainOptions } from './render/terrain';
@@ -38,6 +39,10 @@ export interface EngineStatus {
   scene: { meshes: number; lights: number };
   crowds: { count: number; capacity: number }[];
   world: { material: string; particles: number; capacity: number; grid: [number, number, number] };
+  /** Adaptive quality controller (see `engine.budget`). */
+  budget: BudgetStatus;
+  /** Canvas resolution multiplier currently applied (1 = full). */
+  renderScale: number;
   adapter: string;
 }
 
@@ -65,6 +70,10 @@ export class Engine {
   physics: PhysicsWorld | null = null;
   /** The terrain made by `addTerrain`, if any. */
   terrain: Terrain | null = null;
+  /** Adaptive quality: `engine.budget.enable({ targetFps: 60 })` turns detail down when frames run long and back up when there is room. @experimental */
+  readonly budget: Budget = new Budget(this);
+  /** Canvas resolution multiplier (default 1; `engine.budget` changes it; 0.5 = a quarter of the pixels). */
+  renderScale = 1;
   /** Simulation time in seconds. */
   time = 0;
   paused = false;
@@ -272,6 +281,8 @@ export class Engine {
       scene: { meshes: this.scene.meshes.length, lights: this.scene.lights.length },
       crowds: this.crowds.map((c) => ({ count: c.count, capacity: c.capacity })),
       world: { material: this.world.settings.material, particles: this.world.count, capacity: this.world.capacity, grid: [...this.world.grid] as [number, number, number] },
+      budget: this.budget.status(),
+      renderScale: this.renderScale,
       adapter: this.adapterInfo,
     };
   }
@@ -279,9 +290,10 @@ export class Engine {
   private frame = (now: number) => {
     if (!this.running || this.disposed) return;
     this.frames++;
+    this.budget.update((now - this.last) / 1000, this.time);
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * this.renderScale;
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
@@ -302,7 +314,7 @@ export class Engine {
     for (const c of this.crowds) c.pose(encoder);
     for (const m of this.mixers) m.update(dt);
     for (const l of this.listeners) l(dt, this.time);
-    this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: false, solids: true });
+    this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.world.settings.material !== 'water' });
     this.timer.encodeResolve(encoder);
     this.device.queue.submit([encoder.finish()]);
     void this.timer.afterSubmit();

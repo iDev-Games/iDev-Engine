@@ -113,8 +113,8 @@
 
     <h3 class="how">How it works, in one frame (all on the GPU)</h3>
     <ol class="steps">
-      <li><b>Everything is matter.</b> A castle, a tree or a character model is voxelised into particles on an integer lattice (<code>world.addBody</code>; <code>voxelizeModel</code> turns any procedural model into matter). Each particle has a position, a velocity and a permanent id. What it <i>is</i> depends on its bonds: bonded to neighbours (solid), free (rubble, sand) or handled by the fluid solver (water).</li>
-      <li><b>One sparse grid, rebuilt every frame.</b> Particles are counted into grid cells, prefix-summed and scattered into sorted order, all in parallel, so any particle finds its neighbours in constant time. The grid is a sparse hash of 4x4x4-cell regions: only space that holds matter costs anything, so the world has no size limit.</li>
+      <li><b>Everything is matter.</b> A castle, a tree or a character model is voxelized into particles on an integer lattice (<code>world.addBody</code>; <code>voxelizeModel</code> turns any procedural model into matter). Each particle has a position, a velocity and a permanent id. What it <i>is</i> depends on its bonds: bonded to neighbors (solid), free (rubble, sand) or handled by the fluid solver (water).</li>
+      <li><b>One sparse grid, rebuilt every frame.</b> Particles are counted into grid cells, prefix-summed and scattered into sorted order, all in parallel, so any particle finds its neighbors in constant time. The grid is a sparse hash of 4x4x4-cell regions: only space that holds matter costs anything, so the world has no size limit.</li>
       <li><b>The solvers read that grid.</b> Bonds (up to 18 per particle) are springs that yield plastically, so vehicles crumple, and snap past a strain limit. Soft-sphere contacts with Coulomb friction make rubble and sand pile and slide. Position-based fluids keep water incompressible. A ball, a boat or the terrain pushes whatever it touches.</li>
       <li><b>Breaking changes a state, not the system.</b> A snapped bond just means two particles are no longer joined, so the piece falls as rubble. Clusters that detach and settle are promoted to rigid chunks, simulated on the GPU, so a toppled wall tumbles as one body. Bonded particles that stop moving fall asleep, so a standing castle costs almost nothing until it is hit.</li>
       <li><b>Everyone else uses the same grid.</b> The crowd kernel looks up fast debris beside each soldier (hit test) and masonry under their feet (support test). An explosion severs bonds in a radius and the same blast point throws ragdolls. Picking marches a ray through the grid, the player collider maps nearby solids, and terrain and rigid bodies give everything ground to rest on.</li>
@@ -126,7 +126,7 @@
           <li><b>Emergence instead of scripting.</b> A tower falls because its bonds were cut, not because an animation played, so every blast is different.</li>
           <li><b>Scale.</b> About 200,000 particles and 1.65 million bonds in one castle at roughly 3 ms of physics per frame; 1 million water particles; 5 million grains.</li>
           <li><b>One call for everything.</b> One blast point affects the walls, the soldiers, the ragdolls and the rubble together, with no glue code between systems.</li>
-          <li><b>Any model can be matter.</b> Procedural models voxelise straight into destructible or crumpling bodies.</li>
+          <li><b>Any model can be matter.</b> Procedural models voxelize straight into destructible or crumpling bodies.</li>
         </ul>
       </div>
       <div>
@@ -149,8 +149,8 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
 <section>
   <div class="wrap two">
     <div>
-      <h2>Built for AI to drive</h2>
-      <p class="sub" style="margin-bottom:14px">Developed by an AI coding assistant, for AI coding assistants. Everything an assistant needs to be effective is in the package.</p>
+      <h2>Code-first and AI-ready</h2>
+      <p class="sub" style="margin-bottom:14px">Everything is generated from code, so it is fast to iterate on for human developers and AI coding assistants alike.</p>
       <ul class="tick">
         <li><b>Everything is code.</b> No binary assets, no export step: one language to write, diff and regenerate.</li>
         <li><b>Self-describing.</b> <a href="llms.txt">llms.txt</a> is the map, <a href="docs/AI_GUIDE.md">AI_GUIDE.md</a> the manual with measured numbers and known mistakes, <a href="docs/MODELS.md">MODELS.md</a> is generated from the code.</li>
@@ -281,7 +281,7 @@ dummy.shove(1, [0.4, 0.1, 1], 150);</code></pre>
       </ul>
     </div>
     <div>
-      <h2>Requirements and licence</h2>
+      <h2>Requirements and license</h2>
       <ul class="tick">
         <li>A browser with WebGPU and a GPU that supports it. It has only been tested on one development machine, so performance on other hardware is unmeasured.</li>
         <li>TypeScript 5+ and Vite or any ES-module bundler; the package has no runtime dependencies.</li>
@@ -294,7 +294,7 @@ dummy.shove(1, [0.4, 0.1, 1], 150);</code></pre>
 
 <footer>
   <div class="wrap">
-    <div><b>iDev Engine</b> - MIT licence. Made by iDev Games.</div>
+    <div><b>iDev Engine</b> - MIT license. Made by iDev Games.</div>
     <div><a href="https://github.com/iDev-Games/iDev-Engine">GitHub</a> &nbsp; <a href="examples.html">Examples</a> &nbsp; <a href="docs.html">Docs</a> &nbsp; <a href="docs/AI_GUIDE.md">AI guide</a> &nbsp; <a href="llms.txt">llms.txt</a></div>
   </div>
 </footer>

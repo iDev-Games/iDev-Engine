@@ -10,3 +10,7 @@ public/docs/
 public/llms.txt
 
 tools/naga-check/target/
+
+# full-size recordings: keep out of git (README uses the *-readme.gif copies)
+public/img/castle.gif
+public/img/dam.gif

@@ -20,7 +20,7 @@ import pbfLambdaWgsl from '../shaders/pbf_lambda.wgsl?raw';
 import pbfDeltaWgsl from '../shaders/pbf_delta.wgsl?raw';
 import pbfFinalWgsl from '../shaders/pbf_final.wgsl?raw';
 import boatWgsl from '../shaders/boat.wgsl?raw';
-import { castle, crashScene, modelScene, type WheelSpec } from './structures';
+import { castle, crashScene, damScene, modelScene, type WheelSpec } from './structures';
 import { UNITS } from '../modeling/registry';
 import explodeWgsl from '../shaders/explode.wgsl?raw';
 import pickWgsl from '../shaders/pick.wgsl?raw';
@@ -590,6 +590,9 @@ export class ParticleWorld {
   /** Number of solid particles in the current mixed world (ids below this are solid, the rest water). */
   private nSolidMixed = 0;
 
+  /** Which scene a `'mixed'` world builds on `reset()`: the walled castle in a pool of water (default) or an arch dam with a village below (`'dam'`, see `damScene`). */
+  mixedScene: 'castle' | 'dam' = 'castle';
+
   /** A castle with a dry courtyard, standing in a pool of water (total ~n particles). */
   private resetMixed(n: number) {
     this.resetSolid(n, true);
@@ -610,7 +613,7 @@ export class ParticleWorld {
     const dropUnit = UNITS.find((u) => u.id === (params.get('unit') ?? 'legionary')) ?? UNITS[0];
     const crashVox = isDrop ? modelScene(dropUnit.model, Number(params.get('scale')) || 4) : isCrash ? crashScene(params.get('hand') === '1') : null;
     this.dropInfo = isDrop && crashVox && 'origin' in crashVox ? { def: dropUnit.model, scale: Number(params.get('scale')) || 4, origin: (crashVox as { origin: [number, number, number] }).origin } : null;
-    const vox = crashVox ?? castle(withWater ? Math.round(n * 0.55) : n, this.grid, Math.min(this.capacity, BOND_MAX_PARTICLES));
+    const vox = crashVox ?? (withWater && this.mixedScene === 'dam' ? damScene(this.grid) : null) ?? castle(withWater ? Math.round(n * 0.55) : n, this.grid, Math.min(this.capacity, BOND_MAX_PARTICLES));
     const count = vox.count; // solid particles
     this.plasticYield = isCrash ? Number(params.get('yield')) || 0.04 : 0;
     this.vehicleStart = crashVox ? crashVox.barrier : 0;
@@ -649,8 +652,11 @@ export class ParticleWorld {
     for (let i = 0; i < count; i++) index.set((vox.x[i] * 256 + vox.y[i]) * 256 + vox.z[i], i);
 
     // Water: whole lattice layers from the floor up, skipping the castle and its courtyard.
-    const water: number[] = [];
-    if (withWater) {
+    let water: number[] = [];
+    if (withWater && vox.water) {
+      water = vox.water.length / 3 > this.capacity - count ? vox.water.slice(0, (this.capacity - count) * 3) : vox.water;
+      total = count + water.length / 3;
+    } else if (withWater) {
       const want = Math.min(n, this.capacity) - count;
       const [gx, , gz] = this.grid;
       const inn = vox.inner;

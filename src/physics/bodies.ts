@@ -1031,10 +1031,52 @@ export class BallJoint extends Joint {
   solve(h: number) { pointConstraint(this.a, this.B, this.anchorA, this.anchorB, h, 0.2); }
 }
 
-/** A door hinge: a shared point plus the two local axes kept parallel (rotation only about that axis). */
+/**
+ * A door hinge: a shared point plus the two local axes kept parallel (rotation only about that axis).
+ * `limits` = [min, max] radians of rotation from the pose the joint was made in (positive = A turning right-handed about axis A relative to B); `motor` drives
+ * the relative spin to `speed` rad/s using at most `maxTorque` (a wheel, a door closer, a servo). `angle` is the current unwrapped angle.
+ */
 export class HingeJoint extends Joint {
-  constructor(a: RigidBody, b: RigidBody | null, public anchorA: V3, public anchorB: V3, public axisA: V3, public axisB: V3, public limits: [number, number] | null = null) { super(a, b); }
-  prepare() {}
+  /** Current hinge angle in radians (rotation of body A relative to B about axis A, so a door on a world hinge turns positive when it swings right-handed; 0 at the pose the joint was made in; keeps counting past one full turn). */
+  angle = 0;
+  /** Drive the hinge: `speed` in rad/s, at most `maxTorque` (mass x cells^2 / s^2). Set to null to free it. */
+  motor: { speed: number; maxTorque: number } | null = null;
+  /** A torsion spring pulling `angle` back to `target` (default 0): torque = stiffness x error + damping x rate. Soft constraint, stable at any stiffness. A suspension arm is a hinge with this and `limits`. */
+  spring: { stiffness: number; damping: number; target?: number } | null = null;
+  private accSpring = 0;
+  /** How hard the solver pulls the two hinge axes back into line each step (0..1, default 0.2; vehicles use more). */
+  alignBeta = 0.2;
+  private refA: V3 = [1, 0, 0];
+  private refB: V3 = [1, 0, 0];
+  private last = 0;
+  constructor(a: RigidBody, b: RigidBody | null, public anchorA: V3, public anchorB: V3, public axisA: V3, public axisB: V3, public limits: [number, number] | null = null) {
+    super(a, b);
+    const A = a, B = this.B;
+    const wa = norm(qrotv(A.quaternion, axisA));
+    const ref: V3 = Math.abs(wa[0]) > 0.7 ? [0, 1, 0] : [1, 0, 0];
+    const u = norm(cross(wa, ref));                                    // world reference direction perpendicular to the axis
+    const inv = (q: Q): Q => [-q[0], -q[1], -q[2], q[3]];
+    this.refA = qrotv(inv(A.quaternion), u);
+    this.refB = qrotv(inv(B.quaternion), u);
+  }
+  private measure(): number {
+    const A = this.a, B = this.B;
+    const wa = norm(qrotv(A.quaternion, this.axisA));
+    const ra = qrotv(A.quaternion, this.refA), rb = qrotv(B.quaternion, this.refB);
+    const raise = (v: V3): V3 => { const d = dot(v, wa); return norm([v[0] - wa[0] * d, v[1] - wa[1] * d, v[2] - wa[2] * d]); };
+    const x = raise(ra), y = raise(rb);
+    return Math.atan2(dot(cross(y, x), wa), dot(x, y));      // rotation of A relative to B
+  }
+  prepare() {
+    const m = this.measure();
+    let d = m - this.last;                                             // unwrap across +-pi
+    if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
+    this.angle += d; this.last = m;
+    this.accLimit = 0; this.accMotor = 0; this.accSpring = 0;
+    if (this.motor && this.motor.maxTorque > 0) { this.a.wake(); this.b?.wake(); }
+  }
+  private accLimit = 0;
+  private accMotor = 0;
   solve(h: number) {
     const A = this.a, B = this.B;
     pointConstraint(A, B, this.anchorA, this.anchorB, h, 0.2);
@@ -1042,8 +1084,38 @@ export class HingeJoint extends Joint {
     const e = cross(wa, wb);                                           // misalignment of the axes
     const ref = Math.abs(wa[0]) > 0.7 ? [0, 1, 0] as V3 : [1, 0, 0] as V3;
     const u = norm(cross(wa, ref)), v = cross(wa, u);
-    angularRow(A, B, u, dot(e, u), h, 0.2);
-    angularRow(A, B, v, dot(e, v), h, 0.2);
+    angularRow(A, B, u, dot(e, u), h, this.alignBeta);
+    angularRow(A, B, v, dot(e, v), h, this.alignBeta);
+    const ia = A.invIw(wa), ib = B.invIw(wa), kk = dot(wa, ia) + dot(wa, ib);
+    if (kk < 1e-12) return;
+    const apply = (j: number) => {
+      if (A.invMass > 0) A.angularVelocity = add(A.angularVelocity, mul(ia, j));
+      if (B.invMass > 0) B.angularVelocity = sub(B.angularVelocity, mul(ib, j));
+    };
+    const rel = () => dot(sub(A.angularVelocity, B.angularVelocity), wa);   // angle rate: A spinning relative to B
+    if (this.spring) {
+      const { stiffness: k, damping: d } = this.spring;
+      const C = this.angle - (this.spring.target ?? 0);
+      const gamma = 1 / (h * (d + h * k)), bias = C * h * k * gamma;
+      const j = -(rel() + bias + gamma * this.accSpring) / (kk + gamma);
+      this.accSpring += j; apply(j);
+    }
+    if (this.motor && this.motor.maxTorque > 0) {
+      const max = this.motor.maxTorque * h;
+      const j = (this.motor.speed - rel()) / kk;
+      const acc = Math.max(-max, Math.min(max, this.accMotor + j));
+      apply(acc - this.accMotor); this.accMotor = acc;
+    }
+    if (this.limits) {
+      const [lo, hi] = this.limits;
+      const C = this.angle >= hi ? hi - this.angle : this.angle <= lo ? this.angle - lo : 1;   // < 0 = past a limit
+      if (C < 0) {
+        const lower = this.angle <= lo;
+        const j = (-rel() * (lower ? 1 : -1) - 0.2 / h * C) / kk * (lower ? 1 : -1);
+        const acc = lower ? Math.max(0, this.accLimit + j) : Math.min(0, this.accLimit + j);
+        apply(acc - this.accLimit); this.accLimit = acc;
+      }
+    }
   }
 }
 
