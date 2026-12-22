@@ -12,6 +12,7 @@ import type { Crowd } from '../crowd/crowd';
 import particlesWgsl from '../shaders/fluid_particles.wgsl?raw';
 import blurWgsl from '../shaders/fluid_blur.wgsl?raw';
 import compositeWgsl from '../shaders/fluid_composite.wgsl?raw';
+import taaWgsl from '../shaders/taa.wgsl?raw';
 import type { Environment } from './environment';
 import bloomWgsl from '../shaders/bloom.wgsl?raw';
 import type { OrbitCamera } from './camera';
@@ -54,6 +55,10 @@ interface Targets {
   zbuf: GPUTexture;
   bgBlur: GPUBindGroup[]; // H raw->A, V A->B, H B->A
   bgComposite: GPUBindGroup;
+  /** Temporal anti-aliasing: two history images, the resolve bind group that reads history k and the composite that reads the result. */
+  taaTex: GPUTexture[];
+  bgTaa: GPUBindGroup[];
+  bgCompositeTaa: GPUBindGroup[];
   /** Bloom pyramid: level 0 is half resolution, each next level half again. */
   bloom: GPUTexture[];
   bgBloom: GPUBindGroup[];   // [0] sceneColor, [i] bloom[i-1] (used as the source of downsample i and upsample i-1)
@@ -96,7 +101,7 @@ export class FluidRenderer {
   private bgShadowSolid!: GPUBindGroup;
 
   private camBuf: GPUBuffer;
-  private camData = new Float32Array(72);
+  private camData = new Float32Array(76);
   /** 0 = normal world, 1 = studio (neutral ground, flat backdrop), 2 = key (flat backdrop only, for silhouettes). Used by the model inspector. */
   studio: { mode: 0 | 1 | 2; color: [number, number, number] } = { mode: 0, color: [0.2, 0.2, 0.22] };
   /**
@@ -127,6 +132,12 @@ export class FluidRenderer {
   matchSunToEnvironment() { if (this.env) this.sun.direction = this.env.sunDirection(); }
   set environment(e: Environment | null) { this.env = e; this.shadows.setEnvironment(e); }
   private pBloomPre!: GPURenderPipeline;
+  private pTaa!: GPURenderPipeline;
+  private taaU!: GPUBuffer;
+  private taaIdx = 0;
+  private taaValid = false;
+  private taaFrame = 0;
+  private prevVP: Float32Array | null = null;
   private pBloomDown!: GPURenderPipeline;
   private pBloomUp!: GPURenderPipeline;
   private bloomBGL!: GPUBindGroupLayout;
@@ -140,6 +151,20 @@ export class FluidRenderer {
   shadowInterval = 1;
   private shadowFrame = 0;
   bloom = { strength: 0.25, threshold: 1.0, knee: 0.6 };
+  /**
+   * Temporal anti-aliasing (default false): the camera jitters by a sub-pixel amount each frame and the frames are blended with the
+   * reprojected history (clamped to the neighbourhood, so moving crowds and debris ghost little). Smooths foliage, wires and crowds far
+   * beyond FXAA. Works on the opaque scene only: it switches itself off in frames that draw the water surface (the jitter would make
+   * the water shimmer). Static pictures converge in about 16 frames. @experimental
+   */
+  taa = false;
+  private taaUsed = false;
+  /**
+   * Depth of field (default off, `null`): the scene blurs away from the `focus` distance (cells from the camera). `aperture` is the
+   * largest blur radius in pixels (default 10), `range` the half-width of the sharp zone around the focus in cells (default 4).
+   * Applies to the opaque scene (terrain, crowds, meshes, solids); the water surface itself stays sharp. @experimental
+   */
+  dof: { focus: number; aperture?: number; range?: number } | null = null;
   private blurBGL!: GPUBindGroupLayout;
   private compositeBGL!: GPUBindGroupLayout;
   private bgSceneCam!: GPUBindGroup;
@@ -237,6 +262,9 @@ export class FluidRenderer {
       },
       primitive: { topology: 'triangle-list' },
     });
+    const taaMod = d.createShaderModule({ label: 'taa', code: commonWgsl + taaWgsl });
+    this.pTaa = d.createRenderPipeline({ label: 'taa', layout: 'auto', vertex: { module: taaMod, entryPoint: 'vs_full' }, fragment: { module: taaMod, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] }, primitive: { topology: 'triangle-list' } });
+    this.taaU = d.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'taaU' });
     this.pBloomPre = bloomPipe('bloomPre', 'fsPre', false);
     this.pBloomDown = bloomPipe('bloomDown', 'fsDown', false);
     this.pBloomUp = bloomPipe('bloomUp', 'fsUp', true);
@@ -315,7 +343,8 @@ export class FluidRenderer {
     if (this.t && this.t.w === w && this.t.h === h) return this.t;
     if (this.t) {
       const o = this.t;
-      [o.depthRaw, o.blurA, o.blurB, o.thick, o.sceneColor, o.sceneDepth, o.zbuf, ...o.bloom].forEach((x) => x.destroy());
+      [o.depthRaw, o.blurA, o.blurB, o.thick, o.sceneColor, o.sceneDepth, o.zbuf, ...o.bloom, ...o.taaTex].forEach((x) => x.destroy());
+      this.taaValid = false;
     }
     const d = this.device;
     const RT = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
@@ -364,7 +393,25 @@ export class FluidRenderer {
         { binding: 6, resource: this.bloomSamp },
       ],
     });
-    this.t = { w, h, depthRaw, blurA, blurB, thick, sceneColor, sceneDepth, zbuf, bgBlur, bgComposite, bloom, bgBloom };
+    // temporal anti-aliasing: two history images; bgTaa[k] resolves (current, history k) into image 1-k, bgCompositeTaa[k] shows image k
+    const taaTex = [0, 1].map(() => d.createTexture({ size: [w, h], format: 'rgba16float', usage: RT, label: 'taaHistory' }));
+    const bgTaa = [0, 1].map((k) => d.createBindGroup({
+      layout: this.pTaa.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.camBuf } }, { binding: 1, resource: { buffer: this.taaU } },
+        { binding: 2, resource: sceneColor.createView() }, { binding: 3, resource: taaTex[k].createView() },
+        { binding: 4, resource: sceneDepth.createView() }, { binding: 5, resource: this.bloomSamp },
+      ],
+    }));
+    const bgCompositeTaa = [0, 1].map((k) => d.createBindGroup({
+      layout: this.compositeBGL,
+      entries: [
+        { binding: 0, resource: { buffer: this.camBuf } }, { binding: 1, resource: blurB.createView() }, { binding: 2, resource: thick.createView() },
+        { binding: 3, resource: taaTex[k].createView() }, { binding: 4, resource: sceneDepth.createView() },
+        { binding: 5, resource: bloom[0].createView() }, { binding: 6, resource: this.bloomSamp },
+      ],
+    }));
+    this.t = { w, h, depthRaw, blurA, blurB, thick, sceneColor, sceneDepth, zbuf, bgBlur, bgComposite, taaTex, bgTaa, bgCompositeTaa, bloom, bgBloom };
     return this.t;
   }
 
@@ -389,7 +436,15 @@ export class FluidRenderer {
     // Mean chord of a unit-density sphere field: thickness = sum(chords) / (4/3 pi R^3).
     const thickScale = 1 / ((4 / 3) * Math.PI * s.radius ** 3);
     const c = this.camData;
-    c.set(viewProj, 0);
+    const useTaa = this.taa && !mode.water;
+    this.taaUsed = useTaa;
+    if (useTaa) {                                                            // sub-pixel jitter (Halton 2, 3) so successive frames sample different positions
+      const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+      const k = (this.taaFrame++ % 16) + 1, jx = (halton(k, 2) - 0.5) * 2 / w, jy = (halton(k, 3) - 0.5) * 2 / h;
+      const vj = Float32Array.from(viewProj);
+      for (let col = 0; col < 4; col++) { vj[col * 4] += jx * vj[col * 4 + 3]; vj[col * 4 + 1] += jy * vj[col * 4 + 3]; }
+      c.set(vj, 0);
+    } else c.set(viewProj, 0);
     c.set([...right, 0], 16);
     c.set([...up, 0], 20);
     c.set([...forward, 0], 24);
@@ -407,6 +462,7 @@ export class FluidRenderer {
     c.set([this.world.wheelStart, this.softMeshes.length > 0 && !this.showNodes ? 1 : 0, this.cockpit ? 1 : 0, this.hideBondedNodes && !this.showNodes ? 1 : 0], 60);   // veh: first tyre id, hide vehicle nodes, cockpit   // ids below this are drawn as solids, the rest as water
     c.set([...this.sun.direction, this.sun.intensity], 64);                 // Cam.sun precedes Cam.studio in fluid_common.wgsl
     c.set([this.studio.mode, ...this.studio.color], 68);
+    c.set(this.dof && this.dof.focus > 0 ? [this.dof.focus, this.dof.aperture ?? 10, this.dof.range ?? 4, 0] : [0, 0, 0, 0], 72);
     this.device.queue.writeBuffer(this.camBuf, 0, c);
 
     const focal = h / 2 / tanHalf;
@@ -539,6 +595,19 @@ export class FluidRenderer {
       pass.end();
     }
 
+    // 4a. Temporal anti-aliasing: blend this frame into the reprojected history (opaque scene only).
+    let compositeBg = t.bgComposite;
+    if (this.taaUsed) {
+      const u = new Float32Array(20);
+      u.set(this.prevVP ?? viewProj, 0); u.set([0.1, this.taaValid && this.prevVP ? 1 : 0, 0, 0], 16);
+      this.device.queue.writeBuffer(this.taaU, 0, u);
+      const out = 1 - this.taaIdx;
+      const p = encoder.beginRenderPass({ label: 'taa', colorAttachments: [{ view: t.taaTex[out].createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+      p.setPipeline(this.pTaa); p.setBindGroup(0, t.bgTaa[this.taaIdx]); p.draw(3); p.end();
+      compositeBg = t.bgCompositeTaa[out];
+      this.taaIdx = out; this.taaValid = true; this.prevVP = Float32Array.from(viewProj);
+    } else { this.taaValid = false; this.prevVP = null; }
+
     // 4b. Bloom pyramid (or just clear level 0 when it is off, because the composite always reads it).
     {
       const b = this.bloom, n = t.bloom.length;
@@ -570,7 +639,7 @@ export class FluidRenderer {
         timestampWrites: ts(FLUID_SLOTS.composite),
       });
       pass.setPipeline(this.pComposite);
-      pass.setBindGroup(0, t.bgComposite);
+      pass.setBindGroup(0, compositeBg);
       pass.draw(3);
       pass.end();
     }

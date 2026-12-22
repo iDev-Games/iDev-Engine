@@ -110,6 +110,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (dl < sr) { p = sc + ds * (sr / max(dl, 1e-5)); }
   }
 
+  // Rigid bodies of the CPU physics world: push water out of them.
+  for (var xi = 0u; xi < params.nx.x; xi++) {
+    let xc = params.xs[xi];
+    let xr = xc.w + 0.5;
+    let dx = p - xc.xyz;
+    let dxl = length(dx);
+    if (dxl < xr) { p = xc.xyz + dx * (xr / max(dxl, 1e-5)); }
+  }
+
   // Procedural boat hull (signed distance field): push particles out of it.
   p = boatPushOut(p, params.boatPos.xyz, params.boatPos.w, params.boatDim, 0.5);
 

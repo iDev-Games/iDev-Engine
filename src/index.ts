@@ -38,9 +38,12 @@ export { loadGLTF, type GltfOptions, type GltfResult } from './render/gltf';
 export { Raycaster, type RayHit } from './render/raycaster';
 export { CharacterController, type CharacterOptions } from './physics/character';
 export { Vehicle, type VehicleOptions } from './physics/vehicle';
+export { Sfx } from './audio/sfx';
+export { UI, Widget, Bar, Label, makeTextMesh, type TextOptions, type Anchor } from './ui/ui';
+export { Effects, type EffectStyle, type BurstOptions, type Emitter } from './render/effects';
 export { Budget, type BudgetLevel, type BudgetStatus } from './core/budget';
 export { PhysicsWorld, RigidBody, BallJoint, HingeJoint, DistanceJoint, FixedJoint, type ShapeDef, type SimpleShape, type CompoundChild, type BodyOptions, type RayBodyHit, type GroundSurface } from './physics/bodies';
-export { Terrain, type TerrainOptions, type TerrainPalette } from './render/terrain';
+export { Terrain, type TerrainOptions, type TerrainPalette, type TerrainLayer } from './render/terrain';
 export { Environment, brightestDirection, parseHDR, gradientEquirect, type EquirectImage, type GradientOptions, type EnvironmentOptions } from './render/environment';
 
 // ---- procedural modelling ---------------------------------------------------------------------------

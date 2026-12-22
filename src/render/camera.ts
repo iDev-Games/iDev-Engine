@@ -27,21 +27,38 @@ export class OrbitCamera {
     let mode: 'none' | 'orbit' | 'pan' = 'none';
     let moved = 0;
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), sig);
+    canvas.style.touchAction = 'none';                            // touch drags orbit the camera instead of scrolling the page
+    const touches = new Map<number, { x: number; y: number }>();   // pointers currently down, for two-finger pinch zoom
+    let pinch = 0;
+    const span = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.inputEnabled) return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2) { pinch = span(); mode = 'none'; return; }
       mode = e.button === 0 ? 'orbit' : 'pan';
       moved = 0;
       canvas.setPointerCapture(e.pointerId);
     }, sig);
     canvas.addEventListener('pointerup', (e) => {
       if (!this.inputEnabled) return;
+      const wasPinch = touches.size >= 2;
+      touches.delete(e.pointerId);
+      if (wasPinch) { mode = 'none'; return; }
       if (mode === 'orbit' && moved < 5) {
         const r = canvas.getBoundingClientRect();
         this.onClick?.(e.clientX - r.left, e.clientY - r.top);
       }
       mode = 'none';
     }, sig);
+    canvas.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); mode = 'none'; }, sig);
     canvas.addEventListener('pointermove', (e) => {
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2) {
+        const s = span();
+        if (pinch > 0 && s > 0) this.distance = Math.min(1500, Math.max(30, this.distance * (pinch / s)));
+        pinch = s;
+        return;
+      }
       if (mode === 'none') return;
       moved += Math.abs(e.movementX) + Math.abs(e.movementY);
       if (mode === 'orbit' && this.override) {

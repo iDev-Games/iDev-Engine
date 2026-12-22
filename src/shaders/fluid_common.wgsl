@@ -16,6 +16,7 @@ struct Cam {
   veh: vec4<f32>,     // x = first WHEEL (tyre) particle id, y = hide VEHICLE nodes, z = camera inside cab, w = hide ALL bonded nodes (castle mesh)
   sun: vec4<f32>,     // xyz = direction TOWARDS the sun (any length), w = sun light intensity multiplier (1 = default)
   studio: vec4<f32>,  // x = 0 normal world, 1 = studio (neutral ground + flat backdrop), 2 = key (flat backdrop only, for silhouettes); yzw = backdrop colour
+  dof: vec4<f32>,     // depth of field: x = focus distance in cells (0 = off), y = largest blur radius in pixels, z = half-width of the sharp zone in cells
 };
 @group(0) @binding(0) var<uniform> cam: Cam;
 

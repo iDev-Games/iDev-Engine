@@ -11,6 +11,7 @@ async function main() {
 }
 
 main().catch((e) => {
+  document.getElementById('idev-loading')?.remove();
   const el = document.getElementById('err')!;
   el.style.display = 'grid';
   el.textContent = String(e?.message ?? e);

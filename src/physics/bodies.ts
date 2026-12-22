@@ -58,6 +58,8 @@ export interface BodyOptions {
   kinematic?: boolean;
   /** Bodies may fall asleep when they rest (default true). */
   canSleep?: boolean;
+  /** Water, sand and debris of the GPU world collide with this body (approximated by up to a few spheres per shape; at most 16 spheres in total across all bodies). Default false. */
+  pushParticles?: boolean;
   /** Collision filtering: a body collides with another when `(a.group & b.mask) && (b.group & a.mask)` (defaults: group 1, mask all). */
   group?: number;
   mask?: number;
@@ -156,6 +158,7 @@ export class RigidBody {
   angularDamping: number;
   readonly kinematic: boolean;
   canSleep: boolean;
+  pushParticles: boolean;
   group: number;
   mask: number;
   /** Continuous collision against static bodies (spheres only). */
@@ -208,6 +211,7 @@ export class RigidBody {
     this.linearDamping = o.linearDamping ?? 0.0005;
     this.angularDamping = o.angularDamping ?? 0.01;
     this.canSleep = o.canSleep ?? true;
+    this.pushParticles = o.pushParticles ?? false;
     this.group = o.group ?? 1;
     this.mask = o.mask ?? 0xffff;
     this.mesh = o.mesh ?? null;
@@ -273,6 +277,18 @@ export class RigidBody {
       c.update();
       for (let k = 0; k < 3; k++) { if (c.aabbMin[k] < this.aabbMin[k]) this.aabbMin[k] = c.aabbMin[k]; if (c.aabbMax[k] > this.aabbMax[k]) this.aabbMax[k] = c.aabbMax[k]; }
     }
+  }
+
+  /** Volume of the body's shapes in cells^3 (used for buoyancy). */
+  volume(): number {
+    let v = 0;
+    for (const c of this.colliders) {
+      const s = c.shape;
+      if (s.type === 'box') v += 8 * s.half[0] * s.half[1] * s.half[2];
+      else if (s.type === 'sphere') v += (4 / 3) * Math.PI * s.radius ** 3;
+      else v += Math.PI * s.radius ** 2 * 2 * s.halfHeight + (4 / 3) * Math.PI * s.radius ** 3;
+    }
+    return v;
   }
 
   /** Wake the body up. */
@@ -423,8 +439,47 @@ export class PhysicsWorld {
     if (this.acc > this.fixedDt * 4) this.acc = 0;
   }
 
+  /**
+   * Where the water surface is above (x, z), or null for none: set by the engine from the GPU world's water (`WaterField`), or by hand
+   * for a flat sea (`() => 0.5`). Bodies then float: buoyancy of `waterDensity` x gravity x submerged volume at the centre of the
+   * submerged part (so they right themselves), plus drag that slows them in water.
+   */
+  waterLevel: ((x: number, z: number) => number | null) | null = null;
+  /** Average horizontal water velocity at (x, z) in cells/s, or null: moving water then carries bodies along (quadratic drag on the relative speed). Set by the engine next to `waterLevel`. */
+  waterFlow: ((x: number, z: number) => [number, number] | null) | null = null;
+  /** Mass per cell^3 of the water (default 1: a 2 x 2 x 2 crate floats below mass 8). */
+  waterDensity = 1;
+  /** How quickly water slows a fully submerged body, per second (default 1.6). */
+  waterDrag = 4;
+
+  private applyWater() {
+    const level = this.waterLevel!;
+    for (const b of this.bodies) {
+      if (b.invMass === 0) continue;
+      const cx = (b.aabbMin[0] + b.aabbMax[0]) / 2, cz = (b.aabbMin[2] + b.aabbMax[2]) / 2;
+      const lv = level(cx, cz);
+      if (lv === null) continue;
+      const H = Math.max(1e-3, b.aabbMax[1] - b.aabbMin[1]);
+      const f = Math.max(0, Math.min(1, (lv - b.aabbMin[1]) / H));
+      if (f <= 0) continue;
+      const mass = 1 / b.invMass;
+      b.applyForce([0, this.waterDensity * -this.gravity[1] * b.volume() * f, 0], [cx, b.aabbMin[1] + f * H * 0.5, cz]);
+      const flow = this.waterFlow ? this.waterFlow(cx, cz) : null;
+      if (flow) {                                                     // F = 1/2 rho Cd A |u| u, with A ~ V^(2/3) and Cd 1
+        const ux = flow[0] - b.velocity[0], uz = flow[1] - b.velocity[2], sp = Math.hypot(ux, uz);
+        const A = Math.pow(b.volume(), 2 / 3), F = 0.5 * this.waterDensity * A * sp * f;
+        b.applyForce([ux * F, 0, uz * F], [cx, b.aabbMin[1] + f * H * 0.5, cz]);
+      }
+      const dragF = this.waterDrag * (0.3 + 0.7 * f);
+      const fv: V3 = flow ? [flow[0], 0, flow[1]] : [0, 0, 0];
+      b.force = add(b.force, mul(sub(b.velocity, fv), -dragF * mass));
+      b.torque = add(b.torque, mul(b.angularVelocity, -dragF * mass * 0.3));
+    }
+  }
+
   /** One fixed step of `dt` seconds. */
   step(dt: number) {
+    if (this.waterLevel) this.applyWater();
     const t0 = performance.now();
     const h = dt / this.substeps;
     for (const b of this.bodies) b.consumeTarget(dt);
@@ -711,6 +766,63 @@ export class PhysicsWorld {
       if (h && h.t >= 0 && h.t <= maxDistance && (!best || h.t < best.distance)) best = { body: b, distance: h.t, point: add(origin, mul(d, h.t)), normal: h.n };
     }
     return best;
+  }
+
+  /**
+   * The moving spheres that stand in for every body with `pushParticles` in the GPU particle world: 8 floats each (x, y, z, radius,
+   * vx, vy, vz, 0). A sphere is one sphere; a box becomes a row of spheres along its longest side (radius 0.6 x the cross-section
+   * diagonal, so it is a coarse, slightly fat stand-in); a capsule a row along its axis. Capped at `max` spheres. The engine calls this
+   * every frame and hands the result to the GPU world.
+   */
+  gpuSpheres(max = 16): Float32Array {
+    const out: number[] = [];
+    const push = (b: RigidBody, p: V3, r: number) => {
+      if (out.length / 8 >= max) return;
+      const v = add(b.velocity, cross(b.angularVelocity, sub(p, b.position)));
+      out.push(p[0], p[1], p[2], r, v[0], v[1], v[2], 0);
+    };
+    for (const b of this.bodies) {
+      if (!b.pushParticles) continue;
+      for (const col of b.colliders) {
+        const s = col.shape;
+        if (s.type === 'sphere') push(b, col.position, s.radius);
+        else if (s.type === 'capsule') {
+          const ax = col.axes[1], n = Math.max(1, Math.ceil(s.halfHeight / s.radius));
+          for (let i = -n; i <= n; i++) push(b, add(col.position, mul(ax, (i / n) * s.halfHeight)), s.radius);
+        } else {
+          const h = s.half, L = h[0] >= h[1] && h[0] >= h[2] ? 0 : h[1] >= h[2] ? 1 : 2;
+          const o1 = h[(L + 1) % 3], o2 = h[(L + 2) % 3], r = Math.hypot(o1, o2) * 0.6;
+          const n = Math.max(1, Math.min(6, Math.ceil(h[L] / r)));
+          const span = Math.max(0, h[L] - r);
+          for (let i = 0; i < n; i++) push(b, add(col.position, mul(col.axes[L], n === 1 ? 0 : (i / (n - 1) * 2 - 1) * span)), r);
+        }
+      }
+    }
+    return Float32Array.from(out);
+  }
+
+  /**
+   * An explosion for the rigid bodies: every dynamic body within `radius` x 1.5 of the centre gets a speed change `speed` (cells/s, falling
+   * off linearly to zero at that distance) directed away from the centre, applied at its nearest point so it also tumbles. Mass does not
+   * matter (like the GPU world's `explode`, where every particle gets the same shock). Returns how many bodies were hit.
+   * `engine.explode` calls this together with the GPU world's blast.
+   */
+  blast(x: number, y: number, z: number, radius: number, speed: number): number {
+    const c: V3 = [x, y, z], reach = radius * 1.5;
+    let hit = 0;
+    for (const b of this.overlapSphere(c, reach)) {
+      if (b.invMass === 0) continue;
+      const d = sub(b.position, c), dist = len(d);
+      if (dist >= reach) continue;
+      const dir: V3 = dist > 1e-6 ? mul(d, 1 / dist) : [0, 1, 0];
+      const k = 1 - dist / reach;
+      const mass = 1 / b.invMass;
+      // aim slightly upward so things fly instead of ploughing the ground
+      const j = mul(norm([dir[0], dir[1] + 0.35, dir[2]]), speed * k * mass);
+      b.applyImpulse(j, add(b.position, mul(dir, -Math.min(0.5, dist * 0.2))));
+      hit++;
+    }
+    return hit;
   }
 
   /** Bodies whose bounding boxes overlap a sphere (cheap broad check; refine with your own test). */

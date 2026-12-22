@@ -75,6 +75,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let lim = params.sphere.w + 2.5;
         if (dot(ds, ds) < lim * lim) { wake = true; }
       }
+      for (var xi = 0u; xi < params.nx.x; xi++) {
+        let dx = p - params.xs[xi].xyz;
+        let limx = params.xs[xi].w + 2.5;
+        if (dot(dx, dx) < limx * limx) { wake = true; }
+      }
       var aliveS = 0u;
       let baseS = myId * BOND_SLOTS;
       for (var b = 0u; b < BOND_SLOTS && !wake; b++) {
@@ -203,6 +208,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let nn = ds / max(dl, 1e-5);
       p = sc + nn * sr;
       let vn = dot(v - params.sphereVel.xyz, nn);
+      if (vn < 0.0) { v -= nn * vn * (1.0 + rest); }
+    }
+  }
+
+  // Rigid bodies of the CPU physics world (wheels, chassis parts, crates) as moving spheres.
+  for (var xi = 0u; xi < params.nx.x; xi++) {
+    let xc = params.xs[xi];
+    let xr = xc.w + 0.5;
+    let dx = p - xc.xyz;
+    let dxl = length(dx);
+    if (dxl < xr) {
+      let nn = dx / max(dxl, 1e-5);
+      p = xc.xyz + nn * xr;
+      let vn = dot(v - params.xv[xi].xyz, nn);
       if (vn < 0.0) { v -= nn * vn * (1.0 + rest); }
     }
   }

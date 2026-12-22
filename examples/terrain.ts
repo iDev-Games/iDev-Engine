@@ -24,6 +24,11 @@ async function main() {
   const px = 128, pz = 128;
   terrain.flatten(px, pz, 14, terrain.heightAt(px, pz), 1);
   terrain.refresh();
+  // paint the ground: a winding road up to the pad, a muddy yard around it and a pale field (terrain.paint / paintPath, then refresh)
+  terrain.paintPath([[30, 236], [70, 200], [96, 176], [118, 150], [px, pz]], 5, 'road');
+  terrain.paint(px, pz, 15, 'mud', 0.8, 0.3);
+  for (let i = 0; i < 6; i++) terrain.paint(190 + (i % 3) * 8, 70 + Math.floor(i / 3) * 9, 8, 'field', 0.9, 0.7);
+  terrain.refresh();
   const padY = terrain.heightAt(px, pz);
   const house = new Mesh(boxGeometry(8, 5, 6), new Material({ color: 0xc9b99a, roughness: 0.8 }));
   house.position = [px, padY + 2.5, pz];
@@ -41,8 +46,8 @@ async function main() {
   window.addEventListener('keydown', (e) => { if (e.key === 'x' || e.key === 'X') engine.world.explode(px + 14.5, Math.round(padY) + 3, pz + 22.5, 12, 110); });
 
   engine.camera.target = [128, 12, 128];
-  engine.camera.distance = 230;
-  engine.camera.pitch = 0.5;
+  engine.camera.distance = 160;
+  engine.camera.pitch = 0.42;
 
   // editing: raise / dig where the ray hits the terrain
   let shift = false;
@@ -77,6 +82,7 @@ async function main() {
 }
 
 main().catch((e) => {
+  document.getElementById('idev-loading')?.remove();
   const el = document.getElementById('err')!;
   el.style.display = 'grid';
   el.textContent = String(e?.message ?? e);

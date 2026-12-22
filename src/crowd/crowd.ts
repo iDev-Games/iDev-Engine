@@ -65,7 +65,7 @@ function frustumPlanes(m: Float32Array): Float32Array {
  */
 export class Crowd {
   /** [detailed, cheap] meshes on the same skeleton. */
-  readonly models: [BuiltModel, BuiltModel];
+  readonly models: [BuiltModel, BuiltModel, BuiltModel];
   get model(): BuiltModel { return this.models[0]; }
   count = 0;
   /** Footprint of the structure the army attacks (x0, x1, z0, z1). */
@@ -79,6 +79,8 @@ export class Crowd {
   hitRadius = 2.3;
   /** Soldiers nearer than this use the detailed mesh; farther than `maxDistance` they are not drawn at all. */
   lodDistance = 75;
+  /** Beyond this distance (cells) soldiers use the very cheap third mesh (about 100 triangles) and cast no shadow (default 120). */
+  farDistance = 120;
   maxDistance = 1200;
   /** Re-pose the skeletons every N frames (default 1; `engine.budget` raises it under load, animation then lags a frame). */
   poseEvery = 1;
@@ -124,7 +126,9 @@ export class Crowd {
     private clips: ClipDef[],
     readonly capacity: number,
   ) {
-    this.models = [buildModel(detailed), buildModel(cheap)];
+    const cheapBuilt = buildModel(cheap);
+    const farBuilt = buildModel(farModel(cheap));
+    this.models = [buildModel(detailed), cheapBuilt, farBuilt.indexCount < cheapBuilt.indexCount ? farBuilt : cheapBuilt];
     if (this.models[0].jointNames.join() !== this.models[1].jointNames.join()) {
       throw new Error(`Crowd: LOD models of "${detailed.name}" must share the same skeleton`);
     }
@@ -135,11 +139,11 @@ export class Crowd {
     const S = GPUBufferUsage.STORAGE;
     this.soldiers = mk(capacity * SOLDIER_FLOATS * 4, S | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'soldiers');
     this.jointMats = mk(capacity * m.jointNames.length * 48, S, 'jointMats');
-    this.visible = mk(this.capPad * 2 * 4, S, 'visible');
-    this.args = mk(60, S | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'crowdArgs');
+    this.visible = mk(this.capPad * 3 * 4, S, 'visible');
+    this.args = mk(80, S | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'crowdArgs');
     this.poseMeta = mk(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'poseMeta');
     this.updateU = mk(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'crowdU');
-    this.cullU = mk(128, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'cullU');
+    this.cullU = mk(144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'cullU');
     for (const mdl of this.models) {
       const vb = mk(mdl.vertices.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, 'crowdVertices');
       const ib = mk(mdl.indices.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, 'crowdIndices');
@@ -339,16 +343,19 @@ export class Crowd {
     if (this.count === 0) return;
     const [hi, lo] = this.models;
     // indexCount, instanceCount (filled by the shader), firstIndex, baseVertex, firstInstance  x 3 draws:
-    // 0 = detailed mesh on list 0, 1 = cheap mesh on list 1, 2 = cheap mesh on list 0 (shadows).
+    // 0 = detailed mesh on list 0, 1 = cheap mesh on list 1, 2 = far mesh on list 2, 3 = cheap mesh on list 0 (shadows).
+    const far = this.models[2];
     this.device.queue.writeBuffer(this.args, 0, new Uint32Array([
       hi.indexCount, 0, 0, 0, 0,
       lo.indexCount, 0, 0, 0, 0,
+      far.indexCount, 0, 0, 0, 0,
       lo.indexCount, 0, 0, 0, 0,
     ]));
-    const u = new Float32Array(32);
+    const u = new Float32Array(36);
     u.set(frustumPlanes(viewProj), 0);
     u.set([eye[0], eye[1], eye[2], this.cullMargin], 24);
     u.set([this.lodDistance, this.maxDistance, this.capPad, this.count], 28);
+    u.set([Math.max(this.farDistance, this.lodDistance), 0, 0, 0], 32);
     this.device.queue.writeBuffer(this.cullU, 0, u);
     const pass = encoder.beginComputePass({ label: 'crowdCull' });
     pass.setPipeline(this.pCull);
@@ -367,7 +374,7 @@ export class Crowd {
     if (!this.bgMesh || this.bgMesh.cam !== camBuf) {
       this.bgMesh = {
         cam: camBuf,
-        groups: [0, 1].map((lod) =>
+        groups: [0, 1, 2].map((lod) =>
           this.device.createBindGroup({
             layout: this.pMesh.getBindGroupLayout(0),
             entries: [
@@ -382,7 +389,7 @@ export class Crowd {
     }
     pass.setPipeline(this.pMesh);
     pass.setBindGroup(1, shadows.bindGroup(this.pMesh));
-    for (let lod = 0; lod < 2; lod++) {
+    for (let lod = 0; lod < 3; lod++) {
       pass.setBindGroup(0, this.bgMesh.groups[lod]);
       pass.setVertexBuffer(0, this.vertexBufs[lod]);
       pass.setIndexBuffer(this.indexBufs[lod], 'uint32');
@@ -412,15 +419,15 @@ export class Crowd {
     pass.setVertexBuffer(0, this.vertexBufs[1]);
     pass.setIndexBuffer(this.indexBufs[1], 'uint32');
     pass.setBindGroup(0, this.bgShadow.groups[0]);
-    pass.drawIndexedIndirect(this.args, 40);   // list 0 (near soldiers) with the cheap mesh
+    pass.drawIndexedIndirect(this.args, 60);   // list 0 (near soldiers) with the cheap mesh
     pass.setBindGroup(0, this.bgShadow.groups[1]);
-    pass.drawIndexedIndirect(this.args, 20);   // list 1 (far soldiers)
+    pass.drawIndexedIndirect(this.args, 20);   // list 1 (mid-distance soldiers); list 2 (farther than farDistance) casts no shadow
   }
 
   /** Debug: how many soldiers were drawn last frame per LOD (slow readback). */
-  async visibleCounts(): Promise<{ lod0: number; lod1: number }> {
-    const a = new Uint32Array(await readBuffer(this.device, this.args, 60));
-    return { lod0: a[1], lod1: a[6] };
+  async visibleCounts(): Promise<{ lod0: number; lod1: number; lod2: number }> {
+    const a = new Uint32Array(await readBuffer(this.device, this.args, 80));
+    return { lod0: a[1], lod1: a[6], lod2: a[11] };
   }
 
   /** Change one instance's scale (0 hides it: used when a tree is felled). */
@@ -445,4 +452,11 @@ export class Crowd {
     }
     return c;
   }
+}
+
+/** The far-distance mesh: the cheap model cut down to its big masses (torso, hips, head, upper arms, thighs, shins) with a blocky head. Falls back to the cheap model when nothing would be saved (trees, props). */
+function farModel(cheap: ModelDef): ModelDef {
+  const keep = ['torso', 'hips', 'head', 'upperArm', 'thigh', 'shin'];
+  const parts = cheap.parts.filter((p) => keep.includes(p.name)).map((p) => (p.shape === 'sphere' ? { ...p, segments: 4 } : p));
+  return parts.length >= 3 ? { name: cheap.name + '_far', joints: cheap.joints, parts } : cheap;
 }

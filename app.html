@@ -3,9 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="img/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png" />
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
   <title>iDev Engine - demo runner</title>
   <style>
+  /* loading splash: shown until the engine has drawn its first frame (see hideLoading in src/core/loading.ts) */
+  #idev-loading { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: 14px; background: radial-gradient(ellipse at center, #121b27 0%, #080b10 70%); color: #fff; font-family: system-ui, "Segoe UI", sans-serif; transition: opacity .6s; }
+  #idev-loading.done { opacity: 0; pointer-events: none; }
+  #idev-loading img { width: 110px; height: 110px; animation: idev-wobble 1.6s ease-in-out infinite; }
+  #idev-loading .n { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
+  #idev-loading .n b { color: #ffd66b; }
+  #idev-loading .s { font-size: 13px; color: #8da2b8; letter-spacing: .12em; text-transform: uppercase; }
+  @keyframes idev-wobble { 0%, 100% { transform: rotate(-5deg) scale(1); } 50% { transform: rotate(5deg) scale(1.06); } }
+  @media (prefers-reduced-motion: reduce) { #idev-loading img { animation: none; } }
+  
     html, body { margin: 0; height: 100%; background: #07090d; overflow: hidden; }
     canvas { display: block; width: 100vw; height: 100vh; }
     :root { --ui: ui-monospace, Consolas, "SFMono-Regular", monospace; }
@@ -14,8 +26,14 @@
     #hud { position: fixed; left: 12px; top: 10px; color: #bcd; font: 12px/1.5 var(--ui);
            white-space: pre; pointer-events: none; text-shadow: 0 1px 2px #000; }
 
+    /* ---- demo caption (same look as the example pages); H hides it ---- */
+    #caption { position: fixed; left: 16px; bottom: 16px; max-width: min(560px, 90vw); padding: 12px 14px; background: rgba(10, 16, 26, .72); color: #e6eef7;
+               border: 1px solid #2a3f57; border-radius: 10px; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; text-shadow: 0 1px 2px #000; pointer-events: none; display: none; }
+    #caption span { color: #9db4cc; font-size: 12.5px; }
+    body.clean #caption, body.clean #back, body.clean #hud { display: none !important; }
+
     /* ---- destruction tool bar ---- */
-    #tools { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: none; gap: 8px; }
+    #tools { position: fixed; right: 16px; bottom: 16px; display: none; gap: 8px; }
     #tools button { font: 600 13px/1 var(--ui); color: #cfe; background: rgba(20,30,45,.78);
                     border: 1px solid #36506b; border-radius: 8px; padding: 10px 14px; cursor: pointer; }
     #tools button:hover { border-color: #6aa5d6; }
@@ -31,8 +49,10 @@
   </style>
 </head>
 <body>
+  <div id="idev-loading"><img src="img/brand/idev-face.png" alt="" /><div class="n">iDev <b>Engine</b></div><div class="s">Loading</div></div>
   <canvas id="c"></canvas>
   <div id="hud"></div>
+  <div id="caption"></div>
   <a id="back" href="./examples.html">&larr; all examples</a>
 
   <div id="tools">

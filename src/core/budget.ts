@@ -60,7 +60,7 @@ export class Budget {
   private upAfter = 5;
   private calm = 0;
   private sinceCheck = 0;
-  private base = new WeakMap<object, { lod: number; max: number }>();
+  private base = new WeakMap<object, { lod: number; max: number; far: number }>();
   private saved: { material: string; value: number } | null = null;
   private baseBloom = 0;
 
@@ -118,8 +118,9 @@ export class Budget {
     e.renderScale = l.renderScale;
     for (const c of e.crowds) {
       let b = this.base.get(c);
-      if (!b) { b = { lod: c.lodDistance, max: c.maxDistance }; this.base.set(c, b); }
+      if (!b) { b = { lod: c.lodDistance, max: c.maxDistance, far: c.farDistance }; this.base.set(c, b); }
       c.lodDistance = b.lod * l.crowdDistance;
+      c.farDistance = b.far * l.crowdDistance;
       c.maxDistance = b.max * l.crowdDistance;
       c.poseEvery = l.poseEvery;
     }

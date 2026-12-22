@@ -9,10 +9,15 @@
   <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt: a map of this project for language models" />
   <meta property="og:title" content="iDev Engine - WebGPU game engine, GPU physics, built for AI" />
   <meta property="og:description" content="Collapsing castles, floods, armies of a hundred thousand, ragdolls and reshapeable terrain on the GPU, with no asset files and documentation made for AI assistants." />
-  <meta property="og:image" content="https://idev-games.github.io/iDev-Engine/img/castle.jpg" />
+  <meta property="og:image" content="https://idev-games.github.io/iDev-Engine/img/social.jpg" />
   <meta property="og:url" content="https://idev-games.github.io/iDev-Engine/" />
   <meta name="twitter:card" content="summary_large_image" />
-  <link rel="icon" href="data:," />
+  <meta name="twitter:image" content="https://idev-games.github.io/iDev-Engine/img/social.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <link rel="icon" href="img/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png" />
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
   <link rel="stylesheet" href="style.css" />
   <script type="application/ld+json">
   {
@@ -149,8 +154,8 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
 <section>
   <div class="wrap two">
     <div>
-      <h2>Code-first and AI-ready</h2>
-      <p class="sub" style="margin-bottom:14px">Everything is generated from code, so it is fast to iterate on for human developers and AI coding assistants alike.</p>
+      <h2>Built for the way indie developers build now: with AI</h2>
+      <p class="sub" style="margin-bottom:14px">Everything is code: no binary assets, no export step, no editor to click through. That is what lets an AI coding assistant write, run and check a whole game with you, and it is just as fast working alone.</p>
       <ul class="tick">
         <li><b>Everything is code.</b> No binary assets, no export step: one language to write, diff and regenerate.</li>
         <li><b>Self-describing.</b> <a href="llms.txt">llms.txt</a> is the map, <a href="docs/AI_GUIDE.md">AI_GUIDE.md</a> the manual with measured numbers and known mistakes, <a href="docs/MODELS.md">MODELS.md</a> is generated from the code.</li>
@@ -172,6 +177,20 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
 
 <section>
   <div class="wrap">
+    <h2>New in 0.6</h2>
+    <p class="sub">The CPU and GPU worlds now work together, and the engine grew the things a game needs around the physics.</p>
+    <ul class="tick">
+      <li><b>One world.</b> <code>engine.explode</code> blasts the GPU debris and the rigid bodies together; rigid bodies push GPU water and sand aside; bodies float and are carried by floods.</li>
+      <li><b>Vehicles and joints.</b> A drivable <code>Vehicle</code> with steering, brakes and sprung suspension; hinge limits, motors and springs.</li>
+      <li><b>Effects, HUD and sound.</b> Fire, smoke, sparks, dust and splashes; HUD text, bars, menus and labels that follow the world; procedural 3D sound.</li>
+      <li><b>A better picture.</b> Depth of field, temporal anti-aliasing, terrain you can paint (roads, fields, mud) and crowds with a third, cheaper level of detail (36% less GPU time at 100,000 soldiers).</li>
+      <li><b>Measurable.</b> <code>npm run gpu-report</code>, a per-pass GPU profiler, a combined worst-case test, a loading splash and a site that works on phones.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
     <h2>What is in the box</h2>
     <p class="sub">One TypeScript package, one GPU, no downloads. Each of these runs live in your browser.</p>
     <div class="grid">
@@ -183,7 +202,7 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
       <a class="card" href="examples/crowd.html" style="color:inherit;text-decoration:none">
         <img src="img/legion.jpg" alt="A legion of Roman soldiers marching" loading="lazy" />
         <div class="body"><span class="tag">Crowds</span><h3>Armies of thousands</h3>
-          <p>Instanced, GPU-culled, two-LOD skinned soldiers with per-soldier variation and equipment. 100,000 soldiers plus a castle run at about 14 ms per frame on our dev GPU.</p></div>
+          <p>Instanced, GPU-culled, three-LOD skinned soldiers with per-soldier variation and equipment. 100,000 soldiers plus a castle run at about 14 ms per frame on our dev GPU.</p></div>
       </a>
       <a class="card" href="examples/ragdoll.html" style="color:inherit;text-decoration:none">
         <img src="img/ragdoll.jpg" alt="A yellow crash-test dummy falling after a shove" loading="lazy" />
@@ -204,6 +223,16 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
         <img src="img/terrain.png" alt="Rolling procedural hills with trees, rock and snow" loading="lazy" />
         <div class="body"><span class="tag">Terraforming</span><h3>Terrain you can reshape</h3>
           <p>Click to raise a hill, Shift+click to dig a crater. Legions march over the slopes, blasted ragdolls tumble down them and voxel rubble settles on them. Walk it in first person with jump and crouch.</p></div>
+      </a>
+      <a class="card" href="examples/dam.html" style="color:inherit;text-decoration:none">
+        <img src="img/dam.png" alt="A flood pouring through a breach in an arch dam" loading="lazy" />
+        <div class="body"><span class="tag">GPU physics</span><h3>Break a dam</h3>
+          <p>An arch dam holds back 200,000 particles of water above a village. Click to blast a hole: the flood pours through, floating crates ride it out, and effects light the blast.</p></div>
+      </a>
+      <a class="card" href="examples/vehicle.html" style="color:inherit;text-decoration:none">
+        <img src="img/vehicle.png" alt="A red car driving on grassy hills" loading="lazy" />
+        <div class="body"><span class="tag">Rigid bodies</span><h3>Drive a car</h3>
+          <p>A car made only of rigid bodies, hinge motors and sprung suspension, with a speedometer HUD, engine sound and a wall of crates to smash. Blasts throw the car and the crates.</p></div>
       </a>
       <a class="card" href="app.html?mat=water&n=262144" style="color:inherit;text-decoration:none">
         <img src="img/water.jpg" alt="A pool of simulated water" loading="lazy" />
@@ -270,14 +299,14 @@ dummy.shove(1, [0.4, 0.1, 1], 150);</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.5 preview</h2>
+      <h2>Status: v0.6 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
-        <li>Not built yet: Draco and KTX2 compressed glTF (meshopt works), depth of field and TAA, mesh level of detail, and convex-hull or triangle-mesh colliders for the rigid-body world.</li>
+        <li>Not built yet: Draco and KTX2 compressed glTF (meshopt works), color grading and motion blur, mesh level of detail, convex-hull and triangle-mesh colliders for the rigid-body world, water pressure on bonded solids, and music or sound files.</li>
         <li>Player-versus-rubble collision (<code>PlayerCollider</code>) is a single-player helper: it maps the solids around one player and is not meant for crowds.</li>
         <li>Crowd ragdolls run on the GPU by the thousand but are passive: they fall and lie down, collide with the ground only, and do not get up. The balancing ragdoll is a CPU solver for one hero character.</li>
         <li>The API is not stable yet and will change before 1.0 (the main entry point is the supported surface; <code>idev-engine/advanced</code> has no promise).</li>
-        <li>Numbers above come from one development GPU, not a hardware survey.</li>
+        <li>Numbers above come from one GPU (an NVIDIA RTX 4070), not a hardware survey. Run <code>npm run gpu-report</code> and send us the JSON to help.</li>
       </ul>
     </div>
     <div>
@@ -294,7 +323,7 @@ dummy.shove(1, [0.4, 0.1, 1], 150);</code></pre>
 
 <footer>
   <div class="wrap">
-    <div><b>iDev Engine</b> - MIT license. Made by iDev Games.</div>
+    <div><b>iDev Engine</b> - MIT license. Made by an indie game developer, for indie game developers.</div>
     <div><a href="https://github.com/iDev-Games/iDev-Engine">GitHub</a> &nbsp; <a href="examples.html">Examples</a> &nbsp; <a href="docs.html">Docs</a> &nbsp; <a href="docs/AI_GUIDE.md">AI guide</a> &nbsp; <a href="llms.txt">llms.txt</a></div>
   </div>
 </footer>

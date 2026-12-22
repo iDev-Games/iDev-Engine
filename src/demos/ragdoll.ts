@@ -97,7 +97,6 @@ export class Ragdoll {
       r.shoveRay(ray.origin as V3, ray.dir as V3, shift ? 520 : 170);
     };
     const mk = (css: string, text: string) => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;pointer-events:none;font:13px system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;' + css; d.textContent = text; document.body.appendChild(d); return d; };
-    mk('left:14px;bottom:12px;opacity:.85', 'Click the dummy to shove it  -  Shift+click: hard shove  -  Space: go limp / recover  -  R: reset  -  drag: orbit, wheel: zoom');
     r.hud = mk('left:14px;top:10px;font-size:14px;white-space:pre', '');
     return r;
   }

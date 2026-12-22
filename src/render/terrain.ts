@@ -44,6 +44,10 @@ export interface TerrainOptions {
   detail?: boolean;
 }
 
+/** What `terrain.paint` lays on the ground: a palette name or any sRGB hex colour. */
+export type TerrainLayer = keyof TerrainPalette | 'road' | 'field' | 'mud' | number;
+const EXTRA_LAYERS: Record<string, number> = { road: 0x6a6258, field: 0xc4ad5e, mud: 0x4e3c2a };
+
 export interface TerrainPalette { grass: number; grass2: number; dirt: number; rock: number; sand: number; snow: number }
 
 const DEFAULT_PALETTE: TerrainPalette = { grass: 0x3f6b2a, grass2: 0x5f8238, dirt: 0x7a5d3e, rock: 0x6d6a66, sand: 0xb9a878, snow: 0xe8eef2 };
@@ -87,6 +91,8 @@ export class Terrain extends Group {
   private listeners: (() => void)[] = [];
   /** Be told whenever `refresh()` has rebuilt the meshes after an edit (the engine uses it to re-upload the heights to the GPU). */
   onChange(cb: () => void): () => void { this.listeners.push(cb); return () => { this.listeners = this.listeners.filter((l) => l !== cb); }; }
+  /** Painted ground colour per height sample: r, g, b and the weight (0 = untouched), allocated on the first `paint`. */
+  private paintMap: Uint8Array | null = null;
   private colorSeed: number;
   private edgeBlend: number;
   private lodOn: boolean;
@@ -222,6 +228,43 @@ export class Terrain extends Group {
       this.markDirty(ix, iz);
     }
   }
+
+  /**
+   * Paint the ground: a soft round brush of `layer` (a palette name such as 'dirt', 'road', 'field', 'mud', or a hex colour) at a world
+   * position; `strength` 0..1 per call, `hardness` 0 (feathered) .. 1 (hard edge). Call `refresh()` afterwards. The paint sits on top of the
+   * automatic height and slope colouring, follows the level of detail, and survives raising and digging. One sample per cell, so keep
+   * features at least 3 cells wide. @experimental
+   */
+  paint(x: number, z: number, radius: number, layer: TerrainLayer, strength = 1, hardness = 0.5) {
+    const r = this.resolution, c = this.cell;
+    const hex = typeof layer === 'number' ? layer : EXTRA_LAYERS[layer] ?? this.palette[layer as keyof TerrainPalette];
+    const col = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+    if (!this.paintMap) this.paintMap = new Uint8Array(r * r * 4);
+    const pm = this.paintMap;
+    const x0 = Math.floor((x - radius - this.origin[0]) / c), x1 = Math.ceil((x + radius - this.origin[0]) / c);
+    const z0 = Math.floor((z - radius - this.origin[1]) / c), z1 = Math.ceil((z + radius - this.origin[1]) / c);
+    for (let iz = Math.max(0, z0); iz <= Math.min(r - 1, z1); iz++) for (let ix = Math.max(0, x0); ix <= Math.min(r - 1, x1); ix++) {
+      const d = Math.hypot(this.origin[0] + ix * c - x, this.origin[1] + iz * c - z) / radius;
+      if (d >= 1) continue;
+      const edge = Math.min(1, (1 - d) / Math.max(1e-3, 1 - hardness));            // 1 inside the hard core, falling to 0 at the rim
+      const w = Math.min(1, strength * (0.5 - 0.5 * Math.cos(Math.min(1, edge) * Math.PI)));
+      const o = (iz * r + ix) * 4, a = pm[o + 3] / 255, na = a + (1 - a) * w, mixw = na > 0 ? w / na : 0;
+      for (let q = 0; q < 3; q++) pm[o + q] = Math.round(pm[o + q] + (col[q] - pm[o + q]) * (a === 0 ? 1 : mixw));
+      pm[o + 3] = Math.round(na * 255);
+      this.markDirty(ix, iz);
+    }
+  }
+
+  /** Paint a road, a river bed or a field edge along a polyline of [x, z] points (a brush every half `width`). */
+  paintPath(points: [number, number][], width: number, layer: TerrainLayer, strength = 1) {
+    for (let i = 0; i + 1 < points.length; i++) {
+      const [ax, az] = points[i], [bx, bz] = points[i + 1], len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(len / (width * 0.4)));
+      for (let k = 0; k <= n; k++) this.paint(ax + (bx - ax) * k / n, az + (bz - az) * k / n, width / 2, layer, strength, 0.55);
+    }
+  }
+
+  /** Remove all painted ground (call `refresh()` afterwards). */
+  clearPaint() { this.paintMap = null; for (let id = 0; id < this.chunks.length; id++) this.dirty.add(id); }
 
   private markDirty(ix: number, iz: number) {
     const cs = this.chunkSize, nc = Math.ceil((this.resolution - 1) / cs);
@@ -385,6 +428,10 @@ export class Terrain extends Group {
       col = mix(col, cSand, (0.12 - alt) * 14 * edge);
       col = mix(col, cRock, (slope - 0.16) * 9 + (n2 - 0.5) * 0.6);    // steep faces
       col = mix(col, cSnow, (alt - 0.78) * 12 * (1 - slope * 1.6));    // high, gentle ground
+      if (this.paintMap) {                                   // painted ground wins over the automatic colouring
+        const o = (iz * r + ix) * 4, pa = this.paintMap[o + 3] / 255;
+        if (pa > 0) col = mix(col, [this.paintMap[o], this.paintMap[o + 1], this.paintMap[o + 2]], pa);
+      }
       const grain = (0.88 + 0.24 * n2) * boost;
       colors[k * 4] = Math.min(255, col[0] * grain); colors[k * 4 + 1] = Math.min(255, col[1] * grain); colors[k * 4 + 2] = Math.min(255, col[2] * grain); colors[k * 4 + 3] = 255;
     }

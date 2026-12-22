@@ -11,3 +11,15 @@ canvas { display: block; width: 100vw; height: 100vh; }
 #err { position: fixed; inset: 0; display: none; place-content: center; padding: 2rem; color: #f88; font: 14px ui-monospace, Consolas, monospace; white-space: pre-wrap; }
 
 body.clean #caption, body.clean #back { display: none; }
+
+@media (max-width: 640px) { #caption { left: 8px; right: 8px; bottom: 8px; max-width: none; font-size: 12px; padding: 8px 10px; } #caption span { font-size: 11px; } #back { top: 8px; right: 8px; } }
+
+/* loading splash: shown until the engine has drawn its first frame (see hideLoading in src/core/loading.ts) */
+#idev-loading { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: 14px; background: radial-gradient(ellipse at center, #121b27 0%, #080b10 70%); color: #fff; font-family: system-ui, "Segoe UI", sans-serif; transition: opacity .6s; }
+#idev-loading.done { opacity: 0; pointer-events: none; }
+#idev-loading img { width: 110px; height: 110px; animation: idev-wobble 1.6s ease-in-out infinite; }
+#idev-loading .n { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
+#idev-loading .n b { color: #ffd66b; }
+#idev-loading .s { font-size: 13px; color: #8da2b8; letter-spacing: .12em; text-transform: uppercase; }
+@keyframes idev-wobble { 0%, 100% { transform: rotate(-5deg) scale(1); } 50% { transform: rotate(5deg) scale(1.06); } }
+@media (prefers-reduced-motion: reduce) { #idev-loading img { animation: none; } }

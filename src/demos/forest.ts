@@ -92,7 +92,6 @@ export class Forest {
     const mk = (css: string, text = '') => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;pointer-events:none;font:13px system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;' + css; d.textContent = text; document.body.appendChild(d); return d; };
     mk('left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border:2px solid rgba(255,255,255,.7);border-radius:50%;box-sizing:border-box');
     f.hudMsg = mk('left:50%;top:56%;transform:translateX(-50%);font-size:16px;font-weight:600');
-    mk('left:14px;bottom:12px;opacity:.8', 'Click to capture mouse  -  WASD walk, Shift run, mouse / Q E look  -  left click: swing the axe at a tree');
     f.fps.x = 0; f.fps.z = -half * 0.05; f.fps.yaw = 0.3;
     return f;
   }

@@ -17,6 +17,9 @@ struct Params {
                          // x = 1: UNBOUNDED world. The grid becomes a hash table: cell coords wrap modulo the grid dims
                          // (a torus), so particles may fly anywhere; far-apart cells that alias are told apart by the
                          // distance tests every neighbour loop already does. 0: walled box (water, grains, flood).
+  nx: vec4<u32>,         // x = number of extra moving sphere colliders (rigid bodies of the CPU physics world), max 16
+  xs: array<vec4<f32>, 16>,  // extra colliders: centre xyz, radius
+  xv: array<vec4<f32>, 16>,  // extra colliders: velocity xyz
 };
 @group(0) @binding(0) var<uniform> params: Params;
 

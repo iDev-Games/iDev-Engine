@@ -84,7 +84,7 @@ export class Vehicle {
     // wheels and the chassis must not collide with each other (group 2 = chassis, 4 = wheel, knuckles collide with nothing)
     this.chassis = physics.addBody({
       shape: { type: 'box', half }, mass, position: pos, quaternion: q, friction: 0.5, canSleep: false,
-      group: 2, mask: 0xffff & ~4, mesh: chassisMesh, linearDamping: 0.002, angularDamping: 0.02,
+      group: 2, mask: 0xffff & ~4, pushParticles: true, mesh: chassisMesh, linearDamping: 0.002, angularDamping: 0.02,
     });
     this.all.push(this.chassis);
 
@@ -99,7 +99,7 @@ export class Vehicle {
       const wp = world(spots[i]);
       const wheel = physics.addBody({
         shape: { type: 'sphere', radius: R }, mass: 3, position: wp, quaternion: q, friction: grip, canSleep: false,
-        group: 4, mask: 0xffff & ~2, mesh: wmesh, angularDamping: 0,
+        group: 4, mask: 0xffff & ~2, pushParticles: true, mesh: wmesh, angularDamping: 0,
       });
       this.wheels.push(wheel); this.all.push(wheel);
       const front = i < 2;

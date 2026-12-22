@@ -1,5 +1,5 @@
 import { Boat } from './physics/boat';
-import { ParticleWorld, type Material } from './physics/particles';
+import { ParticleWorld, MAX_BODY_COLLIDERS, type Material } from './physics/particles';
 import { FluidRenderer } from './render/fluidRenderer';
 import { OrbitCamera } from './render/camera';
 import { Crowd } from './crowd/crowd';
@@ -10,6 +10,11 @@ import { MeshPass, Scene } from './render/sceneMesh';
 import { Raycaster, type RayHit } from './render/raycaster';
 import { Terrain, type TerrainOptions } from './render/terrain';
 import { PhysicsWorld } from './physics/bodies';
+import { WaterField } from './physics/waterField';
+import { Effects } from './render/effects';
+import { UI } from './ui/ui';
+import { Sfx } from './audio/sfx';
+import { hideLoading } from './core/loading';
 import type { AnimationMixer } from './render/animation';
 
 export interface EngineOptions {
@@ -74,6 +79,34 @@ export class Engine {
   readonly budget: Budget = new Budget(this);
   /** Canvas resolution multiplier (default 1; `engine.budget` changes it; 0.5 = a quarter of the pixels). */
   renderScale = 1;
+  private sfx: Sfx | null = null;
+  private lastImpact = 0;
+  /**
+   * Procedural sound (Web Audio, no files; starts on the first click or key press because browsers require a gesture). Made on first use,
+   * and then automatic: `engine.explode` plays an explosion and new rigid-body contacts thud with their strength. Browser only.
+   * `engine.audio.muted = true` silences it. @experimental
+   */
+  get audio(): Sfx { if (!this.sfx) { this.sfx = new Sfx(); this.wireAudio(); } return this.sfx; }
+  private wireAudio() {
+    const p = this.physics, a = this.sfx;
+    if (!p || !a || (p as { __audio?: boolean }).__audio) return;
+    (p as { __audio?: boolean }).__audio = true;
+    const prev = p.onContact;
+    p.onContact = (x, y, pt, speed) => {
+      prev?.(x, y, pt, speed);
+      const now = performance.now();
+      if (speed > 5 && now - this.lastImpact > 70) { this.lastImpact = now; const m = Math.max(x.invMass > 0 ? 1 / x.invMass : 0, y.invMass > 0 ? 1 / y.invMass : 0); a.impact(speed, m || 5, pt); }
+    };
+  }
+  private uiInst: UI | null = null;
+  /** HUD, menus and world-anchored labels as an HTML overlay (made on first use, browser only): `engine.ui.text('Score 0', { anchor: 'top-right' })`. @experimental */
+  get ui(): UI { return this.uiInst ??= new UI(this); }
+  private effectsInst: Effects | null = null;
+  /** Fire, smoke, sparks, dust and splashes as camera-facing sprites (made on first use): `engine.effects.explosion([x, y, z], 6)`. @experimental */
+  get effects(): Effects { return this.effectsInst ??= new Effects(this); }
+  /** Rigid bodies float in the GPU world's water (`engine.physics` + a water or mixed world; default true). */
+  buoyancy = true;
+  private waterField: WaterField | null = null;
   /** Simulation time in seconds. */
   time = 0;
   paused = false;
@@ -117,6 +150,7 @@ export class Engine {
     if (opts.gravity) w.gravity = opts.gravity;
     if (this.terrain) w.setTerrain(this.terrain);
     this.physics = w;
+    this.wireAudio();
     this.onFrame((dt) => { if (!this.paused) w.update(dt); });
     return w;
   }
@@ -265,7 +299,19 @@ export class Engine {
     this.listeners = [];
     this.lostListeners = [];
     this.camera.dispose();
+    this.uiInst?.dispose();
     this.device.destroy();
+  }
+
+  /**
+   * One explosion for the whole world: severs bonds and throws debris in the GPU world (`world.explode`) AND shoves every rigid body of
+   * `engine.physics` (crates, vehicles, characters' props) in range (`physics.blast`). `impulse` is the GPU world's strength (default 80);
+   * rigid bodies receive about a third of it as a speed change. Returns how many rigid bodies were hit. @experimental
+   */
+  explode(x: number, y: number, z: number, radius: number, impulse = 80): number {
+    this.world.explode(x, y, z, radius, impulse);
+    this.sfx?.explosion([x, y, z]);
+    return this.physics ? this.physics.blast(x, y, z, radius, impulse * 0.35) : 0;
   }
 
   /** Plain-data health snapshot (see EngineStatus): what AI tooling should read first when something looks wrong. */
@@ -299,6 +345,14 @@ export class Engine {
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
 
     const encoder = this.device.createCommandEncoder();
+    if (this.physics) {
+      this.world.setBodyColliders(this.physics.gpuSpheres(MAX_BODY_COLLIDERS));
+      const m = this.world.settings.material, wet = m === 'water' || m === 'mixed';
+      if (wet && !this.waterField && this.buoyancy) { this.waterField = new WaterField(this.world); this.physics.waterLevel = (x, z) => this.waterField!.level(x, z); this.physics.waterFlow = (x, z) => this.waterField!.flow(x, z); }
+      if (this.waterField && (!wet || !this.buoyancy)) { this.waterField = null; this.physics.waterLevel = null; this.physics.waterFlow = null; }
+      this.waterField?.tick(dt);
+    }
+    if (this.sfx) { const m = this.camera.matrices(w / h); this.sfx.setListener(m.eye, m.forward, m.up); }
     if (!this.paused) this.acc += dt;
     let ticks = 0;
     while (this.acc >= this.tick && ticks < 2) {
@@ -307,7 +361,7 @@ export class Engine {
       const simDt = this.tick * this.world.settings.timeScale;
       this.time += simDt;
       this.world.writeParams(simDt / this.world.settings.substeps, this.sphere, [0, 0, 0], this.boat);
-      this.world.encodeFrame(encoder, this.timer, 0, 1);
+      if (this.world.count > 0) this.world.encodeFrame(encoder, this.timer, 0, 1);   // an empty world (crowd-only scenes) costs nothing
       for (const c of this.crowds) c.update(encoder, simDt, this.time);
     }
     if (this.acc > this.tick * 2) this.acc = 0;
@@ -318,6 +372,7 @@ export class Engine {
     this.timer.encodeResolve(encoder);
     this.device.queue.submit([encoder.finish()]);
     void this.timer.afterSubmit();
+    if (this.frames === 1) hideLoading();
     this.raf = requestAnimationFrame(this.frame);
   };
 }

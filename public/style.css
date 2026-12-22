@@ -91,3 +91,36 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 18px 34px; justify-content: 
 .steps li { counter-increment: step; position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px 14px 58px; color: var(--dim); font-size: 15px; }
 .steps li::before { content: counter(step); position: absolute; left: 16px; top: 13px; width: 28px; height: 28px; border-radius: 50%; background: #1b1a10; border: 1px solid var(--accent); color: var(--accent); font-weight: 700; display: grid; place-items: center; font-size: 14px; }
 .steps li b { color: var(--text); }
+
+/* ---- phones and small tablets ---- */
+html { -webkit-text-size-adjust: 100%; }
+.grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+.install { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .wrap { padding: 0 16px; }
+  section { padding: 44px 0; }
+  section .sub { margin-bottom: 24px; }
+  /* nav: brand and the demo button on the first row, the links wrap below */
+  nav .wrap { height: auto; flex-wrap: wrap; gap: 4px 16px; padding-top: 8px; padding-bottom: 8px; }
+  nav .brand { order: 0; }
+  nav .btn { order: 1; margin-left: auto; padding: 7px 12px; font-size: 13.5px; }
+  nav .sp { display: none; }
+  nav a.link { order: 2; font-size: 14px; padding: 6px 0; }
+  .hero { min-height: 0; }
+  .hero .wrap { padding-top: 64px; padding-bottom: 34px; }
+  .cta .btn, .cta .install { display: block; width: 100%; text-align: center; }
+  .install { font-size: 12.5px; }
+  /* wide tables scroll sideways instead of widening the page */
+  table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  td:first-child { white-space: normal; min-width: 7.5em; }
+  th, td { padding: 8px 10px; }
+  pre { font-size: 12.5px; padding: 12px 14px; }
+  .doc { gap: 22px; padding: 24px 16px 56px; }
+  .doc h1 { font-size: 28px; }
+  .doc h2 { font-size: 21px; margin-top: 34px; }
+  .card:hover { transform: none; }
+}
+@media (max-width: 400px) { .hero h1 { font-size: 31px; } section h2 { font-size: 24px; } }
+/* grid children may shrink below their content (code blocks and long rows then scroll inside themselves) */
+.two > *, .doc > *, .grid > *, .continuum > * { min-width: 0; }
+.doc aside { max-width: 100%; }

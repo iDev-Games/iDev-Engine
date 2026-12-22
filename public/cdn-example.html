@@ -2,13 +2,15 @@
 <!--
   iDev Engine from a CDN: one HTML file, no npm, no bundler. Save it anywhere and open it through a web server
   (https, or http://localhost - WebGPU does not run from file:// or plain http sites).
-  Pin the version (@0.5) so a future release cannot change your page.
+  Pin the version (@0.6) so a future release cannot change your page.
 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="img/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png" />
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
   <title>iDev Engine from a CDN</title>
   <style>html, body { margin: 0; height: 100%; background: #07090d; } canvas { display: block; width: 100vw; height: 100vh; }
          #msg { position: fixed; inset: 0; display: none; place-content: center; padding: 2rem; color: #f88; font: 14px monospace; white-space: pre-wrap; }</style>
@@ -17,8 +19,8 @@
   <canvas id="c"></canvas>
   <div id="msg"></div>
   <script type="module">
-    import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.5/dist-lib/idev-engine.min.js';
-    // the extras live in a second file: import { FluidRenderer } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.5/dist-lib/advanced.min.js';
+    import { Engine, STATE } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.6/dist-lib/idev-engine.min.js';
+    // the extras live in a second file: import { FluidRenderer } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.6/dist-lib/advanced.min.js';
 
     try {
       const engine = await Engine.create(document.getElementById('c'));

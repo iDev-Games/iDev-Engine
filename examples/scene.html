@@ -3,11 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="../img/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="../img/favicon-32.png" />
+  <link rel="apple-touch-icon" href="../img/apple-touch-icon.png" />
   <title>Example: meshes, materials, lights and glTF - iDev Engine</title>
   <link rel="stylesheet" href="./example.css" />
 </head>
 <body>
+  <div id="idev-loading"><img src="../img/brand/idev-face.png" alt="" /><div class="n">iDev <b>Engine</b></div><div class="s">Loading</div></div>
   <canvas id="c"></canvas>
   <div id="caption"><b>Meshes, materials, lights, glTF</b> - your own geometry in the same world as the crowds: PBR materials, textures and a normal map made in code, transparency, a scene graph (the orbiting group carries a light), 600 instanced cubes, a procedural unit as one mesh, a glTF model.<br>
     <span>Drag to orbit, wheel to zoom, <b>click a mesh</b> to make it glow. Source: <code>examples/scene.ts</code>.</span></div>

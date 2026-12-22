@@ -34,6 +34,38 @@ fn fxaaScene(p: vec2<i32>, dims: vec2<i32>) -> vec3<f32> {
   return mix(c, avg, clamp((range - 0.04) * 4.0, 0.0, 0.55));
 }
 
+/** Circle of confusion in pixels for a pixel at linear depth `d` (cells): 0 inside the sharp zone, growing to `cam.dof.y` far from the focus. */
+fn cocOf(d: f32) -> f32 {
+  let F = cam.dof.x;
+  let dd = min(d, 3000.0);
+  return cam.dof.y * clamp((abs(dd - F) - cam.dof.z) / (0.5 * (dd + F)), 0.0, 1.0);
+}
+
+/**
+ * Depth of field: a 28-tap spiral gather over the HDR scene. A neighbour contributes when its own blur disc reaches this pixel, and
+ * pixels behind a closer neighbour do not take its colour unless they are themselves blurred that far, which keeps sharp subjects crisp
+ * against a blurred background and lets blurred foreground bleed over a sharp one.
+ */
+fn dofScene(p: vec2<i32>, base: vec3<f32>, sd: f32, dims: vec2<i32>) -> vec3<f32> {
+  if (cam.dof.x <= 0.0) { return base; }
+  let c0 = cocOf(sd);
+  var acc = base;
+  var wsum = 1.0;
+  let maxR = cam.dof.y;
+  for (var i = 0; i < 28; i++) {
+    let a = f32(i) * 2.39996323;
+    let r = sqrt((f32(i) + 0.5) / 28.0) * maxR;
+    let q = clamp(p + vec2<i32>(i32(round(cos(a) * r)), i32(round(sin(a) * r))), vec2<i32>(0), dims - vec2<i32>(1));
+    let sdq = textureLoad(sceneDepthTex, q, 0).r;
+    let cq = cocOf(sdq);
+    var w = clamp(cq - r + 1.0, 0.0, 1.0);
+    if (sdq > sd) { w = min(w, clamp(c0 - r + 1.0, 0.0, 1.0)); }
+    acc += textureLoad(sceneTex, q, 0).rgb * w;
+    wsum += w;
+  }
+  return acc / wsum;
+}
+
 /**
  * Screen-space ambient occlusion from the linear scene depth (12 fixed taps, spiral pattern). A tap only occludes when its view-space
  * position is ABOVE the tangent plane of the pixel (normal rebuilt from the depth neighbours): flat ground therefore never darkens
@@ -92,7 +124,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
   let dims = vec2<i32>(textureDimensions(depthTex));
   let sd = textureLoad(sceneDepthTex, p, 0).r;
   let rdn = normalize(camRay(pixelNdc(frag.xy)));
-  let scene = fxaaScene(p, dims) * sceneAO(p, sd, dims)
+  let scene = dofScene(p, fxaaScene(p, dims), sd, dims) * sceneAO(p, sd, dims)
     + textureSampleLevel(bloomTex, bloomSamp, (vec2<f32>(p) + vec2<f32>(0.5)) / vec2<f32>(dims), 0.0).rgb;
   if (cam.info.w > 0.5) { return vec4<f32>(tonemap(applyFog(scene, sd, rdn)), 1.0); }   // no fluid this frame
   let d = textureLoad(depthTex, p, 0).r;

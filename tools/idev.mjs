@@ -183,6 +183,8 @@ async function main() {
   ws.close();
 }
 
+// watchdog: a page that never answers must not leave a browser running for ever (default 4 minutes; --timeout <ms>)
+setTimeout(() => { console.error(JSON.stringify({ fatal: 'idev: timed out after ' + (Number(opts.timeout) || 240000) + ' ms' })); cleanup(); process.exit(124); }, Number(opts.timeout) || 240000).unref();
 main().then(() => { cleanup(); process.exit(0); }).catch((e) => {
   console.log(JSON.stringify({ command: cmd, fatal: String(e?.stack ?? e) }, null, 2));
   cleanup();

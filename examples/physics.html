@@ -3,11 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="../img/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="../img/favicon-32.png" />
+  <link rel="apple-touch-icon" href="../img/apple-touch-icon.png" />
   <title>Example: rigid-body physics - iDev Engine</title>
   <link rel="stylesheet" href="./example.css" />
 </head>
 <body>
+  <div id="idev-loading"><img src="../img/brand/idev-face.png" alt="" /><div class="n">iDev <b>Engine</b></div><div class="s">Loading</div></div>
   <canvas id="c"></canvas>
   <div id="caption"><b>Rigid-body physics</b> - a pyramid of crates, a wrecking ball on a rope, a chain, a door with hinge limits, a motor-driven paddle. Meshes follow bodies that stack, slide, roll, bounce, sleep and hang from joints.<br>
     <span><b>Click</b> to shoot a ball at what you aim at. <b>F</b> walks around as a physics character (WASD, Shift, Space, C; Esc to leave): steps, crates you push, a purple L-shaped compound body. Drag to orbit, wheel to zoom. Source: <code>examples/physics.ts</code>.</span></div>

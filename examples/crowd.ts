@@ -17,8 +17,8 @@ async function main() {
   legion.spawn(soldiers);
 
   engine.camera.target = [64, 2.5, 20];
-  engine.camera.distance = 85;
-  engine.camera.pitch = 0.28;
+  engine.camera.distance = 50;
+  engine.camera.pitch = 0.2;
   engine.renderer.shadowFocus = { center: [64, 0, 20], radius: 80 };
 
   // click the ground: blast radius 9 cells (4.5 m)
@@ -47,6 +47,7 @@ async function main() {
 }
 
 main().catch((e) => {
+  document.getElementById('idev-loading')?.remove();
   const el = document.getElementById('err')!;
   el.style.display = 'grid';
   el.textContent = String(e?.message ?? e);

@@ -3,11 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="../img/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="../img/favicon-32.png" />
+  <link rel="apple-touch-icon" href="../img/apple-touch-icon.png" />
   <title>Example: heightfield terrain - iDev Engine</title>
   <link rel="stylesheet" href="./example.css" />
 </head>
 <body>
+  <div id="idev-loading"><img src="../img/brand/idev-face.png" alt="" /><div class="n">iDev <b>Engine</b></div><div class="s">Loading</div></div>
   <canvas id="c"></canvas>
   <div id="caption"><b>Heightfield terrain</b> - generated in code, lit and shadowed like every other mesh, with trees placed on the ground by height and slope, a flattened building pad, and live editing.<br>
     <span><b>Click</b> raises a hill, <b>Shift+click</b> digs a crater, <b>F</b> walks on it in first person (mouse look, WASD, Shift run, Space jump, C crouch, Esc or F to leave), <b>B</b> blasts the marching legion into ragdolls that tumble down the hill. Source: <code>examples/terrain.ts</code>.</span></div>

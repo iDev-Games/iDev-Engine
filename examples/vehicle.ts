@@ -1,7 +1,7 @@
 import { Engine, Material, Mesh, Vehicle, boxGeometry } from '../src/index';
 
 // A drivable car made only of rigid bodies and hinge motors: a chassis, four wheels, steering knuckles. Drive it over hills, a ramp and a
-// wall of crates. W/S or Up/Down = throttle / reverse, A/D or Left/Right = steer, Space = brake, R = put it back.
+// wall of crates. Click = an explosion that throws the crates and the car. W/S or Up/Down = throttle / reverse, A/D or Left/Right = steer, Space = brake, R = put it back.
 async function main() {
   const canvas = document.getElementById('c') as HTMLCanvasElement;
   const engine = await Engine.create(canvas);
@@ -25,6 +25,18 @@ async function main() {
   const spawn = () => ({ position: [128, gy + 1.3, 124] as [number, number, number], heading: 0 });
   let car = new Vehicle(physics, engine.scene, spawn());
 
+  // HUD (engine.ui, an HTML overlay), a label that follows the crate wall, and sound (engine.audio: procedural, starts on the first key press)
+  const ui = engine.ui, audio = engine.audio;
+  const speedo = ui.text('0 km/h', { anchor: 'bottom-right', x: 22, y: 38, size: 34, bold: true });
+  const speedBar = ui.bar({ anchor: 'bottom-right', x: 22, y: 20, width: 190, height: 10, color: '#ffd66b', value: 0 });
+  ui.label([112 + 6, gy + 9, 100], 'Crates', { size: 14 });
+
+  // click anywhere on the ground: one explosion for the whole world (engine.explode also shoves the car and the crates)
+  engine.camera.onClick = (px, py) => {
+    const hit = engine.pickMesh(px, py);
+    if (hit) { engine.explode(hit.point[0], hit.point[1], hit.point[2], 7, 130); engine.effects.explosion([hit.point[0], hit.point[1] + 1, hit.point[2]], 7); ui.floatText([hit.point[0], hit.point[1] + 4, hit.point[2]], 'BOOM!', { size: 30 }); }
+  };
+
   const keys = new Set<string>();
   window.addEventListener('keydown', (e) => {
     keys.add(e.key.toLowerCase());
@@ -35,6 +47,9 @@ async function main() {
   const down = (...k: string[]) => k.some((x) => keys.has(x));
 
   engine.onFrame(() => {
+    const kmh = Math.abs(car.speed) * 0.5 * 3.6;
+    speedo.set(Math.round(kmh) + ' km/h'); speedBar.value = Math.abs(car.speed) / 45;
+    audio.setEngine(Math.abs(car.speed) / 45, (down('w', 'arrowup') || down('s', 'arrowdown')) ? 1 : 0.1);
     car.drive((down('w', 'arrowup') ? 1 : 0) - (down('s', 'arrowdown') ? 1 : 0), (down('d', 'arrowright') ? 1 : 0) - (down('a', 'arrowleft') ? 1 : 0), down(' ') ? 1 : 0);
     // chase camera: sit behind the car, smoothly
     const p = car.chassis.position, q = car.chassis.quaternion;
@@ -52,6 +67,7 @@ async function main() {
 }
 
 main().catch((e) => {
+  document.getElementById('idev-loading')?.remove();
   const el = document.getElementById('err')!;
   el.style.display = 'grid';
   el.textContent = String(e?.message ?? e);

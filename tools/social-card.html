@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- The 1200 x 630 social share card (og:image / twitter:image). Render with:
+     npm run ai -- shot --page tools/social-card.html --size 1224x769 --out public/img/social.png; then: magick public/img/social.png -quality 86 public/img/social.jpg -->
+<html lang="en"><head><meta charset="UTF-8" /><title>iDev Engine social card</title>
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #080b10; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  .bg { position: absolute; inset: 0; background: url("/img/dam.png") center 40% / cover; filter: saturate(1.1); }
+  .shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,11,16,.96) 0%, rgba(8,11,16,.88) 42%, rgba(8,11,16,.25) 100%); }
+  .brand { position: absolute; left: 72px; top: 92px; width: 640px; color: #fff; }
+  .row { display: flex; align-items: center; gap: 26px; }
+  .row img { width: 138px; height: 138px; }
+  .name { font-size: 84px; font-weight: 800; letter-spacing: -.02em; line-height: 1; }
+  .name b { color: #ffd66b; }
+  .tag { margin-top: 38px; font-size: 40px; line-height: 1.22; font-weight: 600; color: #e7f0fa; }
+  .tag em { color: #ffd66b; font-style: normal; }
+  .sub { margin-top: 26px; font-size: 24px; color: #9db4cc; }
+  .url { position: absolute; left: 72px; bottom: 44px; font-size: 24px; color: #ffd66b; letter-spacing: .02em; }
+</style></head>
+<body>
+  <div class="bg"></div><div class="shade"></div>
+  <div class="brand">
+    <div class="row"><img src="/img/brand/idev-face.png" alt="" /><div class="name">iDev <b>Engine</b></div></div>
+    <div class="tag">The WebGPU game engine for worlds that <em>break, flow and move</em>.</div>
+    <div class="sub">GPU physics, 100,000 soldiers, no asset files.</div>
+  </div>
+  <div class="url">npm i idev-engine</div>
+</body></html>

@@ -1,4 +1,5 @@
 import { OrbitCamera } from './render/camera';
+import { hideLoading } from './core/loading';
 import { Sfx } from './audio/sfx';
 import { Crowd, STATE, type SoldierInit } from './crowd/crowd';
 import { UNITS } from './modeling/registry';
@@ -26,6 +27,7 @@ const FRAME_DT = 1 / 60;
 const hud = document.getElementById('hud')!;
 const errEl = document.getElementById('err')!;
 function fail(msg: string) {
+  hideLoading();
   errEl.style.display = 'grid';
   errEl.textContent = msg;
   console.error(msg);
@@ -64,6 +66,24 @@ async function main() {
   const demo = query.get('demo') ?? (matParam === null && !query.has('scene') ? 'battle' : null);
   const startMat: Material = demo === 'army' || demo === 'battle' || demo === 'forest' || demo === 'ragdoll' || demo === 'inspect' ? 'solid' : demo === 'models' ? 'grains'
     : matParam === 'grains' || matParam === 'solid' || matParam === 'mixed' ? matParam : 'water';
+  // Demo caption (same card as the example pages) and the developer HUD: demos show the caption and hide the HUD (?hud=1 or the physics
+  // sandbox, ?mat=..., show it); H hides everything for recording.
+  const DEMO_INFO: Record<string, { title: string; text: string; controls: string }> = {
+    battle: { title: 'The siege', text: 'An army storms a voxel castle. Stone, rubble, soldiers and ragdolls are all simulated on the GPU.', controls: '<b>Click</b> to use the selected weapon (<b>Z</b> explosive, <b>X</b> cannonball, <b>C</b> cutter). Drag to orbit, wheel to zoom, <b>H</b> hides this text.' },
+    models: { title: 'Unit line-up', text: 'Every soldier type playing every animation clip, built entirely from code.', controls: 'Drag to orbit, wheel to zoom, <b>H</b> hides this text.' },
+    army: { title: 'Army march', text: 'A large army marches on the castle; flying debris kills the soldiers it hits.', controls: 'Drag to orbit, wheel to zoom, <b>H</b> hides this text.' },
+    forest: { title: 'The forest', text: '100,000 procedural trees, each swaying in the wind, with first-person walking and an axe.', controls: '<b>Click</b> to capture the mouse, <b>WASD</b> walk, <b>Shift</b> run, <b>left-click</b> swings the axe at a tree, <b>H</b> hides this text.' },
+    ragdoll: { title: 'Active ragdoll', text: 'Nothing is animated: muscles and a balance controller keep the dummy on its feet.', controls: '<b>Click</b> the dummy to shove it, <b>Shift+click</b> hard, <b>Space</b> go limp / recover, <b>R</b> reset, <b>H</b> hides this text.' },
+    inspect: { title: 'Model inspector', text: 'A studio view for checking a unit from every angle.', controls: 'Drag to orbit, wheel to zoom, <b>H</b> hides this text.' },
+    crash: { title: 'Truck crash', text: 'A truck built from bonded particles hits a concrete barrier and crumples plastically.', controls: '<b>Z X C</b> choose a tool, <b>click</b> to use it, drag to orbit, <b>H</b> hides this text.' },
+  };
+  {
+    const key = demo ?? (query.get('scene') === 'crash' ? 'crash' : null);
+    const info = key ? DEMO_INFO[key] : undefined;
+    const cap = document.getElementById('caption')!;
+    if (info) { cap.innerHTML = `<b>${info.title}</b> - ${info.text}<br><span>${info.controls}</span>`; cap.style.display = 'block'; }
+    if (key !== null && query.get('hud') !== '1') document.getElementById('hud')!.style.display = 'none';
+  }
   const world = await ParticleWorld.create(device, MAX_GRID, MAX_PARTICLES, startMat);
   const renderer = await ParticleRenderer.create(device, context, format, world);
   const camera = new OrbitCamera(canvas);
@@ -438,7 +458,8 @@ async function main() {
     } else if (e.key === 'v' || e.key === 'V') {
       view = view === 'surface' ? 'particles' : 'surface';
     } else if (e.key === 'h' || e.key === 'H') {
-      hud.style.display = hud.style.display === 'none' ? '' : 'none';
+      if (demo !== null || query.has('scene')) document.body.classList.toggle('clean');      // demos: hide the caption and back link for recording
+      else hud.style.display = hud.style.display === 'none' ? '' : 'none';                  // the physics sandbox: toggle the developer HUD
     } else if (e.key === 't' || e.key === 'T') {
       const steps = [1, 1.5, 2, 3, 4];
       const i = steps.indexOf(world.settings.timeScale);
@@ -614,6 +635,7 @@ async function main() {
   let fps = 0;
   let frameMs = 0;
 
+  let loadingHidden = false;
   function frame(now: number) {
     const dtReal = Math.min((now - last) / 1000, 0.1);
     last = now;
@@ -688,6 +710,7 @@ async function main() {
     device.queue.submit([encoder.finish()]);
     rig?.probe?.afterSubmit();
     void timer.afterSubmit();
+    if (!loadingHidden) { loadingHidden = true; hideLoading(); }
 
     frames++;
     if (now - hudT > 500) {
@@ -698,7 +721,7 @@ async function main() {
       const sub = world.settings.substeps;
       const t = timer.ms;
       hud.textContent =
-        `iDev Games Engine  -  WebGPU particle prototype\n` +
+        `iDev Engine  -  physics sandbox\n` +
         `material   ${world.settings.material}${world.settings.material === 'water' ? `   iterations ${world.settings.iterations}` : ''}   view ${view}   speed x${world.settings.timeScale}\n` +
         `particles  ${world.count.toLocaleString()}   grid ${world.grid.join('x')}   substeps ${sub}\n` +
         `fps        ${fps.toFixed(0)}  (${frameMs.toFixed(1)} ms/frame)\n` +

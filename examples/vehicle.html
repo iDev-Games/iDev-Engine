@@ -3,14 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="../img/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="../img/favicon-32.png" />
+  <link rel="apple-touch-icon" href="../img/apple-touch-icon.png" />
   <title>Example: drivable vehicle - iDev Engine</title>
   <link rel="stylesheet" href="./example.css" />
 </head>
 <body>
+  <div id="idev-loading"><img src="../img/brand/idev-face.png" alt="" /><div class="n">iDev <b>Engine</b></div><div class="s">Loading</div></div>
   <canvas id="c"></canvas>
   <div id="caption"><b>A car from rigid bodies</b> - a chassis, four sphere wheels on hinge motors and steering knuckles, driving on terrain, over a ramp and into a wall of crates.<br>
-    <span><b>W / S</b> or Up / Down drive and reverse, <b>A / D</b> or Left / Right steer, <b>Space</b> brakes, <b>R</b> puts it back. Source: <code>examples/vehicle.ts</code>.</span></div>
+    <span><b>W / S</b> or Up / Down drive and reverse, <b>A / D</b> or Left / Right steer, <b>Space</b> brakes, <b>Click</b> the ground to set off an explosion that throws the crates and the car, <b>R</b> puts it back. Source: <code>examples/vehicle.ts</code>.</span></div>
   <a id="back" href="../examples.html">&larr; all examples</a>
   <div id="err"></div>
   <script type="module" src="./vehicle.ts"></script>

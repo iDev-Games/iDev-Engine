@@ -130,7 +130,9 @@ export function settingsFor(material: Material): SimSettings {
 
 const WG = Number(params.get('wg')) || 128;
 const SCAN_WG = 256;
-const PARAM_BYTES = 192; // 12 x vec4: see Params in shaders/common.wgsl
+/** Most rigid bodies of the CPU physics world the GPU particles collide with at once (see `setBodyColliders`). */
+export const MAX_BODY_COLLIDERS = 16;
+const PARAM_BYTES = 192 + 16 + 2 * 16 * MAX_BODY_COLLIDERS; // 12 x vec4 + nx + xs[16] + xv[16]: see Params in shaders/common.wgsl
 
 
 /** Rest density of a unit-spacing cubic lattice under the poly6 kernel (h = 2, mass = 1). */
@@ -875,6 +877,11 @@ export class ParticleWorld {
   }
 
   /** Upload per-frame uniforms. Call once before encodeFrame. */
+  /** Moving spheres from rigid bodies: 8 floats each (x, y, z, radius, vx, vy, vz, unused), at most MAX_BODY_COLLIDERS. */
+  private bodyColliders: Float32Array = new Float32Array(0);
+  /** The rigid bodies that water, grains and debris collide with this frame (`engine.enablePhysics` feeds this from bodies with `pushParticles`). */
+  setBodyColliders(spheres: Float32Array) { this.bodyColliders = spheres; }
+
   writeParams(
     dt: number,
     sphere: [number, number, number, number],
@@ -903,6 +910,12 @@ export class ParticleWorld {
     u[45] = this.rigid.active ? this.rigid.bodyHigh : 0;
     u[46] = this.sparseSlots - 1;
     u[47] = this.sparseSlots * 64;
+    const nx = Math.min(MAX_BODY_COLLIDERS, this.bodyColliders.length / 8);
+    u[48] = nx;
+    for (let k = 0; k < nx; k++) {
+      for (let c = 0; c < 4; c++) f[52 + k * 4 + c] = this.bodyColliders[k * 8 + c];                                  // centre + radius
+      for (let c = 0; c < 3; c++) f[52 + MAX_BODY_COLLIDERS * 4 + k * 4 + c] = this.bodyColliders[k * 8 + 4 + c];    // velocity
+    }
     this.device.queue.writeBuffer(this.params, 0, this.paramData);
   }
 

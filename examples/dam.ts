@@ -1,4 +1,4 @@
-import { Engine, Terrain } from '../src/index';
+import { Engine, Material, Mesh, Terrain, boxGeometry } from '../src/index';
 
 /** Canyon walls around the 128 x 128 simulation box, so the flood reads as a valley and not a tank: flat inside, cliffs and hills outside. */
 function canyon(): Terrain {
@@ -27,8 +27,25 @@ async function main() {
   engine.scene.add(valley);
   engine.useTerrain(valley);
   const world = engine.world;
+  const physics = engine.enablePhysics();      // rigid bodies share the world: the crates below float on the water
   world.mixedScene = 'dam';
-  const build = () => { world.reset(280_000); };
+  // wooden crates on the reservoir: they float (buoyancy from the GPU water) and the flood carries them away when the dam goes
+  const wood = new Material({ color: 0xb08a55, roughness: 0.85 });
+  const crates: ReturnType<typeof physics.addMesh>[] = [];
+  const dropCrates = () => {
+    for (const b of crates) { physics.removeBody(b); if (b.mesh) engine.scene.remove(b.mesh); }
+    crates.length = 0;
+    for (let i = 0; i < 14; i++) {
+      const m = new Mesh(boxGeometry(2, 2, 2), wood);
+      m.position = [18 + (i % 7) * 15, 30 + (i % 3) * 3, 30 + Math.floor(i / 7) * 14];
+      engine.scene.add(m);
+      crates.push(physics.addMesh(m, { mass: 1.2, friction: 0.5, canSleep: false }));
+    }
+  };
+  const build = () => {
+    world.reset(280_000);
+    dropCrates();
+  };
   build();
   engine.renderer.shadowFocus = { center: [64, 8, 80], radius: 90 };
 
@@ -51,7 +68,9 @@ async function main() {
     const hit = await world.pick(origin, dir);
     if (hit.kind !== 'particle') return;
     const r = shift ? 12 : 7;
-    world.explode(hit.point[0] + dir[0] * 2, hit.point[1] + dir[1] * 2, hit.point[2] + dir[2] * 2, r, shift ? 160 : 120);
+    const bx = hit.point[0] + dir[0] * 2, by = hit.point[1] + dir[1] * 2, bz = hit.point[2] + dir[2] * 2;
+    world.explode(bx, by, bz, r, shift ? 160 : 120);
+    engine.effects.explosion([bx, by, bz], r * 0.9);
   };
 
   // cinematic: a slow drift from the valley up to the dam face
@@ -64,10 +83,11 @@ async function main() {
 
   engine.start();
   (window as unknown as { __started: boolean }).__started = true;
-  (window as unknown as { __example: unknown }).__example = { engine, world };
+  (window as unknown as { __example: unknown }).__example = { engine, world, physics };
 }
 
 main().catch((e) => {
+  document.getElementById('idev-loading')?.remove();
   const el = document.getElementById('err')!;
   el.style.display = 'grid';
   el.textContent = String(e?.message ?? e);

@@ -93,6 +93,17 @@ fn members(@builtin(global_invocation_id) gid: vec3<u32>) {
       f += nn * max(4.0 * k * (sr - dl) - 2.0 * damp * vrel, 0.0);
     }
   }
+  for (var xi = 0u; xi < params.nx.x; xi++) {
+    let xc = params.xs[xi];
+    let xr = xc.w + 0.5;
+    let dx = p - xc.xyz;
+    let dxl = length(dx);
+    if (dxl < xr) {
+      let nn = dx / max(dxl, 1e-5);
+      let vrel = dot(v0.xyz - params.xv[xi].xyz, nn);
+      f += nn * max(4.0 * k * (xr - dxl) - 2.0 * damp * vrel, 0.0);
+    }
+  }
   // Ground: the terrain surface (or the plane y = 0.5 without one).
   let gnd = terrainHeight(p.x, p.z);
   let gn = terrainNormal(p.x, p.z);

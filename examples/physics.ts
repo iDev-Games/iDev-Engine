@@ -110,8 +110,8 @@ async function main() {
   document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && fps.enabled) fps.disable(); });
   engine.onFrame((dt) => fps.update(dt));
 
-  engine.camera.target = [62, 8, 72];
-  engine.camera.distance = 130;
+  engine.camera.target = [62, 7, 80];
+  engine.camera.distance = 80;
   engine.camera.pitch = 0.3;
   engine.camera.yaw = 0.4;
   const hud = document.getElementById('caption')!.querySelector('span');
@@ -123,6 +123,7 @@ async function main() {
 }
 
 main().catch((e) => {
+  document.getElementById('idev-loading')?.remove();
   const el = document.getElementById('err')!;
   el.style.display = 'grid';
   el.textContent = String(e?.message ?? e);
