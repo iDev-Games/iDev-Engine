@@ -1,0 +1,4 @@
+{
+  "_note": "Limits for the HEADLESS GPU of the machine that wrote them (measured 2026-12-23: world 5.4 ms GPU, main pass 5.2 ms, 77 fps). They catch regressions, not absolute speed: re-measure with `node tools/idev.mjs budget --page examples/world.html` and loosen on a slower GPU.",
+  "world": { "minFps": 40, "gpuMs": 9, "mainPassMs": 8.5 }
+}

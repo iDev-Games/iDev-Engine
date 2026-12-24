@@ -54,7 +54,13 @@ export class ShadowMap {
   /** Fit the light's orthographic box around a sphere (centre, radius in world units) and upload it. */
   update(center: Vec3, radius: number, solidCount: number, sun: Vec3 = SUN) {
     const l = normalize(sun);
-    const eye: Vec3 = [center[0] + l[0] * radius * 1.8, center[1] + l[1] * radius * 1.8, center[2] + l[2] * radius * 1.8];
+    let eye: Vec3 = [center[0] + l[0] * radius * 1.8, center[1] + l[1] * radius * 1.8, center[2] + l[2] * radius * 1.8];
+    // snap the map to its own texel grid: when the focus follows a walker or a car, a map that slides by fractions of a texel makes every shadow edge crawl and shimmer
+    const first = lookAt(eye, center, [0, 1, 0]), texel = (2 * radius) / this.size;
+    const cx = first.right[0] * center[0] + first.right[1] * center[1] + first.right[2] * center[2], cy = first.up[0] * center[0] + first.up[1] * center[1] + first.up[2] * center[2];
+    const sx = Math.round(cx / texel) * texel - cx, sy = Math.round(cy / texel) * texel - cy;
+    center = [center[0] + first.right[0] * sx + first.up[0] * sy, center[1] + first.right[1] * sx + first.up[1] * sy, center[2] + first.right[2] * sx + first.up[2] * sy];
+    eye = [center[0] + l[0] * radius * 1.8, center[1] + l[1] * radius * 1.8, center[2] + l[2] * radius * 1.8];
     const { view } = lookAt(eye, center, [0, 1, 0]);
     const proj = ortho(-radius, radius, -radius, radius, 0.1, radius * 3.8);
     this.data.set(mul(proj, view), 0);

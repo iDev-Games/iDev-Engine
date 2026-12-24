@@ -242,5 +242,53 @@ Gap list vs three.js/Babylon, in the order that unblocks the most users:
 5. **Developer experience:** scene editor/inspector, `npm create` template, StackBlitz starter, API docs, benchmark page vs three.js, stable 1.0 API.
 
 
+## 0.7.0 so far
+
+- 2026-12-24: BUILDINGS (houses, sheds, barns you can walk into, villages in the endless world, lit at night) done. Next: a second floor and stairs, soft-body car damage, voxel destruction in the open world, characters and combat, the game kit.
+
+- 2026-12-23: ENDLESS WORLD (WorldGen + streaming terrain window, edits kept, roads/rivers per region) and DAY/NIGHT + WEATHER (DayNight, renderer atmosphere) done. Next on the way to DayZ / GTA / No Man's Sky / Teardown / BeamNG: enterable buildings, soft-body car damage, voxel destruction in the open world, characters and combat, the game kit. Measured: world main pass 5.2 ms, region 15-20 ms, scroll 30 ms.
+Input system with gamepad and touch, game kit (clock, tweens, scenes, saves, sound files and music), flow-field pathfinding for crowds, hydrostatic water pressure on solids (dam with pinned foundation), mesh colliders (voxelized to boxes), Draco decoder hook, smoke retries, budget ladder measured with GPU timestamps (headless frame intervals quantize to 5 ms: use pass-profile). Open: models and demo polish (archer first), texture splatting, water over terrain, KTX2, network layer, state machines and IK for characters.
+
 ## 0.6.0 status (2026-12)
 Shipped in 0.6.0: the two physics worlds interact (engine.explode, rigid bodies push GPU water and debris, buoyancy and flow), hinge limits/motors/springs, drivable Vehicle with suspension, dam-break demo, effects (fire/smoke/sparks), UI and text overlay, procedural audio hooks, terrain painting, crowd far LOD (-36% GPU on 100k soldiers), per-pass GPU profiler, `npm run gpu-report`, loading splash, brand mark and social card, phone-friendly site and touch camera, demo shell. Not done / next: depth of field and TAA, water pressure on solids, terrain texture splatting proper, 3D positional audio, engine.budget still unproven (measurements on the dev machine drift 2x between runs; needs a quiet GPU), more GPUs via gpu-report, a real playable game on top of the dam demo, model polish (archer first).
+
+## One world status
+
+Done: Land Rover model driving in the world, natural road networks (A* routes, spanning tree and loops), terrain demo retired to a test fixture, terrain tools, roads with grade and plant masks, chopping into rigid bodies, walk/drive in one page, the forest and vehicle demos retired. Next: Land Rover model, car damage (panels off, dents, then soft body), rivers (channel + flowing surface, buoyancy; particle water window at fords), retire the terrain and BeamNG-style crash demos when covered.
+
+## Foliage status
+
+Done: tree generator (4 species, 3 LODs), grass tufts, camera-following cell-hashed fields, wind, alpha-tested shadows, terraform refresh. Open: frustum/chunk culling, far impostors, understorey, interaction (wind from blasts and the player), biomes by altitude and moisture, planets (a spherical ground with `heightAt` per face), seasons.
+
+## Animation status
+
+Done: oscillator channels, keyframed channels (closed cubics, GPU table), cloth as extra joints with phase-lagged oscillators and keys, film-strip viewer. Open: real cloth/spring simulation (state per soldier, wind, reaction to turning and hits), foot IK / planting, root-motion-aware attacks, more than 8 clips, ragdolls for models with more than 13 joints, a clip preview with a play button for humans.
+
+## Modeller wishlist (things I could not do while remodelling the Golf; each is a missing feature)
+
+Written by the AI that drove the modelling work. Ranked by how much time each cost.
+
+1. **Panels that span lofts / caps.** `detach`, `opening` and `panel` work on one loft's cells only; flat end caps cannot be part of a hinged panel (the tailgate cannot include the vertical rear face, the front face needs decals). Fix: allow caps as cells, or a `detach` that takes cells from several parts.
+2. **Non-rectangular openings and panels.** PARTLY DONE: `LowPoly.patch` (free-form surface pieces) and the `cut` cell predicate now give trapezoid glass without steps. Still missing: a true polygon CUT (a recessed non-rectangular opening with depth).
+3. **Position-based addressing.** Openings and doors only land on existing rings; I insert stations by hand and hunt for point indices. Fix: `ringAt(z)` auto-insertion and `iOf(worldPoint)` / named profile landmarks.
+4. **Real shut lines and cell-level creases.** Panel gaps are faked by `gap`; no per-edge crease control inside a smooth group.
+5. **Booleans between lofts.** Wheel arches are profile hacks; there is no cut/union between two parts.
+6. **Decal limits.** No gradients or alpha, cost grows with area x resolution; no UVs or baking.
+7. **Interior edge comparison.** PARTLY DONE (`tools/edgecompare.mjs`, `lintSurfaces`): `inspect --ref` reports edge recall/precision/F1 and the worst cells with an overlay picture, and the surface lint finds z-fighting. Edge score now feeds the fit loop (`--edge-weight`); still missing: moving more than one parameter at a time, edges from part boundaries instead of shading, and ignoring what the photo shows through the glass. Original note: **Interior edge comparison.** The fit loop only sees outlines (silhouette IoU) and moves one parameter at a time. Window lines, lamp shapes and shut lines need edge-map comparison and an automatic per-view diagnosis.
+8. **Live preview.** DONE (`tools/live.mjs`): a look costs 2-3 s. Still missing: hot rebuild when a HELPER module (lowpoly.ts) changes, and a tiny CPU-only silhouette check with no GPU at all.
+9. **Mirrored `detach`** DONE (`detachPair`); 2-4 bone skinning still open. Original: **Mirrored `detach`** for left/right pairs (I build four doors by hand) and **2-4 bone skinning** in the crowd renderer.
+10. **Bug class found:** flags on triangles (`hole`) were silently dropped by the winding flip in `loftMesh`, so the body was not cut and z-fought with the doors. Models need a validator that reports coincident surfaces (z-fight candidates).
+
+**Update:** items 1 (caps: `capRings`), 2 (polygon cuts, approximated by cells), 3 (`insertRings`), 5 (`carveRings`, `LowPoly.boolean`), 9 (2-4 bone skinning) and the fit loop's single-parameter limit are now implemented (see the AI guide, "Heavy-duty shape tools"). Still open: exact (non-stepped) polygon cuts, booleans on large meshes (BSP is slow above a few thousand triangles), UV-less decal cost.
+
+
+## Characters (status)
+
+The modeller has character tools (`shell`, `hand`, `foot`, `bend` welds, per-vertex weights, `addFace`), `lowPolyFigure` / `lowPolyPerson` (a person from a seed), and a skinned CPU rig (`meshesFromModel({ skinned: true })`). The world's villagers use them (about 4300 triangles each, world budget unchanged within noise). Open: a woman's and a child's silhouette, hair styles, more clothes, ears and a solid nose, the hem slits, a skinned rig for the animals, and moving the crowd's soldiers onto the same body.
+
+
+## World demo (status)
+
+The world demo is complete as a showcase: streaming terrain, day/night and weather, rivers and lakes, buildings with floors, stairs, furniture and doors, props that break, villagers (generated people on the skinned rig) and wildlife, a driveable Defender with damage, and ambient sound (wind, rain, birds, crickets, footsteps, the car). Open: tune the audio by ear, sounds for doors and animals, destructible buildings, NPC pathfinding round houses.
+
+The world's Land Rover is a BeamNG-style soft body (a node and beam lattice skinned on the GPU, plastic beams) with a five-gear engine, exhaust smoke and mud; the truck crash demo was retired for it. Open: beam suspension and tyres that carry load, a bent wheel changing the handling, parts that break free besides the doors and the bonnet, a lattice that collides with the world.

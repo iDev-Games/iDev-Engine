@@ -109,6 +109,17 @@ fn fs(in: VSOut) -> Out {
   let dSpeck = 1.0 - smoothstep(0.03, 0.10, fw);    // fine grain fades first
   let dBump = 1.0 - smoothstep(0.05, 0.16, fw);
   let edge = min(0.5 - abs(in.uv.x), 0.5 - abs(in.uv.y));     // distance to the cube face edge
+  // Chiselled block profile (running bond), computed before any branch so its screen derivatives are legal: a bevelled edge, a rounded face.
+  let buv = in.uv + vec2<f32>(0.5);
+  let brv = buv.y * 2.0;
+  let brow = floor(brv);
+  let bru = buv.x + 0.5 * (brow - 2.0 * floor(brow * 0.5));
+  let bm = min(min(fract(bru), 1.0 - fract(bru)), min(fract(brv), 1.0 - fract(brv)));
+  let bh0 = smoothstep(0.0, 0.07, bm) * 0.035 + smoothstep(0.07, 0.35, bm) * 0.02;      // height in cells
+  let dhx = dpdx(bh0);
+  let dhy = dpdy(bh0);
+  let pdx = dpdx(wp);
+  let pdy = dpdy(wp);
   if (in.cls > 0.5 && in.status > 0.5) {
     // ---- vehicle: glossy red paint over steel, dark rubber tyres. Particles keep their cube faces so crumpled metal reads as
     // folded panels; the edge darkening gives the panel-gap look.
@@ -123,30 +134,43 @@ fn fs(in: VSOut) -> Out {
     }
     ao = 0.55 + 0.45 * smoothstep(0.0, 0.12, edge);
   } else if (in.status > 1.15) {
-    // ---- masonry: dressed-stone blocks in running bond (2 courses per cell, offset by half a block) ----
-    let uv = in.uv + vec2<f32>(0.5);
-    let rv = uv.y * 2.0;
-    let row = floor(rv);
-    let ru = uv.x + 0.5 * (row - 2.0 * floor(row * 0.5));
-    let col = floor(ru);
-    let fu = fract(ru);
-    let fv = fract(rv);
-    let m = min(min(fu, 1.0 - fu), min(fv, 1.0 - fv));
+    // ---- masonry: dressed-stone blocks in running bond (2 courses per cell, offset by half a block), chiselled, cracked, weathered ----
+    let row = brow;
+    let col = floor(bru);
+    let m = bm;
     let mortar = (1.0 - smoothstep(0.025, 0.065, m)) * dMortar;
     let bh = hash13(vec3<f32>(col, row, in.idHash * 91.0 + f32(in.face)));
+    let bh2 = hash13(vec3<f32>(row, col, in.idHash * 17.0 + 3.0));
     let grain = fbm3(wp * 2.6);
     let speck = vnoise3(wp * 14.0);
-    let brick = mix(vec3<f32>(0.255, 0.225, 0.190), vec3<f32>(0.380, 0.330, 0.265), bh) * (0.70 + 0.60 * mix(0.5, grain, dMortar)) * (0.88 + 0.24 * mix(0.5, speck, dSpeck));
-    albedo = mix(brick, vec3<f32>(0.30, 0.285, 0.26) * (0.8 + 0.4 * grain), mortar);
-    albedo = mix(vec3<f32>(0.31, 0.275, 0.225), albedo, 0.35 + 0.65 * dMortar);   // distant walls: average stone tone
-    // bump: tilt the normal by the noise gradient
+    // each block its own stone: warm sandstone to cool grey, with a darker or lighter cast
+    let tone = mix(vec3<f32>(0.20, 0.185, 0.17), vec3<f32>(0.46, 0.385, 0.29), bh * bh * 0.5 + bh * 0.5);
+    let cool = mix(vec3<f32>(1.0), vec3<f32>(0.88, 0.94, 1.04), step(0.72, bh2));
+    var brick = tone * cool * (0.6 + 0.8 * mix(0.5, grain, dMortar)) * (0.86 + 0.28 * mix(0.5, speck, dSpeck));
+    // hairline cracks (thin dark veins per block) and pits
+    let crack = 1.0 - smoothstep(0.0, 0.035, abs(vnoise3(wp * 3.1 + vec3<f32>(bh * 23.0)) - 0.5)) * 1.0;
+    let pit = smoothstep(0.78, 0.9, vnoise3(wp * 22.0 + vec3<f32>(bh2 * 9.0)));
+    brick = brick * (1.0 - 0.45 * crack * dSpeck * step(0.55, bh2)) * (1.0 - 0.3 * pit * dSpeck);
+    // weathering: rain streaks run down the wall, damp green-black growth collects near the ground and in the joints
+    let streak = fbm3(vec3<f32>(wp.x * 4.0 + wp.z * 4.0, wp.y * 0.35, 7.0));
+    brick = brick * (0.7 + 0.5 * streak);
+    let damp = (1.0 - smoothstep(0.4, 5.0, wp.y)) * smoothstep(0.35, 0.8, fbm3(wp * 1.3 + vec3<f32>(11.0)));
+    brick = mix(brick, vec3<f32>(0.10, 0.14, 0.06) * (0.8 + 0.5 * grain), 0.55 * damp * dMortar);
+    albedo = mix(brick, vec3<f32>(0.26, 0.25, 0.23) * (0.8 + 0.4 * grain), mortar);
+    albedo = mix(vec3<f32>(0.29, 0.26, 0.215), albedo, 0.45 + 0.55 * dMortar);   // distant walls: average stone tone
+    // bump: the chiselled block profile (a bevel into each joint) plus fine grain
+    let r1 = cross(pdy, n);
+    let r2 = cross(n, pdx);
+    let det = dot(pdx, r1);
+    let grad = sign(det) * (dhx * r1 + dhy * r2);
+    n = normalize(abs(det) * n - 2.2 * dBump * grad);
     let e = 0.06;
     let g = vec3<f32>(fbm3(wp * 5.0 + vec3<f32>(e, 0.0, 0.0)) - fbm3(wp * 5.0 - vec3<f32>(e, 0.0, 0.0)),
                       fbm3(wp * 5.0 + vec3<f32>(0.0, e, 0.0)) - fbm3(wp * 5.0 - vec3<f32>(0.0, e, 0.0)),
                       fbm3(wp * 5.0 + vec3<f32>(0.0, 0.0, e)) - fbm3(wp * 5.0 - vec3<f32>(0.0, 0.0, e)));
     n = normalize(n - 0.55 * dBump * (g - n * dot(g, n)));
-    ao = (0.72 + 0.28 * smoothstep(0.0, 0.10, edge)) * (1.0 - 0.35 * mortar);
-    rough = 0.93;
+    ao = (0.72 + 0.28 * smoothstep(0.0, 0.10, edge)) * (0.62 + 0.38 * smoothstep(0.0, 0.09, m)) * (1.0 - 0.2 * damp);
+    rough = mix(0.93, 0.8, damp * 0.6);
   } else if (in.status > 0.5) {
     // ---- rubble: broken rock, lighter dusty faces ----
     let grain = fbm3(wp * 3.4 + in.idHash * 40.0);

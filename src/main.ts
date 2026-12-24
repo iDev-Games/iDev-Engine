@@ -12,8 +12,6 @@ import { Boat } from './physics/boat';
 import { GpuTimer } from './core/timer';
 import { Siege } from './battle/siege';
 import { VehicleRig } from './vehicle/rig';
-import { Forest } from './demos/forest';
-import { Felling } from './demos/felling';
 import { Ragdoll } from './demos/ragdoll';
 import { Inspector } from './demos/inspect';
 import { SoftMesh } from './render/softMesh';
@@ -61,10 +59,10 @@ async function main() {
   // URL options: ?n=5000000 (particle count)  &mat=water|grains
   const query = new URLSearchParams(location.search);
   // No parameters: the castle siege showcase (?demo=battle). ?mat=water|grains|solid|mixed opens the raw physics sandbox.
-  // ?demo=models|army|battle|forest|ragdoll|inspect are the engine demos (see docs/AI_GUIDE.md).
+  // ?demo=models|army|battle|ragdoll|inspect are the engine demos (see docs/AI_GUIDE.md).
   const matParam = query.get('mat');
   const demo = query.get('demo') ?? (matParam === null && !query.has('scene') ? 'battle' : null);
-  const startMat: Material = demo === 'army' || demo === 'battle' || demo === 'forest' || demo === 'ragdoll' || demo === 'inspect' ? 'solid' : demo === 'models' ? 'grains'
+  const startMat: Material = demo === 'army' || demo === 'battle' || demo === 'ragdoll' || demo === 'inspect' ? 'solid' : demo === 'models' ? 'grains'
     : matParam === 'grains' || matParam === 'solid' || matParam === 'mixed' ? matParam : 'water';
   // Demo caption (same card as the example pages) and the developer HUD: demos show the caption and hide the HUD (?hud=1 or the physics
   // sandbox, ?mat=..., show it); H hides everything for recording.
@@ -72,13 +70,11 @@ async function main() {
     battle: { title: 'The siege', text: 'An army storms a voxel castle. Stone, rubble, soldiers and ragdolls are all simulated on the GPU.', controls: '<b>Click</b> to use the selected weapon (<b>Z</b> explosive, <b>X</b> cannonball, <b>C</b> cutter). Drag to orbit, wheel to zoom, <b>H</b> hides this text.' },
     models: { title: 'Unit line-up', text: 'Every soldier type playing every animation clip, built entirely from code.', controls: 'Drag to orbit, wheel to zoom, <b>H</b> hides this text.' },
     army: { title: 'Army march', text: 'A large army marches on the castle; flying debris kills the soldiers it hits.', controls: 'Drag to orbit, wheel to zoom, <b>H</b> hides this text.' },
-    forest: { title: 'The forest', text: '100,000 procedural trees, each swaying in the wind, with first-person walking and an axe.', controls: '<b>Click</b> to capture the mouse, <b>WASD</b> walk, <b>Shift</b> run, <b>left-click</b> swings the axe at a tree, <b>H</b> hides this text.' },
     ragdoll: { title: 'Active ragdoll', text: 'Nothing is animated: muscles and a balance controller keep the dummy on its feet.', controls: '<b>Click</b> the dummy to shove it, <b>Shift+click</b> hard, <b>Space</b> go limp / recover, <b>R</b> reset, <b>H</b> hides this text.' },
     inspect: { title: 'Model inspector', text: 'A studio view for checking a unit from every angle.', controls: 'Drag to orbit, wheel to zoom, <b>H</b> hides this text.' },
-    crash: { title: 'Truck crash', text: 'A truck built from bonded particles hits a concrete barrier and crumples plastically.', controls: '<b>Z X C</b> choose a tool, <b>click</b> to use it, drag to orbit, <b>H</b> hides this text.' },
   };
   {
-    const key = demo ?? (query.get('scene') === 'crash' ? 'crash' : null);
+    const key = demo;
     const info = key ? DEMO_INFO[key] : undefined;
     const cap = document.getElementById('caption')!;
     if (info) { cap.innerHTML = `<b>${info.title}</b> - ${info.text}<br><span>${info.controls}</span>`; cap.style.display = 'block'; }
@@ -222,7 +218,7 @@ async function main() {
     }
     fluid.hideBondedNodes = false;
     const v = world.castleVox, lay = world.castleLayout;
-    if (query.get('mesh') === '0' || demo === 'models' || demo === 'forest' || demo === 'ragdoll' || demo === 'inspect' || world.settings.material !== 'solid' || world.crashVox || !v || !lay) return;
+    if (query.get('mesh') === '0' || demo === 'models' || demo === 'ragdoll' || demo === 'inspect' || world.settings.material !== 'solid' || world.crashVox || !v || !lay) return;
     const ids: number[] = [];
     for (let i = 0; i < v.count; i++) ids.push(i);
     const mesh = await SoftMesh.create(device, world.softBuffers, castleModel(lay), { kind: 'skin', ids, rest: (id) => [v.x[id] + 0.5, v.y[id] + 0.5, v.z[id] + 0.5] }, 'castle');
@@ -256,11 +252,6 @@ async function main() {
       camera.distance = Number(query.get('dist')) || 62;
       camera.target = [64, 12, 64];
       camera.yaw = Number(query.get('yaw') ?? 0.5);
-      camera.pitch = Number(query.get('pitch') ?? 0.2);
-    } else if (world.crash) {   // crash scene: frame the truck and the barrier
-      camera.target = [64, 7, 76];
-      camera.distance = Number(query.get('dist')) || 80;
-      camera.yaw = Number(query.get('yaw') ?? 2.3);   // eye on the +X / -Z side: the truck's flank and front, barrier behind
       camera.pitch = Number(query.get('pitch') ?? 0.2);
     }
   }
@@ -304,7 +295,6 @@ async function main() {
   // ---- engine demos for the modeler / animator / crowd ----
   /** ?demo=models: every unit x every animation clip in a line (to check models & animation by eye).
    *  ?demo=army&n=20000: an army marches on the castle; flying debris kills soldiers. */
-  let forest: Forest | null = null;
   let ragdoll: Ragdoll | null = null;
   let inspector: Inspector | null = null;
   async function setupDemo(kind: string) {
@@ -324,18 +314,6 @@ async function main() {
       ragdoll = await Ragdoll.create(device, world, fluid, camera);
       return;
     }
-    if (kind === 'forest') {
-      // ?demo=forest&trees=30000&half=750 : first-person forest (WASD, Shift, mouse after a click, Q/E or arrows to turn)
-      world.clearParticles();
-      boat.enabled = false;
-      toolsEl.style.display = 'none';
-      forest = await Forest.create(device, world, fluid, camera, canvas, Number(query.get('trees')) || 30000, Number(query.get('half')) || 750);
-      crowds.push(...forest.crowds);
-      world.initEmptySolid(160000);                 // chopped trees are appended to the physics world at runtime
-      forest.felling = new Felling(device, world, fluid, forest, sfx);
-      forest.fps.clicks.push(() => forest!.felling!.swing());
-      return;
-    }
     if (kind === 'battle') {
       // ?demo=battle&era=medieval|modern&n=attackers&def=defenders&cn=castle voxels
       const era = query.get('era') === 'modern' ? 'modern' : 'medieval';
@@ -351,7 +329,7 @@ async function main() {
       return;
     }
     const cap = Math.max(256, Number(query.get('n')) || (kind === 'army' ? 20000 : 64));
-    const [footmen, riflemen, archers, legionaries] = await Promise.all(UNITS.map((u) => Crowd.create(device, world, u.model, u.lowModel, u.clips, cap)));
+    const [footmen, riflemen, archers, legionaries] = await Promise.all(UNITS.slice(0, 4).map((u) => Crowd.create(device, world, u.model, u.lowModel, u.clips, cap)));
     crowds.push(footmen, riflemen, archers, legionaries);
     boat.enabled = false;
     if (kind === 'models') {
@@ -398,30 +376,14 @@ async function main() {
     }
   }
 
-  // Vehicle controls (?scene=crash&drive=1): W / Up = throttle, S / Down = brake, hold. Reverse with X + W.
-  const driveKeys = new Set<string>();
-  window.addEventListener('keydown', (e) => driveKeys.add(e.key.toLowerCase()));
-  window.addEventListener('keyup', (e) => driveKeys.delete(e.key.toLowerCase()));
-  const driveAuto = query.get('drive') === '1' && query.get('auto') === '1';
-  const driveInput = () => {
-    const fwd = driveAuto || driveKeys.has('w') || driveKeys.has('arrowup');
-    const rev = driveKeys.has('x') ? -1 : 1;
-    return { throttle: fwd ? rev : 0, brake: driveKeys.has('s') || driveKeys.has('arrowdown') ? 1 : 0 };
-  };
-
-  // The visible vehicle (crash / drive scenes): a skinned mesh over the invisible physics nodes + chase / cockpit cameras.
-  //   Tab = cycle camera (orbit -> chase -> cockpit), N = show / hide the physics nodes (cubes). URL: ?cam=chase|cockpit&nodes=1
+  // The model-drop scene (?scene=model&unit=...): the model's own mesh skinned onto the bonded nodes it was voxelised into. N shows / hides the nodes.
   let rig: VehicleRig | null = null;
   async function setupRig() {
-    if (!world.crashVox || query.get('mesh') === '0') return;
+    if (!world.dropInfo || query.get('mesh') === '0') return;
     rig = await VehicleRig.create(device, world, fluid, camera);
-    const cm = query.get('cam');
-    if (rig && (cm === 'chase' || cm === 'cockpit')) rig.setMode(cm);
     if (rig && query.get('nodes') === '1') rig.toggleNodes();
     window.addEventListener('keydown', (e) => {
-      if (!rig) return;
-      if (e.key === 'Tab') { e.preventDefault(); rig.cycle(); showToast('Camera: ' + rig.mode); }
-      else if (e.key === 'n' || e.key === 'N') showToast(rig.toggleNodes() ? 'Physics nodes shown' : 'Physics nodes hidden');
+      if (rig && (e.key === 'n' || e.key === 'N')) showToast(rig.toggleNodes() ? 'Physics nodes shown' : 'Physics nodes hidden');
     });
   }
 
@@ -447,7 +409,7 @@ async function main() {
       selectTool('charge');
     } else if (e.key === 'x' || e.key === 'X') {
       selectTool('ball');
-    } else if ((e.key === 'c' || e.key === 'C') && !forest) {          // in the forest demo C is crouch
+    } else if (e.key === 'c' || e.key === 'C') {
       selectTool('cutter');
     } else if (e.key === 'f' || e.key === 'F') {
       fireBall();
@@ -470,7 +432,7 @@ async function main() {
       world.settings.iterations = Math.max(1, world.settings.iterations - 1);
     } else if (e.key === '=' || e.key === '+') {
       world.settings.iterations = Math.min(8, world.settings.iterations + 1);
-    } else if (e.key === ' ' && !forest) {                              // in the forest demo Space is jump
+    } else if (e.key === ' ') {
       paused = !paused;
       e.preventDefault();
     } else if (e.key === '[') {
@@ -503,7 +465,6 @@ async function main() {
     crowds,
     census: () => Promise.all(crowds.map((c) => c.census())),
     siege: () => siege,
-    forest: () => forest,
     ragdoll: () => ragdoll,
     inspect: () => inspector,
     bombard,
@@ -688,7 +649,6 @@ async function main() {
       boat.update(simDt, world.grid);
       world.writeParams(simDt / world.settings.substeps, c, sv, boat);
       world.encodeFrame(encoder, timer, 0, 1);
-      if (world.driveMode && world.rigid.wheelCount > 0) { const d = driveInput(); world.rigid.setDrive(d.throttle, d.brake); }
       if (siege) siege.update(encoder, simDt, simTime);
       else for (const cr of crowds) cr.update(encoder, simDt, simTime);
       if (siege && bombardEvery > 0 && !ball.active && simTime >= nextBombard) {
@@ -700,15 +660,11 @@ async function main() {
     for (const cr of crowds) cr.pose(encoder);
 
     const isWater = world.settings.material === 'water';
-    rig?.update();
-    forest?.update(dtReal);
     ragdoll?.update(dtReal);
     if (view === 'surface') fluid.render(encoder, camera, sphereState, simTime, timer, boat, { water: isWater || world.settings.material === 'mixed', solids: !isWater });
     else renderer.render(encoder, camera, sphereState, timer, 2);
     timer.encodeResolve(encoder);
-    rig?.probe?.encode(encoder);
     device.queue.submit([encoder.finish()]);
-    rig?.probe?.afterSubmit();
     void timer.afterSubmit();
     if (!loadingHidden) { loadingHidden = true; hideLoading(); }
 
@@ -736,7 +692,7 @@ async function main() {
     }
     requestAnimationFrame(frame);
   }
-  let sphereState: [number, number, number, number] = [64 + 36, 12, 64, 9];
+  let sphereState: [number, number, number, number] = [64 + 36, 12, 64, demo ? 0 : 9];
   requestAnimationFrame(frame);
 }
 

@@ -8,6 +8,13 @@ override JOINTS: u32 = 13u;
 @group(0) @binding(0) var<uniform> light: Light;
 @group(0) @binding(1) var<storage, read> jointMats: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> visible: array<u32>;
+@group(0) @binding(3) var<storage, read> pivots: array<vec4<f32>>;
+
+fn jointPos(sid: u32, j: u32, p: vec3<f32>) -> vec3<f32> {
+  let b = (sid * JOINTS + j) * 3u;
+  let r0 = jointMats[b]; let r1 = jointMats[b + 1u]; let r2 = jointMats[b + 2u];
+  return vec3<f32>(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
+}
 
 fn variantVisible(group: u32, sid: u32) -> bool {
   if (group == 0u) { return true; }
@@ -20,11 +27,15 @@ fn variantVisible(group: u32, sid: u32) -> bool {
 }
 
 @vertex
-fn vs(@location(0) p: vec3<f32>, @location(3) packed: u32, @builtin(instance_index) inst: u32) -> @builtin(position) vec4<f32> {
+fn vs(@location(0) p: vec3<f32>, @location(3) packed: u32, @location(4) skin: vec2<u32>, @builtin(instance_index) inst: u32) -> @builtin(position) vec4<f32> {
   let sid = visible[inst];
-  let base = (sid * JOINTS + (packed & 255u)) * 3u;
-  let r0 = jointMats[base]; let r1 = jointMats[base + 1u]; let r2 = jointMats[base + 2u];
-  let wp = vec3<f32>(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
+  let joint = packed & 255u;
+  let sw = vec3<f32>(f32(skin.y & 255u), f32((skin.y >> 8u) & 255u), f32((skin.y >> 16u) & 255u)) / 255.0;
+  var wp = jointPos(sid, joint, p) * max(0.0, 1.0 - sw.x - sw.y - sw.z);
+  let pv = pivots[joint].xyz;
+  if (sw.x > 0.0) { let j = skin.x & 255u; wp += jointPos(sid, j, p + pv - pivots[j].xyz) * sw.x; }
+  if (sw.y > 0.0) { let j = (skin.x >> 8u) & 255u; wp += jointPos(sid, j, p + pv - pivots[j].xyz) * sw.y; }
+  if (sw.z > 0.0) { let j = (skin.x >> 16u) & 255u; wp += jointPos(sid, j, p + pv - pivots[j].xyz) * sw.z; }
   if (!variantVisible(packed >> 28u, sid)) { return vec4<f32>(2.0, 2.0, 2.0, 1.0); }
   return light.vp * vec4<f32>(wp, 1.0);
 }

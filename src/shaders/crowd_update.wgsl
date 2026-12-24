@@ -24,6 +24,23 @@ struct U {
 @group(0) @binding(5) var<uniform> u: U;
 @group(0) @binding(6) var<storage, read> clipFreq: array<f32>;
 
+// Navigation flow field (see crowd/navigation.ts): per grid cell the unit direction of the shortest route to the goal. info.w = cells per side (0 = off).
+struct FlowU { info: vec4<f32> };   // x, y = world origin, z = 1 / cell size, w = cells per side
+@group(0) @binding(9) var<uniform> flowU: FlowU;
+@group(0) @binding(10) var flowTex: texture_2d<f32>;
+fn loadFlow(q: vec2<i32>) -> vec2<f32> {
+  let n = i32(flowU.info.w);
+  return textureLoad(flowTex, clamp(q, vec2<i32>(0), vec2<i32>(n - 1)), 0).xy;
+}
+fn flowDir(p: vec2<f32>) -> vec2<f32> {
+  if (flowU.info.w < 1.0) { return vec2<f32>(0.0); }
+  let g = (p - flowU.info.xy) * flowU.info.z - vec2<f32>(0.5);
+  let i0 = vec2<i32>(floor(g));
+  let f = g - floor(g);
+  let a = loadFlow(i0); let b = loadFlow(i0 + vec2<i32>(1, 0)); let c = loadFlow(i0 + vec2<i32>(0, 1)); let d = loadFlow(i0 + vec2<i32>(1, 1));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 const IDLE = 0u; const WALK = 1u; const RUN = 2u; const ATTACK = 3u; const DIE = 4u;
 const FALL_G = 40.0;
 
@@ -129,7 +146,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       var clip = WALK;
       if (dist > u.tuning.z) { sp = u.tuning.y; clip = RUN; }
       sp *= s.speedMul;
-      let dir = to / dist;
+      var dir = to / dist;
+      let fd = flowDir(s.pos.xz);
+      let fl = length(fd);
+      if (fl > 0.05 && dist > 3.0) { dir = fd / fl; }              // route around obstacles; near the target walk straight to it
       let step = min(dist, sp * dt);
       s.pos.x += dir.x * step;
       s.pos.z += dir.y * step;

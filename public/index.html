@@ -105,7 +105,7 @@
     <h2>The Continuum</h2>
     <p class="sub">Most engines bolt a physics library onto a renderer. iDev Engine simulates one continuous world on the GPU, a single sparse particle grid with no size limit, and everything that touches matter lives in it or reads it.</p>
     <div class="continuum">
-      <div class="chip c1"><b>Bonded solids</b><span>castles, towers, trucks: bonds stretch, bend and tear</span></div>
+      <div class="chip c1"><b>Bonded solids</b><span>castles, towers, models: bonds stretch, bend and tear</span></div>
       <div class="chip c2"><b>Rubble and grains</b><span>broken pieces pile up and slide with friction</span></div>
       <div class="chip c3"><b>Water</b><span>floods around and over the ruins</span></div>
       <div class="chip c4"><b>Crowds</b><span>debris kills them; they fall when their wall goes</span></div>
@@ -177,14 +177,15 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
 
 <section>
   <div class="wrap">
-    <h2>New in 0.6</h2>
-    <p class="sub">The CPU and GPU worlds now work together, and the engine grew the things a game needs around the physics.</p>
+    <h2>New in 0.7</h2>
+    <p class="sub">An endless world you can walk around in, people made from a seed, and the sound of the place.</p>
     <ul class="tick">
-      <li><b>One world.</b> <code>engine.explode</code> blasts the GPU debris and the rigid bodies together; rigid bodies push GPU water and sand aside; bodies float and are carried by floods.</li>
-      <li><b>Vehicles and joints.</b> A drivable <code>Vehicle</code> with steering, brakes and sprung suspension; hinge limits, motors and springs.</li>
-      <li><b>Effects, HUD and sound.</b> Fire, smoke, sparks, dust and splashes; HUD text, bars, menus and labels that follow the world; procedural 3D sound.</li>
-      <li><b>A better picture.</b> Depth of field, temporal anti-aliasing, terrain you can paint (roads, fields, mud) and crowds with a third, cheaper level of detail (36% less GPU time at 100,000 soldiers).</li>
-      <li><b>Measurable.</b> <code>npm run gpu-report</code>, a per-pass GPU profiler, a combined worst-case test, a loading splash and a site that works on phones.</li>
+      <li><b>An endless world.</b> Land, roads, rivers, lakes, villages and props from a seed, streamed as you move; a day and night cycle with weather; houses with floors, stairs and furniture; fences and lamps that break when a car hits them.</li>
+      <li><b>People from code.</b> <code>lowPolyPerson({ seed })</code> makes a whole person with a generated face; villagers have names, jobs and routines and answer questions; deer, rabbits, birds and ducks go about their day.</li>
+      <li><b>Character tools.</b> Clothing that follows the body, hands, feet, faces, and skin weights that weld arms, legs, hips, shoulders, waist and neck into one skin that bends without seams.</li>
+      <li><b>A soft-body Land Rover.</b> A lattice of nodes and beams skinned on the GPU: crashes fold the metal, dents spread, ring and stay. Five gears, exhaust smoke that follows the revs, mud that spins the wheels and digs ruts.</li>
+      <li><b>Sound.</b> Wind, rain, birdsong from dawn to dusk, crickets at night, footsteps by surface and the car's engine, all synthesised.</li>
+      <li><b>Faster and easier to check.</b> Foliage fills in nearest first (a second or two instead of ten); timelapse, tour and budget tools; the site's pictures come from the live demos.</li>
     </ul>
   </div>
 </section>
@@ -210,29 +211,19 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
           <p>Nothing is keyframed. Muscles, a capture-point balance controller and foot stepping keep the dummy upright; push it hard enough and it braces and falls. Blow up a crowd and thousands of soldiers become GPU ragdolls.</p></div>
       </a>
       <a class="card" href="app.html?demo=inspect&unit=legionary" style="color:inherit;text-decoration:none">
-        <img src="img/inspector.png" alt="A contact sheet of a procedurally modelled Roman legionary" loading="lazy" />
+        <img src="img/inspector.png" alt="A contact sheet of a procedurally generated person" loading="lazy" />
         <div class="body"><span class="tag">Procedural modelling</span><h3>Models from code</h3>
           <p>Boxes, lathes, arcs and capsules compose into skinned characters. A built-in inspector renders contact sheets, checks proportions against real ones and compares silhouettes with a reference.</p></div>
       </a>
-      <a class="card" href="app.html?demo=forest&trees=60000&half=1000" style="color:inherit;text-decoration:none">
-        <img src="img/forest.jpg" alt="Aerial view over a forest of 60,000 trees" loading="lazy" />
-        <div class="body"><span class="tag">Scale</span><h3>Every tree is choppable</h3>
-          <p>A first-person forest of up to 100,000 trees at about 4 ms per frame. Swing the axe and a tree becomes a physics body that falls.</p></div>
-      </a>
-      <a class="card" href="examples/terrain.html" style="color:inherit;text-decoration:none">
-        <img src="img/terrain.png" alt="Rolling procedural hills with trees, rock and snow" loading="lazy" />
-        <div class="body"><span class="tag">Terraforming</span><h3>Terrain you can reshape</h3>
-          <p>Click to raise a hill, Shift+click to dig a crater. Legions march over the slopes, blasted ragdolls tumble down them and voxel rubble settles on them. Walk it in first person with jump and crouch.</p></div>
+      <a class="card" href="examples/world.html" style="color:inherit;text-decoration:none">
+        <img src="img/world.jpg" alt="A village in the endless generated world, with villagers, a fenced house and forest" loading="lazy" />
+        <div class="body"><span class="tag">One world</span><h3>An endless world and a soft-body car</h3>
+          <p>Every tree is grown from a seed and every blade of grass is a mesh, swaying under procedural clouds. Rivers, villages with villagers, wildlife, weather and ambient sound, and a soft-body Land Rover you can drive through mud that digs real ruts. All generated in code.</p></div>
       </a>
       <a class="card" href="examples/dam.html" style="color:inherit;text-decoration:none">
         <img src="img/dam.png" alt="A flood pouring through a breach in an arch dam" loading="lazy" />
         <div class="body"><span class="tag">GPU physics</span><h3>Break a dam</h3>
           <p>An arch dam holds back 200,000 particles of water above a village. Click to blast a hole: the flood pours through, floating crates ride it out, and effects light the blast.</p></div>
-      </a>
-      <a class="card" href="examples/vehicle.html" style="color:inherit;text-decoration:none">
-        <img src="img/vehicle.png" alt="A red car driving on grassy hills" loading="lazy" />
-        <div class="body"><span class="tag">Rigid bodies</span><h3>Drive a car</h3>
-          <p>A car made only of rigid bodies, hinge motors and sprung suspension, with a speedometer HUD, engine sound and a wall of crates to smash. Blasts throw the car and the crates.</p></div>
       </a>
       <a class="card" href="app.html?mat=water&n=262144" style="color:inherit;text-decoration:none">
         <img src="img/water.jpg" alt="A pool of simulated water" loading="lazy" />
@@ -299,10 +290,10 @@ dummy.shove(1, [0.4, 0.1, 1], 150);</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.6 preview</h2>
+      <h2>Status: v0.7 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
-        <li>Not built yet: Draco and KTX2 compressed glTF (meshopt works), color grading and motion blur, mesh level of detail, convex-hull and triangle-mesh colliders for the rigid-body world, water pressure on bonded solids, and music or sound files.</li>
+        <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), color grading and motion blur, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), and music or sound files.</li>
         <li>Player-versus-rubble collision (<code>PlayerCollider</code>) is a single-player helper: it maps the solids around one player and is not meant for crowds.</li>
         <li>Crowd ragdolls run on the GPU by the thousand but are passive: they fall and lie down, collide with the ground only, and do not get up. The balancing ragdoll is a CPU solver for one hero character.</li>
         <li>The API is not stable yet and will change before 1.0 (the main entry point is the supported surface; <code>idev-engine/advanced</code> has no promise).</li>

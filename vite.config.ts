@@ -4,8 +4,24 @@ import { resolve } from 'node:path';
 // Site + examples build (npm run build). The static website lives in public/ and is copied as-is to dist/;
 // the WebGPU pages below are bundled by Vite. The npm library has its own config: vite.lib.config.ts.
 export default defineConfig({
+  // the live preview session (tools/live.mjs) decides itself when to rebuild: Vite's own full-page reload on every edit would race it
+  server: process.env.IDEV_NO_HMR ? { hmr: false } : undefined,
   // Dev server: `/` is the website's home page (public/index.html), `/app.html` the demo runner, `/examples.html` the gallery.
   plugins: [{
+    // Live preview only (IDEV_NO_HMR, tools/live.mjs): a module imported as 'x.ts?v=N' gets ALL its relative imports as '?v=N' too, so importing a
+    // model module with a fresh N re-evaluates the whole chain under it (the helpers it uses), and an edit to a helper shows without a page reload.
+    name: 'idev-fresh-chain',
+    apply: 'serve',
+    enforce: 'pre',
+    async resolveId(source, importer, opts) {
+      if (!process.env.IDEV_NO_HMR || !importer || !source.startsWith('.')) return null;
+      const m = /[?&]v=(\d+)/.exec(importer);
+      if (!m) return null;
+      const r = await this.resolve(source, importer.replace(/\?.*$/, ''), { ...opts, skipSelf: true });
+      if (!r || r.external || r.id.includes('node_modules')) return null;
+      return r.id.replace(/\?.*$/, '') + '?v=' + m[1];
+    },
+  }, {
     name: 'site-home',
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
@@ -26,9 +42,10 @@ export default defineConfig({
         ragdoll: resolve(__dirname, 'examples/ragdoll.html'),
         tower: resolve(__dirname, 'examples/tower.html'),
         scene: resolve(__dirname, 'examples/scene.html'),
-        terrain: resolve(__dirname, 'examples/terrain.html'),
-        vehicle: resolve(__dirname, 'examples/vehicle.html'),
+        world: resolve(__dirname, 'examples/world.html'),
         dam: resolve(__dirname, 'examples/dam.html'),
+        sculpt: resolve(__dirname, 'examples/sculpt.html'),
+        materials: resolve(__dirname, 'examples/materials.html'),
         physics: resolve(__dirname, 'examples/physics.html'),
       },
     },

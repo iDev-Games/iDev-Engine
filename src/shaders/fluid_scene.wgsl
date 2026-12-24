@@ -133,9 +133,51 @@ fn fs_scene(@builtin(position) frag: vec4<f32>) -> SceneOut {
   } else {
     var bg = sky(rdn);
     if (envOn() && shadowU.env.w > 0.5) { bg = envRadiance(rdn, 0.0); }
+    else { bg = withClouds(bg, cam.eye.xyz, rdn); }
     out.color = vec4<f32>(select(bg, cam.studio.yzw, cam.studio.x > 0.5), 1.0);
     out.depth = 1e9;
   }  return out;
+}
+
+// ---- clouds: layers of procedural cloud on planes high above the camera (they move with the camera's parallax, drift in the wind, and are lit by the sun: the side
+// facing the sun is bright with a silver rim, the side away is grey-blue, found by looking a step towards the sun through the same noise).
+fn cloudLayer(eye: vec3<f32>, d: vec3<f32>, sun: vec3<f32>, alt: f32, scale: f32, cover: f32, soft: f32, drift: f32, stretch: vec2<f32>, puff: f32) -> vec4<f32> {
+  if (d.y < 0.012 || eye.y >= alt) { return vec4<f32>(0.0); }
+  let t = (alt - eye.y) / d.y;
+  let p = eye.xz + d.xz * t;
+  let tm = cam.misc.z * drift;
+  let uv = (p + vec2<f32>(tm, tm * 0.35)) * scale * stretch;
+  // billowy shape: a coarse domain warp, then fbm with the high octaves sharpened
+  let warp = vec2<f32>(vnoise2(uv * 1.7 + vec2<f32>(3.1, 7.7)), vnoise2(uv * 1.7 + vec2<f32>(9.2, 1.3))) - 0.5;
+  let q = uv + warp * 0.55;
+  let n = fbm2(q);
+  let cv = cover - cam.cloud.w;
+  let dens = smoothstep(cv, cv + soft, n);
+  if (dens <= 0.001) { return vec4<f32>(0.0); }
+  // self shadow: the same noise a short step towards the sun; denser there = this part is in shade
+  let toSun = normalize(vec2<f32>(sun.x, sun.z) + vec2<f32>(0.0001)) * scale * stretch * (900.0 * puff);
+  let ns = fbm2(q + toSun);
+  let shade = clamp((ns - n) * 3.2 + 0.25, 0.0, 1.0);
+  let edge = 1.0 - dens;                                           // thin edges let the light through
+  let lit = clamp(1.0 - shade * (0.75 - 0.35 * edge), 0.0, 1.0);
+  let base = mix(vec3<f32>(0.40, 0.47, 0.62), vec3<f32>(1.0, 0.99, 0.96), lit);
+  let glow = pow(max(dot(d, sun), 0.0), 6.0);
+  var col = base + vec3<f32>(1.0, 0.92, 0.78) * glow * (0.25 + 0.5 * edge);
+  col = mix(col, cam.skyHor.xyz * 1.1, clamp(1.0 - d.y * 1.6, 0.0, 0.6));     // far clouds fade into the haze
+  col *= cam.cloud.xyz;
+  let fadeH = smoothstep(0.012, 0.16, d.y);
+  return vec4<f32>(col, dens * fadeH * 0.96);
+}
+
+fn withClouds(sky0: vec3<f32>, eye: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+  let sun = normalize(cam.sun.xyz);
+  var c = sky0;
+  // high thin streaks (cirrus), then big puffy cumulus below them
+  let hi = cloudLayer(eye, d, sun, 5200.0, 1.0 / 7000.0, 0.56, 0.3, 1.4, vec2<f32>(0.22, 1.0), 0.6);
+  c = mix(c, hi.rgb, hi.a * 0.4);
+  let lo = cloudLayer(eye, d, sun, 2300.0, 1.0 / 3400.0, 0.585, 0.12, 0.9, vec2<f32>(1.0, 1.0), 1.0);
+  c = mix(c, lo.rgb, lo.a);
+  return c;
 }
 
 // ---- tank edges ----

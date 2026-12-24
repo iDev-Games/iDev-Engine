@@ -7,6 +7,7 @@ import scanSumsWgsl from '../shaders/scan_sums.wgsl?raw';
 import scanAddWgsl from '../shaders/scan_add.wgsl?raw';
 import scatterWgsl from '../shaders/scatter.wgsl?raw';
 import simWgsl from '../shaders/sim.wgsl?raw';
+import waterTopWgsl from '../shaders/water_top.wgsl?raw';
 import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
 import { TerrainGpu } from './terrainGpu';
 import type { Terrain } from '../render/terrain';
@@ -20,7 +21,7 @@ import pbfLambdaWgsl from '../shaders/pbf_lambda.wgsl?raw';
 import pbfDeltaWgsl from '../shaders/pbf_delta.wgsl?raw';
 import pbfFinalWgsl from '../shaders/pbf_final.wgsl?raw';
 import boatWgsl from '../shaders/boat.wgsl?raw';
-import { castle, crashScene, damScene, modelScene, type WheelSpec } from './structures';
+import { castle, damScene, modelScene } from './structures';
 import { UNITS } from '../modeling/registry';
 import explodeWgsl from '../shaders/explode.wgsl?raw';
 import pickWgsl from '../shaders/pick.wgsl?raw';
@@ -78,6 +79,8 @@ export interface SimSettings {
   waterDrag: number;
   /** Density of the solid relative to water (2.4 = stone): sets how buoyant debris is. */
   solidDensity: number;
+  /** Hydrostatic pressure of the water on solids as a fraction of the real value (0 = none, 1 = physical; default 0.25): a wall holding back water is pushed away from it with force proportional to the depth of the water. */
+  waterPressure: number;
 }
 
 const params = urlParams;
@@ -125,6 +128,7 @@ export function settingsFor(material: Material): SimSettings {
     breakStretch: Number(params.get('bs')) || 1.03,
     waterDrag: Number(params.get('wd')) || 6,
     solidDensity: Number(params.get('sd')) || 2.4,
+    waterPressure: params.has('wp') ? Number(params.get('wp')) : 0.25,
   };
 }
 
@@ -208,6 +212,11 @@ export class ParticleWorld {
   private pSim!: GPUComputePipeline;
   private pSimSolid!: GPUComputePipeline;      // sim + bonds
   private pSimMixed!: GPUComputePipeline;      // sim + bonds, solids only, water as buoyancy/drag
+  private pClearTop!: GPUComputePipeline;      // water surface height per column (see water_top.wgsl)
+  private pRecordTop!: GPUComputePipeline;
+  private waterTop!: GPUBuffer;
+  private bgClearTop!: GPUBindGroup;
+  private bgRecordTop!: GPUBindGroup;
   private pScatterMixed!: GPUComputePipeline;
   private pPredict!: GPUComputePipeline;
   private pLambda!: GPUComputePipeline;
@@ -248,20 +257,17 @@ export class ParticleWorld {
   /** Charge positions along the castle's base (set when a solid is spawned): corner towers and wall centres. */
   blastSpots: [number, number, number][] = [];
   /**
-   * Soft-body mode: bonds yield plastically past this strain (0 = off, brittle masonry). Used by the crash scene
-   * (?scene=crash): a truck of plastic shells meets a static barrier. See sim.wgsl (bond plasticity).
+   * Soft-body mode: bonds yield plastically past this strain (0 = off, brittle masonry). Used by the model-drop scene
+   * (?scene=model): any model voxelised into a deformable body. See sim.wgsl (bond plasticity).
    */
   plasticYield = 0;
-  /** ?scene=crash&drive=1: the wheels are rigid bodies on suspension joints; W / S drive and brake (see rigid_wheel.wgsl). */
-  driveMode = false;
-  private pendingWheels: WheelSpec[] | null = null;
-  /** First particle id of the vehicle / of its wheels in the crash scene (0 = no vehicle); the renderer paints them. */
+  /** First particle id of the model / of its wheels in the model-drop scene (0 = none); the renderer paints them. */
   vehicleStart = 0;
   wheelStart = 0;
-  /** Crash scene info for cameras and tests. */
+  /** Model-drop scene info for cameras and tests. */
   crash: { x0: number; x1: number; z0: number; z1: number } | null = null;
   /** The crash scene's voxel description (rest positions per id, wheel specs): what soft meshes bind to. */
-  crashVox: ReturnType<typeof crashScene> | null = null;
+  crashVox: ReturnType<typeof modelScene> | null = null;
   /** Model-drop scene: the model, scale and origin the soft mesh must use (see VehicleRig / main.ts). */
   dropInfo: { def: import('../modeling/model').ModelDef; scale: number; origin: [number, number, number] } | null = null;
   /** The castle's voxels (id = index) for the castle render mesh; null in other scenes. */
@@ -476,16 +482,23 @@ export class ParticleWorld {
         entries: [
           ...[this.params, ...bufs, this.terrainGpu.uniform].map((buffer, binding) => ({ binding, resource: { buffer } })),
           { binding: 10, resource: this.terrainGpu.view },
+          { binding: 11, resource: { buffer: this.waterTop } },
         ],
       });
     const simBufs = [this.sortedPos, this.sortedVel, this.offsets, this.pos, this.vel, this.bonds, this.idMap, this.sleepBuf];
     this.bgSim = bg(this.pSim, simBufs);
     this.bgSimSolid = bg(this.pSimSolid, simBufs);
     this.bgSimMixed = bg(this.pSimMixed, simBufs);
+    this.bgClearTop = this.device.createBindGroup({ layout: this.pClearTop.getBindGroupLayout(0), entries: [{ binding: 2, resource: { buffer: this.waterTop } }] });
+    this.bgRecordTop = this.device.createBindGroup({
+      layout: this.pRecordTop.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: this.params } }, { binding: 1, resource: { buffer: this.sortedPos } }, { binding: 2, resource: { buffer: this.waterTop } }],
+    });
   }
 
   private async buildPipelines() {
     this.terrainGpu = new TerrainGpu(this.device);
+    this.waterTop = this.device.createBuffer({ size: 4096 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'waterTop' });
     const mkPipe = (
       code: string,
       entryPoint: string,
@@ -510,7 +523,7 @@ export class ParticleWorld {
     [
       this.pCount, this.pScanBlocks, this.pScanSums, this.pScanAdd, this.pScatter, this.pScatterPbf,
       this.pScatterSolid, this.pScatterMixed, this.pSim, this.pSimSolid, this.pSimMixed, this.pPredict, this.pLambda, this.pDelta,
-      this.pDeltaLast, this.pFinal,
+      this.pDeltaLast, this.pFinal, this.pClearTop, this.pRecordTop,
     ] = await Promise.all([
       mkPipe(countWgsl, 'main', 'count'),
       mkPipe(scanWgsl, 'scanBlocks', 'scanBlocks'),
@@ -528,6 +541,8 @@ export class ParticleWorld {
       mkPipe(pbfDeltaWgsl, 'main', 'pbfDelta', { pbf: true }),
       mkPipe(pbfDeltaWgsl, 'main', 'pbfDeltaLast', { pbf: true, constants: { LAST: 1 } }),
       mkPipe(pbfFinalWgsl, 'main', 'pbfFinal', { pbf: true }),
+      mkPipe(waterTopWgsl, 'clearTop', 'waterTopClear'),
+      mkPipe(waterTopWgsl, 'recordTop', 'waterTopRecord'),
     ]);
 
     const bg = (p: GPUComputePipeline, bufs: GPUBuffer[]) =>
@@ -594,6 +609,8 @@ export class ParticleWorld {
 
   /** Which scene a `'mixed'` world builds on `reset()`: the walled castle in a pool of water (default) or an arch dam with a village below (`'dam'`, see `damScene`). */
   mixedScene: 'castle' | 'dam' = 'castle';
+  /** Options of the `'dam'` scene: `pinned: false` removes the anchored foundation (the dam can then slide), `thickness: [foot, crest]` in cells (default [12, 5]). Set before `reset()`. */
+  damOptions: { pinned?: boolean; thickness?: [number, number] } = {};
 
   /** A castle with a dry courtyard, standing in a pool of water (total ~n particles). */
   private resetMixed(n: number) {
@@ -609,13 +626,13 @@ export class ParticleWorld {
     const big = this.gridMode === 2 && !withWater && n > 260_000 && this.maxGrid[0] >= 192;
     this.grid = big ? [192, 96, 192] : this.maxGrid[0] >= 128 ? [128, 64, 128] : this.maxGrid;
     this.numCells = this.grid[0] * this.grid[1] * this.grid[2];
-    // Soft-body scenes: crash (truck vs barrier) and model (any registered unit voxelised into a deformable body: ?unit=legionary&scale=3).
+    // Soft-body scene: model (any registered unit voxelised into a deformable body: ?scene=model&unit=legionary&scale=3).
     const isDrop = params.get('scene') === 'model' && !withWater;
-    const isCrash = (params.get('scene') === 'crash' || isDrop) && !withWater;
+    const isCrash = isDrop;
     const dropUnit = UNITS.find((u) => u.id === (params.get('unit') ?? 'legionary')) ?? UNITS[0];
-    const crashVox = isDrop ? modelScene(dropUnit.model, Number(params.get('scale')) || 4) : isCrash ? crashScene(params.get('hand') === '1') : null;
+    const crashVox = isDrop ? modelScene(dropUnit.model, Number(params.get('scale')) || 4) : null;
     this.dropInfo = isDrop && crashVox && 'origin' in crashVox ? { def: dropUnit.model, scale: Number(params.get('scale')) || 4, origin: (crashVox as { origin: [number, number, number] }).origin } : null;
-    const vox = crashVox ?? (withWater && this.mixedScene === 'dam' ? damScene(this.grid) : null) ?? castle(withWater ? Math.round(n * 0.55) : n, this.grid, Math.min(this.capacity, BOND_MAX_PARTICLES));
+    const vox = crashVox ?? (withWater && this.mixedScene === 'dam' ? damScene(this.grid, this.damOptions) : null) ?? castle(withWater ? Math.round(n * 0.55) : n, this.grid, Math.min(this.capacity, BOND_MAX_PARTICLES));
     const count = vox.count; // solid particles
     this.plasticYield = isCrash ? Number(params.get('yield')) || 0.04 : 0;
     this.vehicleStart = crashVox ? crashVox.barrier : 0;
@@ -627,19 +644,11 @@ export class ParticleWorld {
       this.settings.breakStretch = Number(params.get('bs')) || 1.7;  // measured against the NOMINAL length (see sim.wgsl)
     }
     this.rigid.enabled = this.rigid.urlEnabled && !isCrash;
-    this.driveMode = isCrash && !isDrop && params.get('drive') === '1';
     // Drive mode: every wheel is its own group, never bonded to the chassis (they are joined by suspension instead).
     let groupOf: Int16Array | null = null;
     if (crashVox && isDrop) {
       groupOf = new Int16Array(count);                      // the plinth never bonds to the model standing on it
       for (let i = 0; i < crashVox.barrier; i++) groupOf[i] = 1;
-      this.pendingWheels = null;
-    } else if (crashVox && this.driveMode) {
-      groupOf = new Int16Array(count);
-      crashVox.wheelSpecs.forEach((ws, gi) => { for (const id of ws.ids) groupOf![id] = gi + 1; });
-      this.pendingWheels = crashVox.wheelSpecs;
-    } else {
-      this.pendingWheels = null;
     }
     if (!withWater && this.gridMode === 2) {
       // Sparse grid: table sized by particle count (regions ~ N/32), independent of the world.
@@ -718,13 +727,14 @@ export class ParticleWorld {
     this.device.queue.writeBuffer(this.pos, 0, data);
     const vel0 = new Float32Array(total * 4);
     if (crashVox) {                                              // launch the truck at the barrier
-      const speed = params.has('cv') ? Number(params.get('cv')) : this.driveMode || isDrop ? 0 : 55;   // drive mode starts at rest
+      const speed = params.has('cv') ? Number(params.get('cv')) : 0;
       for (let i = crashVox.barrier; i < count; i++) vel0[i * 4 + 2] = speed;
     }
     this.device.queue.writeBuffer(this.vel, 0, vel0);
     this.device.queue.writeBuffer(this.bonds, 0, bonds);
     // Pure solid world: the castle starts asleep (rigid, no sag). Mixed worlds keep everything awake (buoyancy).
     const sleep0 = new Uint32Array(count).fill(withWater ? 0 : SLEEP_FRAMES);
+    if (withWater && vox.pinned) for (let i = 0; i < count; i++) if (vox.pinned[i]) sleep0[i] = 0xffffffff;   // pinned foundation (see sim.wgsl)
     if (crashVox && !isDrop) sleep0.fill(0, crashVox.barrier);    // the barrier starts asleep (static); the truck is awake (a dropped model starts asleep too: a statue until hit)
     this.device.queue.writeBuffer(this.sleepBuf, 0, sleep0);
   }
@@ -905,7 +915,7 @@ export class ParticleWorld {
     f.set(on ? boat.dim : [0, 0, 0, 0], 28); // dim.x <= 0 disables the boat in the shaders
     f.set(on ? [...boat.velocity, 0] : [0, 0, 0, 0], 32);
     f.set([s.bondK, s.bondDamp, s.breakStretch, s.waterDrag], 36);
-    f.set([this.solidCount, s.solidDensity, this.plasticYield, 0], 40);
+    f.set([this.solidCount, s.solidDensity, this.plasticYield, s.waterPressure], 40);
     u[44] = this.gridMode;
     u[45] = this.rigid.active ? this.rigid.bodyHigh : 0;
     u[46] = this.sparseSlots - 1;
@@ -943,19 +953,6 @@ export class ParticleWorld {
       this.device.queue.submit([e1.finish()]);
       for (const b of list) this.rigid.promoteGroups(b.groups, b.grip, b.base);
     }
-    if (this.pendingWheels) {
-      // First frame of a drive scene: sort once so the id map is valid, then turn the wheel discs into rigid bodies.
-      const specs = this.pendingWheels;
-      this.pendingWheels = null;
-      const e0 = this.device.createCommandEncoder({ label: 'wheelInit' });
-      this.encodeSort(e0, undefined, -1, groups, cellGroups);
-      // pos / vel are still in spawn order while idMap now refers to the sorted order: make them agree (solid sort copies vel as is).
-      e0.copyBufferToBuffer(this.sortedPos, 0, this.pos, 0, this.count * 16);
-      e0.copyBufferToBuffer(this.sortedVel, 0, this.vel, 0, this.count * 16);
-      this.device.queue.submit([e0.finish()]);
-      this.rigid.promoteGroups(specs.map((s) => ({ ids: s.ids, center: s.center })), Number(params.get('grip')) || 120);
-      this.rigid.setWheels(specs.map((s, i) => ({ body: i, anchors: s.anchors, rest: s.rest })));
-    }
     if (this.blastPending && this.isDestructible) {
       this.blastPending = false;
       const p = encoder.beginComputePass({ label: 'explode' });
@@ -978,7 +975,12 @@ export class ParticleWorld {
     const mat = this.settings.material;
     if (mat === 'water' || mat === 'mixed') {
       if (mat === 'mixed') {
-        // Solids: explicit bonded solver (water neighbours only give buoyancy + drag).
+        // Water surface height per column (for the hydrostatic pressure on solids), then the solids.
+        if (this.settings.waterPressure > 0) {
+          pass.setPipeline(this.pClearTop); pass.setBindGroup(0, this.bgClearTop); pass.dispatchWorkgroups(64);
+          pass.setPipeline(this.pRecordTop); pass.setBindGroup(0, this.bgRecordTop); pass.dispatchWorkgroups(groups);
+        }
+        // Solids: explicit bonded solver (water neighbours give buoyancy, drag and pressure).
         pass.setPipeline(this.pSimMixed);
         pass.setBindGroup(0, this.bgSimMixed);
         pass.dispatchWorkgroups(groups);

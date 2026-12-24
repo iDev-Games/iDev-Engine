@@ -1,5 +1,7 @@
 import { Crowd, STATE } from '../crowd/crowd';
-import { UNITS } from '../modeling/registry';
+import { UNITS, findUnit } from '../modeling/registry';
+import { lintModel, lintSmoothness, lintSurfaces } from '../modeling/lint';
+import { rasterize } from '../modeling/raster';
 import { buildModel, type ModelDef, type BuiltModel } from '../modeling/model';
 import type { ParticleWorld } from '../physics/particles';
 import type { FluidRenderer } from '../render/fluidRenderer';
@@ -48,10 +50,13 @@ export class Inspector {
   }
 
   /** Build (or rebuild) the subject. `hide` / `only` match part names OR joint names. */
-  async setup(o: { unit: string; clip?: string; phase?: number; hide?: string[]; only?: string[]; lod?: boolean }) {
-    const spec = UNITS.find((u) => u.id === o.unit) ?? UNITS[0];
+  private last: { unit: string; clip?: string; phase?: number; hide?: string[]; only?: string[]; lod?: boolean } = { unit: 'legionary' };
+  async setup(o: { unit: string; clip?: string; phase?: number; hide?: string[]; only?: string[]; lod?: boolean; def?: ModelDef }) {
+    const spec = findUnit(o.unit) ?? UNITS[0];
     this.unitId = spec.id;
-    let def = o.lod ? spec.lowModel : spec.model;
+    this.last = { unit: o.unit, clip: o.clip, phase: o.phase, hide: o.hide, only: o.only, lod: o.lod };
+    const whole = o.def ?? (o.lod ? spec.lowModel : spec.model);
+    let def = whole;
     const hide = o.hide ?? [], only = o.only ?? [];
     if (hide.length || only.length) {
       def = {
@@ -64,7 +69,7 @@ export class Inspector {
     }
     this.def = def;
     this.built = buildModel(def);
-    this.frameBuilt = hide.length || only.length ? buildModel(o.lod ? spec.lowModel : spec.model) : this.built;   // cameras frame the whole unit even when parts are isolated
+    this.frameBuilt = hide.length || only.length ? buildModel(whole) : this.built;   // cameras frame the whole unit even when parts are isolated
     // drop the previous crowd, if any
     const fl = this.fluid.crowds;
     const idx = this.crowd ? fl.indexOf(this.crowd) : -1;
@@ -77,12 +82,25 @@ export class Inspector {
     this.world.clearParticles();
     this.fluid.studio = { mode: 1, color: [0.22, 0.23, 0.25] };
     this.fluid.shadowFocus = { center: [ORIGIN[0], 2, ORIGIN[1]], radius: 14 };
-    for (const id of ['hud', 'back']) { const el = document.getElementById(id); if (el) el.style.display = 'none'; }
+    for (const id of ['hud', 'back', 'caption']) { const el = document.getElementById(id); if (el) el.style.display = 'none'; }
     this.view('front');
   }
 
+  /**
+   * Live preview: import the unit's builder module FRESH from the dev server (so an edit to its file shows) and rebuild the subject in place, keeping the
+   * unit, hide/only and clip. The dev server (live session) gives every relative import of that module the same `?v=` stamp, so the helpers under it (lowpoly.ts, decals.ts, ...) are re-evaluated too: an edit anywhere in src/modeling shows without a page reload. Only works through `tools/live.mjs` (Vite plugin idev-fresh-chain). Returns the part count.
+   */
+  async hotReload(): Promise<number> {
+    const spec = findUnit(this.unitId);
+    if (!spec?.hot) throw new Error(this.unitId + ' has no hot builder (UnitSpec.hot)');
+    const mod = await import(/* @vite-ignore */ spec.hot.module + '?v=' + Date.now());
+    const def: ModelDef = mod[spec.hot.make]();
+    await this.setup({ ...this.last, def });
+    return def.parts.length;
+  }
+
   clipNames(): string[] {
-    return (UNITS.find((u) => u.id === this.unitId)?.clips ?? []).map((c) => c.name);
+    return (findUnit(this.unitId)?.clips ?? []).map((c) => c.name);
   }
 
   /** Show a clip at a phase (0..1) - a frozen pose. */
@@ -124,18 +142,22 @@ export class Inspector {
     // each view is defined by the vertical extent (in cells) it must fit; the distance follows from the camera's field of view
     const k = 1 / (2 * Math.tan(this.camera.fov / 2));
     const v = (label: string, yaw: number, pitch: number, frame: number, ty: number, fov?: number): InspectView => ({ label, yaw, pitch, dist: frame * k, ty: ty + ROOT_Y, fov });
-    const full = H * 1.22;
+    // wide models (a car is longer than it is tall) must fit in every view: frame by the larger of the height and the extent seen from that side
+    const sx = b.maxX - b.minX, sz = b.maxZ - b.minZ;
+    const full = Math.max(H, sx) * 1.22, fullSide = Math.max(H, sz) * 1.22, fullQ = Math.max(H, Math.hypot(sx, sz) * 0.85) * 1.22, fullTop = Math.max(sx, sz, H) * 1.1;
+    const deeper = (w: InspectView, d: number): InspectView => ({ ...w, dist: w.dist + d });
     const jr = this.jointRest(), jn = this.built.jointNames;
     const jy = (n: string, d: number) => { const i = jn.indexOf(n); return i < 0 ? d : jr[i][1]; };
     this.views = {
-      front: v('front', 0, 0.02, full, mid),
-      back: v('back', Math.PI, 0.02, full, mid),
-      left: v('left', Math.PI / 2, 0.02, full, mid),
-      right: v('right', -Math.PI / 2, 0.02, full, mid),
-      q1: v('3/4 front L', 0.7, 0.14, full, mid),
-      q2: v('3/4 front R', -0.7, 0.14, full, mid),
-      q3: v('3/4 back', Math.PI - 0.7, 0.14, full, mid),
-      top: v('top', 0.0, 1.35, full * 0.8, mid),
+      // the camera orbits the middle of the model: the near end of a long model (a car's nose) would be right in front of the lens, so back off by half its depth
+      front: deeper(v('front', 0, 0.02, full, mid), sz / 2),
+      back: deeper(v('back', Math.PI, 0.02, full, mid), sz / 2),
+      left: deeper(v('left', Math.PI / 2, 0.02, fullSide, mid), sx / 2),
+      right: deeper(v('right', -Math.PI / 2, 0.02, fullSide, mid), sx / 2),
+      q1: v('3/4 front L', 0.7, 0.14, fullQ, mid),
+      q2: v('3/4 front R', -0.7, 0.14, fullQ, mid),
+      q3: v('3/4 back', Math.PI - 0.7, 0.14, fullQ, mid),
+      top: v('top', 0.0, 1.35, fullTop * 0.8, mid),
       head: v('head', 0.35, 0.05, H * 0.27, jy('head', b.maxY - H * 0.2) + H * 0.09),
       torso: v('torso', 0.45, 0.08, H * 0.42, jy('spine', b.minY + H * 0.6) + H * 0.12),
       legs: v('legs/feet', 0.5, 0.05, H * 0.5, jy('legL_l', b.minY + H * 0.22) - H * 0.02),
@@ -143,6 +165,7 @@ export class Inspector {
     };
   }
 
+  private baseFov = 0;
   private cur: InspectView = { yaw: 0, pitch: 0, dist: 10, ty: 2, label: '' };
   /** Place the camera (orbit parameters) with a tiny near plane so close-ups are not clipped. */
   setView(o: Partial<InspectView>) {
@@ -152,13 +175,32 @@ export class Inspector {
     const eye: [number, number, number] = [target[0] + v.dist * cp * Math.sin(v.yaw), target[1] + v.dist * Math.sin(v.pitch), target[2] + v.dist * cp * Math.cos(v.yaw)];
     const c = this.camera;
     c.yaw = v.yaw; c.pitch = v.pitch; c.distance = v.dist; c.target = target;
-    c.override = { eye, target, fov: v.fov ?? c.fov, near: 0.04 };
+    void eye;   // plain orbit (not `override`), so dragging the mouse still rotates the model; the inspector only needs a tiny near plane and a close minimum distance
+    if (!this.baseFov) this.baseFov = c.fov; c.fov = v.fov ?? this.baseFov; c.nearPlane = 0.04; c.minDistance = 1;
   }
   view(name: string) {
     const v = this.views[name];
     if (!v) throw new Error('unknown view ' + name + ' (have ' + Object.keys(this.views).join(', ') + ')');
     this.setView(v);
     return v.label;
+  }
+
+  /** Camera angles of a named view (what `rasterize` needs). */
+  viewAngles(name: string): { yaw: number; pitch: number } {
+    const v = this.views[name];
+    if (!v) throw new Error('unknown view ' + name);
+    return { yaw: v.yaw, pitch: v.pitch };
+  }
+
+  /** The named view drawn by the CPU rasteriser (exact silhouette, transparent background) as a PNG data URL: what `inspect --ref` measures against. */
+  rasterPng(name: string, size = 512, fov = 0): string {
+    const v = this.views[name];
+    if (!v) throw new Error('unknown view ' + name + ' (have ' + Object.keys(this.views).join(', ') + ')');
+    const r = rasterize(this.def, { yaw: v.yaw, pitch: v.pitch, fov }, size);
+    const c = document.createElement('canvas');
+    c.width = r.width; c.height = r.height;
+    c.getContext('2d')!.putImageData(new ImageData(r.rgba, r.width, r.height), 0, 0);
+    return c.toDataURL('image/png');
   }
 
   /** 0 = normal world, 1 = studio, 2 = key (flat backdrop, for silhouettes). */
@@ -228,6 +270,9 @@ export class Inspector {
     if (wr.length && !Number.isNaN(sh)) add('arm length (shoulder to lowest forearm part)', (sh - Math.min(...wr.map(bot))) * m, 'm', [0.55, 0.78]);
     const flags = checks.filter((c) => c.ok === false).map((c) => `${c.name} = ${c.value} ${c.unit} (typical ${c.ref![0]}-${c.ref![1]})`);
     const table = rows.map((r) => ({ part: r.name, joint: r.joint, centreHeightFrac: +fr(r.cy).toFixed(2), w_m: +(r.w * m).toFixed(2), h_m: +(r.h * m).toFixed(2), d_m: +(r.d * m).toFixed(2), rotated: r.rot }));
-    return { unit: this.unitId, bodyHeightCells: +H.toFixed(2), checks, flags, parts: table };
+    const lint = lintModel(this.def);
+    const surfaces = lintSurfaces(this.def).slice(0, 30).map((s) => ({ ...s, at: s.at.map((v) => +v.toFixed(2)) }));
+    const smoothness = lintSmoothness(this.def).filter((s) => !/rim|twig/.test(s.part)).slice(0, 12).map(({ part, direction, line, index, bendDegrees, at }) => ({ part, direction, line, index, bendDegrees, at }));
+    return { smoothness, surfaces, unit: this.unitId, bodyHeightCells: +H.toFixed(2), checks, flags, lint: { warnings: lint.filter((i) => i.severity === 'warn').slice(0, 30), exposedEnds: lint.filter((i) => i.severity === 'info').length }, parts: table };
   }
 }

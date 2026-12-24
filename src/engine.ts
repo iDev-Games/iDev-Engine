@@ -13,6 +13,8 @@ import { PhysicsWorld } from './physics/bodies';
 import { WaterField } from './physics/waterField';
 import { Effects } from './render/effects';
 import { UI } from './ui/ui';
+import { Input } from './input/input';
+import { Clock, Scenes } from './game/kit';
 import { Sfx } from './audio/sfx';
 import { hideLoading } from './core/loading';
 import type { AnimationMixer } from './render/animation';
@@ -98,6 +100,13 @@ export class Engine {
       if (speed > 5 && now - this.lastImpact > 70) { this.lastImpact = now; const m = Math.max(x.invMass > 0 ? 1 / x.invMass : 0, y.invMass > 0 ? 1 / y.invMass : 0); a.impact(speed, m || 5, pt); }
     };
   }
+  /** Timers and tweens (`engine.clock.after(3, fn)`, `engine.clock.tween(obj, { x: 5 }, 1)`), advanced every frame. @experimental */
+  readonly clock = new Clock();
+  /** Scenes (menu, level, game over): `engine.scenes.add('menu', { enter, update, exit })`, `engine.scenes.go('menu')`. @experimental */
+  readonly scenes = new Scenes();
+  private inputInst: Input | null = null;
+  /** Keyboard, mouse, gamepad and on-screen touch controls behind named actions and axes (made on first use, browser only): `engine.input.axis('move.y')`, `engine.input.pressed('jump')`. @experimental */
+  get input(): Input { return this.inputInst ??= new Input(this); }
   private uiInst: UI | null = null;
   /** HUD, menus and world-anchored labels as an HTML overlay (made on first use, browser only): `engine.ui.text('Score 0', { anchor: 'top-right' })`. @experimental */
   get ui(): UI { return this.uiInst ??= new UI(this); }
@@ -186,7 +195,7 @@ export class Engine {
     if (t) this.lodOff = this.onFrame(() => t.updateLOD(this.camera.matrices(this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight)).eye));
     const apply = () => { if (this.world.setTerrain(t)) for (const c of this.crowds) c.terrainBuffersReplaced(); this.physics?.setTerrain(t); };
     apply();
-    if (t) this.terrainOff = t.onChange(apply);
+    if (t) { const a = t.onChange(apply), b = t.onScroll(apply); this.terrainOff = () => { a(); b(); }; }
   }
 
   /** Cast a ray (world space) against the meshes in `engine.scene`: all hits, nearest first. */
@@ -300,6 +309,7 @@ export class Engine {
     this.lostListeners = [];
     this.camera.dispose();
     this.uiInst?.dispose();
+    this.inputInst?.dispose();
     this.device.destroy();
   }
 
@@ -366,6 +376,9 @@ export class Engine {
     }
     if (this.acc > this.tick * 2) this.acc = 0;
     for (const c of this.crowds) c.pose(encoder);
+    this.inputInst?.update();
+    this.clock.update(dt);
+    this.scenes.update(dt);
     for (const m of this.mixers) m.update(dt);
     for (const l of this.listeners) l(dt, this.time);
     this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.world.settings.material !== 'water' });

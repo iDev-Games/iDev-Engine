@@ -43,10 +43,10 @@ export class Budget {
   /** The ladder, from full quality (index 0) down; edit it to suit a game. Each entry is absolute, not cumulative. */
   levels: BudgetLevel[] = [
     { renderScale: 1, crowdDistance: 1, poseEvery: 1, shadowEvery: 1, substeps: 1, bloom: true },
-    { renderScale: 0.85, crowdDistance: 1, poseEvery: 1, shadowEvery: 1, substeps: 1, bloom: true },
-    { renderScale: 0.85, crowdDistance: 0.6, poseEvery: 2, shadowEvery: 1, substeps: 1, bloom: true },
-    { renderScale: 0.7, crowdDistance: 0.6, poseEvery: 2, shadowEvery: 2, substeps: 1, bloom: true },
-    { renderScale: 0.6, crowdDistance: 0.4, poseEvery: 2, shadowEvery: 2, substeps: 0.75, bloom: false },
+    { renderScale: 1, crowdDistance: 0.7, poseEvery: 1, shadowEvery: 1, substeps: 1, bloom: true },
+    { renderScale: 1, crowdDistance: 0.5, poseEvery: 2, shadowEvery: 1, substeps: 1, bloom: true },
+    { renderScale: 1, crowdDistance: 0.4, poseEvery: 2, shadowEvery: 2, substeps: 0.75, bloom: false },
+    { renderScale: 0.75, crowdDistance: 0.3, poseEvery: 2, shadowEvery: 2, substeps: 0.75, bloom: false },
   ];
   /** Called after every level change (use it to cut your own work too: fewer particles, effects, spawns). */
   onChange: ((level: number, status: BudgetStatus) => void) | null = null;

@@ -1,4 +1,4 @@
-import { BallJoint, CharacterController, DistanceJoint, Engine, FpsController, HingeJoint, Material, Mesh, boxGeometry, cylinderGeometry, sphereGeometry } from '../src/index';
+import { BallJoint, proceduralMaterial, CharacterController, DistanceJoint, Engine, FpsController, HingeJoint, Mesh, boxGeometry, cylinderGeometry, sphereGeometry } from '../src/index';
 
 // Rigid-body physics for ordinary objects: crates stacked in a pyramid, a wrecking ball on a rope, a chain, a swinging door, and balls
 // you shoot by clicking. Meshes follow their bodies; bodies sleep when they rest (the HUD shows how many are awake).
@@ -8,9 +8,9 @@ async function main() {
   const physics = engine.enablePhysics();
   const scene = engine.scene;
 
-  const crateMat = new Material({ color: 0xc08a50, roughness: 0.8 });
-  const ballMat = new Material({ color: 0x4a6fd8, roughness: 0.25, metalness: 0.2 });
-  const ironMat = new Material({ color: 0x555a60, roughness: 0.35, metalness: 0.9 });
+  const crateMat = proceduralMaterial(engine.device, 'wood', { color: 0xd9a066 });
+  const ballMat = proceduralMaterial(engine.device, 'paint', { color: 0x3f63cc });
+  const ironMat = proceduralMaterial(engine.device, 'rust', { color: 0x8a8d92 });
 
   // a pyramid of crates
   const L = 7;
@@ -75,7 +75,7 @@ async function main() {
   };
 
   // an L-shaped compound body (one slab + one post welded together) and a few steps to climb
-  const lMat = new Material({ color: 0x8a5ad0, roughness: 0.5 });
+  const lMat = proceduralMaterial(engine.device, 'paint', { color: 0x8a5ad0 });
   const lSlab = new Mesh(boxGeometry(8, 1, 2), lMat), lPost = new Mesh(boxGeometry(2, 5, 2), lMat);
   scene.add(lSlab, lPost);
   const lBody = physics.addBody({ shape: { type: 'compound', children: [{ shape: { type: 'box', half: [4, 0.5, 1] } }, { shape: { type: 'box', half: [1, 2.5, 1] }, position: [3, 3, 0] }] }, mass: 12, position: [20, 10, 80], quaternion: [0.2, 0.3, 0.1, 0.92] });
@@ -98,6 +98,7 @@ async function main() {
   // walk around as a physics character (F): collides with everything above, steps up the stairs, pushes crates
   const hero = new CharacterController(physics, { position: [40, 0, 40] });
   const fps = new FpsController(canvas, engine.camera, (x, z) => [x, z], { enabled: false });
+  fps.input = engine.input;                       // gamepad and on-screen touch controls drive the walk as well
   fps.character = hero;
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'f' && e.key !== 'F') return;

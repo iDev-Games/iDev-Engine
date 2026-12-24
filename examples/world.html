@@ -6,16 +6,16 @@
   <link rel="icon" href="../img/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="../img/favicon-32.png" />
   <link rel="apple-touch-icon" href="../img/apple-touch-icon.png" />
-  <title>Example: heightfield terrain - iDev Engine</title>
+  <title>Example: one world - iDev Engine</title>
   <link rel="stylesheet" href="./example.css" />
 </head>
 <body>
   <div id="idev-loading"><img src="../img/brand/idev-face.png" alt="" /><div class="n">iDev <b>Engine</b></div><div class="s">Loading</div></div>
   <canvas id="c"></canvas>
-  <div id="caption"><b>Heightfield terrain</b> - generated in code, lit and shadowed like every other mesh, with trees placed on the ground by height and slope, a flattened building pad, and live editing.<br>
-    <span><b>Click</b> raises a hill, <b>Shift+click</b> digs a crater, <b>F</b> walks on it in first person (mouse look, WASD, Shift run, Space jump, C crouch, Esc or F to leave), <b>B</b> blasts the marching legion into ragdolls that tumble down the hill. Source: <code>examples/terrain.ts</code>.</span></div>
+  <div id="caption"><b>One world</b> - rolling hills of swaying grass and forest, every tree grown from a seed, every blade a mesh, villagers, birds and weather, and a soft-body Land Rover you can drive. Bogs and river banks are mud: spin a wheel and it digs real ruts in the terrain. All of it generated in code.<br>
+    <span><b>F</b> walk (mouse look, WASD, Shift run), <b>E</b> get in or out of the car, <b>L</b> lights, <b>1-4</b> time of day, <b>[ ]</b> weather, <b>R</b> puts the car back. Source: <code>examples/world.ts</code>, <code>src/foliage/</code>.</span></div>
   <a id="back" href="../examples.html">&larr; all examples</a>
   <div id="err"></div>
-  <script type="module" src="./terrain.ts"></script>
+  <script type="module" src="./world.ts"></script>
 </body>
 </html>

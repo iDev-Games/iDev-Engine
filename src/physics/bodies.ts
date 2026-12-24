@@ -14,6 +14,7 @@
  */
 import type { Mesh } from '../render/sceneMesh';
 import type { Terrain } from '../render/terrain';
+import { meshCollider } from './meshCollider';
 
 type V3 = [number, number, number];
 type Q = [number, number, number, number];
@@ -399,15 +400,16 @@ export class PhysicsWorld {
 
   /**
    * Make a physics body for a mesh: the shape comes from the geometry's bounding box and the mesh's scale (`box` by default, or
-   * `'sphere'` / `'capsule'`), the body starts at the mesh's pose and drives it afterwards.
+   * `'sphere'` / `'capsule'`, or `'mesh'` to follow the real, even concave, shape with a compound of boxes: see `meshCollider`), the body starts at the mesh's pose and drives it afterwards.
    */
-  addMesh(mesh: Mesh, o: Partial<Omit<BodyOptions, 'shape'>> & { shape?: 'box' | 'sphere' | 'capsule' | ShapeDef } = {}): RigidBody {
+  addMesh(mesh: Mesh, o: Partial<Omit<BodyOptions, 'shape'>> & { shape?: 'box' | 'sphere' | 'capsule' | 'mesh' | ShapeDef; meshResolution?: number } = {}): RigidBody {
     mesh.updateWorldMatrix();
     const { min, max } = mesh.geometry.bounds();
     const sc = mesh.scale, half: V3 = [(max[0] - min[0]) / 2 * sc[0], (max[1] - min[1]) / 2 * sc[1], (max[2] - min[2]) / 2 * sc[2]];
     const centre: V3 = [(min[0] + max[0]) / 2 * sc[0], (min[1] + max[1]) / 2 * sc[1], (min[2] + max[2]) / 2 * sc[2]];
     let shape: ShapeDef;
     if (o.shape && typeof o.shape === 'object') shape = o.shape;
+    else if (o.shape === 'mesh') shape = meshCollider(mesh.geometry, { scale: mesh.scale, resolution: o.meshResolution }).shape;   // any mesh, convex or concave: voxelized into a few boxes
     else if (o.shape === 'sphere') shape = { type: 'sphere', radius: Math.max(half[0], half[1], half[2]) };
     else if (o.shape === 'capsule') { const r = Math.max(half[0], half[2]); shape = { type: 'capsule', radius: r, halfHeight: Math.max(0, half[1] - r) }; }
     else shape = { type: 'box', half };

@@ -1,4 +1,4 @@
-import { buildRestModel, type ModelDef } from '../modeling/model';
+import { buildModel, buildRestModel, type ModelDef } from '../modeling/model';
 
 /** Raw vertex data of a mesh. Positions are required; everything else is optional. */
 export interface GeometryData {
@@ -267,6 +267,27 @@ export function torusGeometry(radius = 0.5, tube = 0.15, radialSegments = 16, tu
  * A procedural `ModelDef` (a unit, a prop, anything built from parts) as ONE static mesh in its rest pose, with the part colours as vertex
  * colours. Patterns, animation and team colours are not carried over (use a `Crowd` for animated, patterned units).
  */
+/**
+ * The parts of a model that are bound to ONE joint, as a mesh in that joint's own frame (vertices relative to its pivot) plus an optional offset: the wheel of a
+ * car (its centre at the origin), a door (its hinge at the origin), the chassis (offset by minus the body's centre). Used by `meshesFromModel`.
+ */
+export function geometryFromModelJoint(def: ModelDef, joint: string, offset: [number, number, number] = [0, 0, 0]): Geometry | null {
+  const ji = def.joints.findIndex((j) => j.name === joint);
+  if (ji < 0) return null;
+  const b = buildModel(def);
+  const f = new Float32Array(b.vertices), u8 = new Uint8Array(b.vertices), u32 = new Uint32Array(b.vertices);
+  const keep: number[] = [];
+  for (let t = 0; t + 2 < b.vertexCount; t += 3) if ((u32[t * 8 + 7] & 255) === ji) keep.push(t, t + 1, t + 2);
+  if (!keep.length) return null;
+  const n = keep.length, positions = new Float32Array(n * 3), normals = new Float32Array(n * 3), colors = new Uint8Array(n * 4);
+  keep.forEach((v, i) => {
+    positions[i * 3] = f[v * 8] + offset[0]; positions[i * 3 + 1] = f[v * 8 + 1] + offset[1]; positions[i * 3 + 2] = f[v * 8 + 2] + offset[2];
+    normals.set(f.subarray(v * 8 + 3, v * 8 + 6), i * 3);
+    colors[i * 4] = u8[v * 32 + 24]; colors[i * 4 + 1] = u8[v * 32 + 25]; colors[i * 4 + 2] = u8[v * 32 + 26]; colors[i * 4 + 3] = 255;
+  });
+  return new Geometry({ positions, normals, colors, indices: Uint32Array.from({ length: n }, (_, i) => i) });
+}
+
 export function geometryFromModel(def: ModelDef): Geometry {
   const b = buildRestModel(def);
   const f = new Float32Array(b.vertices), u8 = new Uint8Array(b.vertices);

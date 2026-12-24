@@ -11,7 +11,7 @@
  * that the renderer evaluates in model space so they stay glued to the surface while the unit moves.
  */
 export type Vec3 = [number, number, number];
-export type Shape = 'box' | 'cylinder' | 'sphere' | 'cone' | 'wedge' | 'capsule' | 'frustum' | 'arc' | 'lathe';
+export type Shape = 'box' | 'cylinder' | 'sphere' | 'cone' | 'wedge' | 'capsule' | 'frustum' | 'arc' | 'lathe' | 'loft' | 'mesh';
 export type Pattern = 'none' | 'camo' | 'mail' | 'cloth' | 'leather' | 'wood' | 'emissive' | 'glass' | 'stone' | 'foliage' | 'bark';
 /** emissive = lights (glows, ignores shadows); glass = dark glossy panel that is skipped when the camera is inside the cab. */
 export const PATTERN_ID: Record<Pattern, number> = { none: 0, camo: 1, mail: 2, cloth: 3, leather: 4, wood: 5, emissive: 6, glass: 7, stone: 8, foliage: 9, bark: 10 };
@@ -53,8 +53,14 @@ export interface Part {
   metal?: number;
   /** Procedural surface pattern (evaluated in model space by the renderer). Default none. */
   pattern?: Pattern;
-  /** Force smooth (true) or faceted (false) normals. Default: smooth for sphere / capsule / frustum, flat otherwise. */
+  /** Force smooth (true) or faceted (false) normals. Default: smooth for sphere / capsule / frustum, flat otherwise. For `loft` and `mesh` parts, smooth means smooth GROUPS: normals are averaged across shared vertices except over edges sharper than `creaseAngle`. */
   smooth?: boolean;
+  /** mesh: explicit per-vertex normals (local frame; an entry may be undefined = that vertex is flat shaded). A triangle uses them when all three corners have one. */
+  normals?: (Vec3 | undefined)[];
+  /** mesh: one colour (0xRRGGBB) per vertex, so a face can carry painted detail (see `LowPoly.decal`). Without it the whole part is `color`. */
+  colors?: number[];
+  /** loft / mesh with `smooth`: edges sharper than this angle (degrees, default 40) stay creased. */
+  creaseAngle?: number;
   /**
    * arc: a curved panel (a slice of a tube). size = [arc length, height, thickness]; it bulges towards +Z and is
    * centred on its middle; end is the total angle in radians (default 1.3; 0.3 = nearly flat, 3 = half a tube).
@@ -66,7 +72,31 @@ export interface Part {
    * for k = depth / width of an elliptical cross-section (1 = round).
    */
   profile?: [number, number][];
-  /** Advanced: a row-major 3x3 rotation that replaces ot (set by placeParts). */
+  /**
+   * loft: a closed solid built from RINGS OF EXPLICIT VERTICES (final units, relative to `pos`). Every ring has the same number of points
+   * (listed in the same direction, e.g. clockwise seen from above); consecutive rings are stitched with quads and both ends are capped.
+   * You place every vertex; the faces follow. Flat shaded unless `smooth`. `size` is ignored (use [1, 1, 1]). See modeling/lowpoly.ts.
+   */
+  rings?: Vec3[][];
+  /**
+   * SKINNING (2 to 4 bones per vertex): the part's vertices follow their own `joint` and are pulled towards up to three other joints, so one skin can bend over an
+   * elbow, a knee or a neck instead of breaking into rigid pieces. Each entry has a target joint `to` and EITHER `rings: [from, until]` (a loft: ring indices; the
+   * weight ramps smoothly from 0 at `from` to 1 at `until`, so a forearm skin starts on the elbow joint's parent and ends fully on the elbow's child) OR `weights`
+   * (a mesh: one 0..1 weight per vertex). The weights of all entries are added, the rest stays on `joint` (so at most 3 entries). `mirrorTo` names the target
+   * for the mirrored copy of the part (`Part.mirrorTo`). The GPU crowd renderer, the inspector and `meshesFromModel({ nested: true, skinned: true })` bend the skin; the rasteriser, static meshes and the default one-mesh-per-joint rig see the rest pose.
+   */
+  blend?: Blend[];
+  /** loft: intended creases (ring indices and point indices of the FINAL rings): `lintSmoothness` does not call an S next to one a wobble. See `sharpIndices`. */
+  creases?: { rings?: number[]; points?: number[] };
+  /** loft: cells to leave out, each `[k0, k1, i0, i1]` = rings k0..k1 and ring points i0..i1 (integers; i may wrap past the end). A hole is lined with `LowPoly.opening`. */
+  holes?: [number, number, number, number][];
+  /** loft: leave the first / last ring open (no cap). Default false. */
+  openStart?: boolean;
+  openEnd?: boolean;
+  /** mesh: free-form vertices (final units, relative to `pos`) and faces as lists of vertex indices (3 = triangle, 4 = quad, more = fan), counter-clockwise seen from outside. */
+  verts?: Vec3[];
+  faces?: number[][];
+  /** Advanced: a row-major 3x3 rotation that replaces rot (set by placeParts). */
   rotMat?: number[];
   /**
    * Crowd equipment variant 0..15 (0 = always drawn). Part is drawn only for some soldiers, decided by a hash of the soldier:
@@ -88,6 +118,8 @@ export interface ModelDef {
 }
 
 export interface BuiltModel {
+  /** Two words per vertex: bytes 0-2 of word 0 = the extra joints, bytes 0-2 of word 1 = their weights /255 (the vertex's own joint gets the rest). All zero = rigid. */
+  skin?: Uint32Array;
   name: string;
   jointNames: string[];
   /** Per joint: x,y,z offset, w = parent index (-1 for the root). */
@@ -147,8 +179,25 @@ const norm = (v: Vec3): Vec3 => {
   return [v[0] / l, v[1] / l, v[2] / l];
 };
 
-interface Tri {
+export interface Blend {
+  to: string;
+  mirrorTo?: string;
+  /** loft: `[from, until]` ramps the weight 0 -> 1 over those ring indices (smoothstep); `[a, b, c, d]` rises over a..b and falls back to 0 over c..d (a middle segment of a chain). */
+  rings?: [number, number] | [number, number, number, number];
+  /** mesh: one 0..1 weight per vertex. loft: one per ring point, index = ring * pointsPerRing + point (cloth that moves differently front and back). */
+  weights?: number[];
+}
+
+export interface Tri {
   p: [Vec3, Vec3, Vec3];
+  /** loft: the ring index of each corner (what `Part.blend.rings` ramps over). */
+  k?: [number, number, number];
+  /** mesh: the vertex index of each corner (what `Part.blend.weights` is indexed by). */
+  vi?: [number, number, number];
+  /** A cell that was cut out of a loft: kept while the normals are worked out (so the edge of a hole shades as if it were closed), then dropped. */
+  hole?: boolean;
+  /** Optional per-corner colours (0xRRGGBB); absent = the part's colour. */
+  col?: [number, number, number];
   /** Optional smooth per-vertex normals (in the same space as `p`). Absent = flat shading. */
   n?: [Vec3, Vec3, Vec3];
 }
@@ -371,6 +420,84 @@ function tessBox(size: Vec3, cell: number): Tri[] {
   return tris;
 }
 
+/** Signed volume of a triangle soup (positive when the faces wind counter-clockwise seen from outside). */
+function signedVolume(tris: Tri[]): number {
+  let v = 0;
+  for (const { p: [a, b, c] } of tris) v += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  return v / 6;
+}
+
+/** Stitch rings of vertices into quads, cap the ends with fans, and flip the winding when the solid came out inside-out. */
+export function loftMesh(rings: Vec3[][], openStart: boolean, openEnd: boolean, holes?: [number, number, number, number][], keepHoles = false): Tri[] {
+  const tris: Tri[] = [];
+  const n = rings[0]?.length ?? 0;
+  for (let k = 0; k < rings.length; k++) if (rings[k].length !== n) throw new Error('loft: every ring needs the same number of points');
+  for (let k = 0; k + 1 < rings.length; k++) {
+    for (let i = 0; i < n; i++) {
+      const cut = !!holes && holes.some((h) => k >= h[0] && k < h[1] && ((((i - h[2]) % n) + n) % n) < h[3] - h[2]);      // a cell cut out of the surface
+      if (cut && !keepHoles) continue;
+      const j = (i + 1) % n;
+      const a = rings[k][i], b = rings[k][j], c = rings[k + 1][j], d = rings[k + 1][i];
+      const same = (p: Vec3, q: Vec3) => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) < 1e-9;     // a collapsed ring (a cap made of cells) makes one triangle of each quad degenerate
+      if (!same(a, b) && !same(b, c) && !same(a, c)) tris.push({ p: [a, b, c], k: [k, k, k + 1], vi: [k * n + i, k * n + j, (k + 1) * n + j], hole: cut || undefined });
+      if (!same(a, c) && !same(c, d) && !same(a, d)) tris.push({ p: [a, c, d], k: [k, k + 1, k + 1], vi: [k * n + i, (k + 1) * n + j, (k + 1) * n + i], hole: cut || undefined });
+    }
+  }
+  const centre = (r: Vec3[]): Vec3 => [r.reduce((s, p) => s + p[0], 0) / n, r.reduce((s, p) => s + p[1], 0) / n, r.reduce((s, p) => s + p[2], 0) / n];
+  if (!openStart && rings.length) { const c = centre(rings[0]); for (let i = 0; i < n; i++) tris.push({ p: [c, rings[0][(i + 1) % n], rings[0][i]], k: [0, 0, 0], vi: [i, (i + 1) % n, i] }); }
+  if (!openEnd && rings.length) { const L = rings[rings.length - 1], c = centre(L); for (let i = 0; i < n; i++) tris.push({ p: [c, L[i], L[(i + 1) % n]], k: [rings.length - 1, rings.length - 1, rings.length - 1], vi: [(rings.length - 1) * n + i, (rings.length - 1) * n + i, (rings.length - 1) * n + (i + 1) % n] }); }
+  // which way is out? A closed solid knows from its signed volume; a tube with an open end (a branch, a pipe) has no volume, so its quads vote: they should face away from the ring centres
+  let flip: boolean;
+  if (openStart || openEnd) {
+    let vote = 0;
+    for (let k = 0; k + 1 < rings.length; k++) {
+      const c = centre(rings[k]);
+      for (let i = 0; i < n; i++) {
+        const a = rings[k][i], b = rings[k][(i + 1) % n], d = rings[k + 1][i];
+        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+        const nx = u[1] * w[2] - u[2] * w[1], ny = u[2] * w[0] - u[0] * w[2], nz = u[0] * w[1] - u[1] * w[0];
+        vote += nx * (a[0] - c[0]) + ny * (a[1] - c[1]) + nz * (a[2] - c[2]);
+      }
+    }
+    flip = vote < 0;          // raw quads that face the ring centres are inside out: turn them round
+  } else flip = signedVolume(tris) < 0;
+  if (flip) return tris.map((t) => ({ p: [t.p[0], t.p[2], t.p[1]], hole: t.hole, k: t.k && ([t.k[0], t.k[2], t.k[1]] as [number, number, number]), vi: t.vi && ([t.vi[0], t.vi[2], t.vi[1]] as [number, number, number]) }));
+  return tris;
+}
+
+/**
+ * Smooth groups: give every triangle corner the average normal of the triangles that share its position AND bend away from this triangle by
+ * less than `crease` radians. Curved surfaces then shade as curves while real edges (a shoulder line, the lip of a wheel arch) stay sharp.
+ */
+export function smoothNormals(tris: Tri[], crease: number): Tri[] {
+  const key = (p: Vec3) => Math.round(p[0] * 1e4) + ',' + Math.round(p[1] * 1e4) + ',' + Math.round(p[2] * 1e4);
+  const cross = (a: Vec3, b: Vec3, c: Vec3): Vec3 => { const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]; return [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; };
+  const fn = tris.map((tr) => cross(tr.p[0], tr.p[1], tr.p[2]));       // area weighted
+  const unit = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]); return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 1, 0]; };
+  const at = new Map<string, number[]>();
+  tris.forEach((tr, i) => tr.p.forEach((p) => { const k = key(p); const l = at.get(k); if (l) l.push(i); else at.set(k, [i]); }));
+  const cosC = Math.cos(crease);
+  return tris.map((tr, i) => {
+    if (tr.n) return tr;                       // explicit normals win
+    const ni = unit(fn[i]);
+    const n = tr.p.map((p): Vec3 => {
+      let sx = 0, sy = 0, sz = 0;
+      for (const j of at.get(key(p))!) { const nj = unit(fn[j]); if (ni[0] * nj[0] + ni[1] * nj[1] + ni[2] * nj[2] >= cosC) { sx += fn[j][0]; sy += fn[j][1]; sz += fn[j][2]; } }
+      return unit([sx, sy, sz]);
+    }) as [Vec3, Vec3, Vec3];
+    return { p: tr.p, n, col: tr.col, hole: tr.hole, k: tr.k, vi: tr.vi };
+  });
+}
+
+export function freeMesh(verts: Vec3[], faces: number[][], colors?: number[], normals?: (Vec3 | undefined)[]): Tri[] {
+  const tris: Tri[] = [];
+  for (const f of faces) for (let i = 1; i + 1 < f.length; i++) {
+    const ns = normals ? [normals[f[0]], normals[f[i]], normals[f[i + 1]]] : undefined;
+    tris.push({ p: [verts[f[0]], verts[f[i]], verts[f[i + 1]]], vi: [f[0], f[i], f[i + 1]], col: colors ? [colors[f[0]], colors[f[i]], colors[f[i + 1]]] : undefined, n: ns && ns[0] && ns[1] && ns[2] ? [ns[0], ns[1], ns[2]] : undefined });
+  }
+  return tris;
+}
+
 function meshFor(part: Part): Mesh {
   const seg = part.segments ?? 8;
   if (part.shape === 'box' && part.tess) return { tris: tessBox(part.size, part.tess), scaled: false };
@@ -378,6 +505,11 @@ function meshFor(part: Part): Mesh {
     case 'capsule': return { tris: capsuleMesh(part.size, seg), scaled: true };
     case 'frustum': return { tris: frustumMesh(part.size, seg), scaled: true };
     case 'arc': return { tris: arcMesh(part.size, Math.max(seg, 8), part.bend ?? 1.3), scaled: true };
+    case 'loft': case 'mesh': {
+      // a loft with holes is smoothed as if it were whole, so the edge of a cut shades like the surface it was cut from (the hinged part fitted in it matches)
+      const tris = part.shape === 'loft' ? loftMesh(part.rings ?? [], part.openStart ?? false, part.openEnd ?? false, part.holes, !!part.smooth) : freeMesh(part.verts ?? [], part.faces ?? [], part.colors, part.normals);
+      return { tris: part.smooth ? smoothNormals(tris, ((part.creaseAngle ?? 40) * Math.PI) / 180).filter((t) => !t.hole) : tris, scaled: true };
+    }
     case 'lathe': return { tris: latheMesh(part.profile ?? [[0.5, 0.5], [0.5, -0.5]], seg, part.size[2] / (part.size[0] || 1)), scaled: true };
     default: {
       const smooth = part.smooth ?? (part.shape === 'sphere');
@@ -398,7 +530,7 @@ export function buildModel(def: ModelDef): BuiltModel {
     skeleton.set([...j.offset, parent], i * 4);
   });
 
-  type V = { p: Vec3; n: Vec3; rgba: number; packed: number };
+  type V = { p: Vec3; n: Vec3; rgba: number; packed: number; skin: [number, number] };
   const verts: V[] = [];
   let top = 0;
   const jointRest = (name: string): Vec3 => {
@@ -415,6 +547,7 @@ export function buildModel(def: ModelDef): BuiltModel {
     const R = part.rotMat ?? eulerMatrix(part.rot ?? [0, 0, 0]);
     const rgb = [(part.color >> 16) & 255, (part.color >> 8) & 255, part.color & 255];
     const rgba = (rgb[0]) | (rgb[1] << 8) | (rgb[2] << 16) | ((part.team ? 255 : 0) << 24);
+    const toRgba = (c: number) => ((c >> 16) & 255) | (((c >> 8) & 255) << 8) | ((c & 255) << 16) | ((part.team ? 255 : 0) << 24);
     const rough = Math.round(Math.min(1, Math.max(0, part.rough ?? 0.75)) * 255);
     const metal = Math.round(Math.min(1, Math.max(0, part.metal ?? 0)) * 255);
     const packed = (ji & 255) | (rough << 8) | (metal << 16) | ((PATTERN_ID[part.pattern ?? 'none'] | ((part.variant ?? 0) << 4)) << 24);
@@ -422,6 +555,28 @@ export function buildModel(def: ModelDef): BuiltModel {
     const rest = jointRest(jointName);
     const mesh = meshFor(part);
     const sx = mesh.scaled ? [1, 1, 1] : part.size;
+    // skinning: the extra joints of this part (the mirrored copy uses each entry's mirrorTo) and the weight of each at a corner
+    const blends = (part.blend ?? []).slice(0, 3).map((b) => ({ b, ji: jointIndex.get(mirror ? b.mirrorTo ?? b.to : b.to) ?? -1 })).filter((x) => x.ji >= 0);
+    const smooth01 = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+    const skinWords = (t: Tri, corner: number): [number, number] => {
+      if (!blends.length) return [0, 0];
+      let w0 = 0, w1 = 0;
+      let total = 0;
+      const ws = blends.map(({ b }) => {
+        let w = 0;
+        if (b.weights && t.vi) w = b.weights[t.vi[corner]] ?? 0;
+        else if (b.rings && t.k) {
+          const r = b.rings, k = t.k[corner];
+          w = smooth01((k - r[0]) / ((r[1] - r[0]) || 1));
+          if (r.length === 4) w *= 1 - smooth01((k - r[2]) / ((r[3] - r[2]) || 1));
+        }
+        total += w;
+        return w;
+      });
+      const scale = total > 1 ? 1 / total : 1;
+      blends.forEach(({ ji }, q) => { w0 |= (ji & 255) << (8 * q); w1 |= Math.round(ws[q] * scale * 255) << (8 * q); });
+      return [w0 >>> 0, w1 >>> 0];
+    };
     for (const t of mesh.tris) {
       const ps: Vec3[] = [];
       const ns: Vec3[] = [];
@@ -448,7 +603,7 @@ export function buildModel(def: ModelDef): BuiltModel {
       const w: Vec3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
       const flat = norm([u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]);
       order.forEach((i) => {
-        verts.push({ p: ps[i], n: t.n ? ns[i] : flat, rgba, packed });
+        verts.push({ p: ps[i], n: t.n ? ns[i] : flat, rgba: t.col ? toRgba(t.col[i]) : rgba, packed, skin: skinWords(t, i) });
         top = Math.max(top, rest[1] + ps[i][1]);
       });
     }
@@ -469,6 +624,8 @@ export function buildModel(def: ModelDef): BuiltModel {
     u32[o + 6] = v.rgba >>> 0;
     u32[o + 7] = v.packed >>> 0;
   });
+  const skin = new Uint32Array(verts.length * 2);
+  verts.forEach((v, i) => { skin[i * 2] = v.skin[0]; skin[i * 2 + 1] = v.skin[1]; });
   const indices = new Uint32Array(new ArrayBuffer(verts.length * 4)); // no vertex sharing (flat shading)
   for (let i = 0; i < indices.length; i++) indices[i] = i;
 
@@ -477,6 +634,7 @@ export function buildModel(def: ModelDef): BuiltModel {
     jointNames: def.joints.map((j) => j.name),
     skeleton,
     vertices: buf,
+    skin,
     indices,
     vertexCount: verts.length,
     indexCount: indices.length,

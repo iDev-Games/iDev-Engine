@@ -23,6 +23,8 @@ export class FpsController {
   crouchEyeHeight = 2.0;
   /** Height of the floor under a point (cells). Set it (e.g. `playerCollider.ground` or `terrain.ground`) to walk over rubble, stairs and hills; default flat ground at 0. */
   ground: ((x: number, z: number) => number) | null = null;
+  /** Height of the feet now (the floor under you plus any jump): what a building needs to know which storey you are on. */
+  get feetY(): number { return this.floorY + this.air; }
   /** Where the eyes are right now (floor + eye height + jump, smoothed). Used by `ray()`. */
   eyeY = 3.4;
   private floorY = 0;
@@ -44,6 +46,8 @@ export class FpsController {
    */
   character: { position: [number, number, number]; grounded: boolean; move(wishX: number, wishZ: number, dt: number, jump?: boolean): void } | null = null;
   clicks: (() => void)[] = [];
+  /** Optional shared input (`engine.input`): adds gamepad and on-screen touch control (left stick walks, right pad / stick looks, jump, crouch, sprint) to the keyboard and mouse. */
+  input: import('../input/input').Input | null = null;
   private keys = new Set<string>();
   private bob = 0;
   private crouchT = 0;            // 0 standing .. 1 fully crouched (smoothed)
@@ -54,6 +58,19 @@ export class FpsController {
     this.active = opts.enabled !== false;
     if (this.active) camera.inputEnabled = false;
     const sig = { signal: this.abort.signal };
+    // Raw mouse input: the browser's pointer acceleration and (on some systems) a glitch that delivers one enormous bogus movement right after the lock or at random
+    // are both avoided by asking for unadjusted movement; browsers that do not know the option get the plain lock. This wraps the canvas's own method, so a demo that
+    // calls canvas.requestPointerLock() itself gets it too.
+    const plainLock = canvas.requestPointerLock?.bind(canvas);
+    if (plainLock) {
+      canvas.requestPointerLock = ((opts?: PointerLockOptions) => {
+        try {
+          const p = (plainLock as (o?: PointerLockOptions) => unknown)({ unadjustedMovement: true, ...opts });
+          if (p && typeof (p as Promise<void>).catch === 'function') return (p as Promise<void>).catch(() => plainLock());
+          return p as Promise<void>;
+        } catch { return plainLock(opts) as unknown as Promise<void>; }
+      }) as typeof canvas.requestPointerLock;
+    }
     window.addEventListener('keydown', (e) => {
       if (!this.active) return;
       const k = e.key.toLowerCase();
@@ -68,8 +85,12 @@ export class FpsController {
     canvas.addEventListener('pointerdown', (e) => {
       if (this.active && e.button === 0 && document.pointerLockElement === canvas) this.clicks.forEach((f) => f());
     }, sig);
+    let settle = 0;                                    // the first mouse events after a lock are untrusted
+    document.addEventListener('pointerlockchange', () => { settle = 3; }, sig);
     window.addEventListener('mousemove', (e) => {
       if (!this.active || document.pointerLockElement !== canvas) return;
+      if (settle > 0) { settle--; return; }
+      if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;     // a spike no hand makes in one event: drop it (the 'random jump of rotation')
       this.yaw -= e.movementX * 0.0022;
       this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - e.movementY * 0.0022));
     }, sig);
@@ -110,25 +131,28 @@ export class FpsController {
     if (!this.active) return;
     dt = Math.min(dt, 0.1);
     const k = this.keys;
+    const inp = this.input;
+    if (inp) { const l = inp.lookDelta(dt); this.yaw -= l.x; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - l.y)); }
     if (k.has('arrowleft') || k.has('q')) this.yaw += 1.8 * dt;
     if (k.has('arrowright') || k.has('e')) this.yaw -= 1.8 * dt;
     if (k.has('pageup')) this.pitch = Math.min(1.45, this.pitch + 1.2 * dt);
     if (k.has('pagedown')) this.pitch = Math.max(-1.45, this.pitch - 1.2 * dt);
     // crouch: hold C; the eye eases down / up
-    this.crouchT += ((k.has('c') ? 1 : 0) - this.crouchT) * Math.min(1, dt * 12);
+    this.crouchT += (((k.has('c') || inp?.down('crouch')) ? 1 : 0) - this.crouchT) * Math.min(1, dt * 12);
     const crouched = this.crouchT > 0.5;
     let mx = 0, mz = 0;
     if (k.has('w') || k.has('arrowup')) mz += 1;
     if (k.has('s') || k.has('arrowdown')) mz -= 1;
     if (k.has('d')) mx += 1;
     if (k.has('a')) mx -= 1;
-    const moving = mx !== 0 || mz !== 0;
-    const running = k.has('shift') && !crouched;
+    if (inp && mx === 0 && mz === 0) { mx = inp.axis('move.x'); mz = inp.axis('move.y'); }   // analog: a half-tilted stick walks at half speed
+    const moving = Math.abs(mx) > 0.05 || Math.abs(mz) > 0.05;
+    const running = (k.has('shift') || !!inp?.down('sprint')) && !crouched;
     if (this.character) {
       const ch = this.character;
-      const f = this.forward, r = this.right, l = moving ? Math.hypot(mx, mz) : 1;
+      const f = this.forward, r = this.right, l = moving ? Math.max(1, Math.hypot(mx, mz)) : 1;
       const sp = crouched ? this.crouchWalk : running ? this.run : this.walk;
-      ch.move((f[0] * mz + r[0] * mx) / l * sp * (moving ? 1 : 0), (f[1] * mz + r[1] * mx) / l * sp * (moving ? 1 : 0), dt, k.has(' '));
+      ch.move((f[0] * mz + r[0] * mx) / l * sp * (moving ? 1 : 0), (f[1] * mz + r[1] * mx) / l * sp * (moving ? 1 : 0), dt, (k.has(' ') || !!inp?.down('jump')));
       this.x = ch.position[0]; this.z = ch.position[2];
       this.floorY += (ch.position[1] - this.floorY) * Math.min(1, dt * 18);        // smooth the camera over steps
       this.air = 0; this.vy = 0;
@@ -143,7 +167,7 @@ export class FpsController {
       return;
     }
     if (moving) {
-      const l = Math.hypot(mx, mz);
+      const l = Math.max(1, Math.hypot(mx, mz));
       const sp = (crouched ? this.crouchWalk : running ? this.run : this.walk) * dt / l;
       const f = this.forward, r = this.right;
       const nx = this.x + (f[0] * mz + r[0] * mx) * sp;
@@ -157,7 +181,7 @@ export class FpsController {
     if (drop > 0.6) { this.air += drop; this.floorY = want; }
     else this.floorY += (want - this.floorY) * Math.min(1, dt * 14);
     // jump and gravity
-    if (k.has(' ') && this.grounded) { this.vy = this.jumpSpeed; this.air = 0.03; }
+    if ((k.has(' ') || !!inp?.down('jump')) && this.grounded) { this.vy = this.jumpSpeed; this.air = 0.03; }
     if (this.air > 0.02 || this.vy > 0) {
       this.vy -= this.gravity * dt;
       this.air += this.vy * dt;

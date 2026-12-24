@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Examples - iDev Engine</title>
-  <meta name="description" content="Live WebGPU examples of iDev Engine: destructible castle, legion crowd, active ragdoll, procedural models, a forest of choppable trees, water, and a soft-body truck." />
+  <meta name="description" content="Live WebGPU examples of iDev Engine: destructible castle, legion crowd, active ragdoll, procedural models, an endless world with villagers and a soft-body Land Rover, and water." />
   <link rel="icon" href="img/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png" />
   <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
@@ -48,22 +48,22 @@
           <div class="row"><a class="btn primary" href="examples/scene.html">Run</a><a href="docs/examples/scene.ts.txt">Source</a></div></div>
       </div>
       <div class="card">
-        <img src="img/terrain.png" alt="Rolling procedural hills with trees, rock and snow" loading="lazy" />
-        <div class="body"><span class="tag">Library example</span><h3>Terraforming: heightfield terrain</h3>
-          <p>Reshape the ground live: click raises a hill, Shift+click digs a crater, and a legion marching over it, ragdolls tumbling down its slopes and a blasted voxel tower all follow the new shape. Hills come from code (or a heightmap), are colored by slope and height, and are lit and shadowed like every mesh. Walk it in first person (jump, crouch).</p>
-          <div class="row"><a class="btn primary" href="examples/terrain.html">Run</a><a href="docs/examples/terrain.ts.txt">Source</a></div></div>
-      </div>
-      <div class="card">
-        <img src="img/vehicle.png" alt="A red car driving on grassy hills" loading="lazy" />
-        <div class="body"><span class="tag">Library example</span><h3>A drivable car</h3>
-          <p>A car made only of rigid bodies and hinge motors: chassis, four wheels, steering knuckles and brakes, driven over terrain, a ramp and a wall of crates with a chase camera. W/S drive, A/D steer, Space brakes.</p>
-          <div class="row"><a class="btn primary" href="examples/vehicle.html">Run</a><a href="docs/examples/vehicle.ts.txt">Source</a></div></div>
-      </div>
-      <div class="card">
         <img src="img/dam.png" alt="A flood pouring through a breach in an arch dam into a village" loading="lazy" />
         <div class="body"><span class="tag">Library example</span><h3>The dam break</h3>
           <p>An arch dam holds back 200,000 particles of water above a village. Click the dam to blast a hole and watch the flood pour through, carrying debris. Bonded voxels, water and rubble in one GPU world. Cinematic camera and slow motion keys for recording.</p>
           <div class="row"><a class="btn primary" href="examples/dam.html">Run</a><a href="docs/examples/dam.ts.txt">Source</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/world.jpg" alt="A village in the endless generated world: a house with a fenced yard, villagers, forest and wild flowers at dusk, all generated in code" loading="lazy" />
+        <div class="body"><span class="tag">Library example</span><h3>One world: an endless land, villagers, a soft-body car</h3>
+          <p>Rolling hills of swaying grass and forest where every tree is grown from a species and a seed (trunk, branches, twigs, alpha-cut leaf cards, bark textures, three levels of detail and a blob far forest), every tuft of grass is a mesh of curved blades, and clouds drift over it. An endless generated world: rivers, lakes, villages with houses you can walk into, villagers and wildlife, day and night and weather with ambient sound. Walk in first person or get in the soft-body Land Rover (dents that spread through the metal, gears, exhaust, headlights, bonnet camera) and drive it through mud bogs that dig real ruts.</p>
+          <div class="row"><a class="btn primary" href="examples/world.html">Run</a><a href="docs/examples/world.ts.txt">Source</a></div></div>
+      </div>
+      <div class="card">
+        <img src="img/materials.jpg" alt="Twelve procedural materials on spheres, blocks and rings: cloth, leather, steel, gold, rust, stone, brick, wood, bark, skin, sand, plaster" loading="lazy" />
+        <div class="body"><span class="tag">Library example</span><h3>Materials from code</h3>
+          <p>Fifteen PBR surfaces generated from noise: woven cloth, pebbled leather, brushed steel, gold, rust, cracked stone, brick, wood, bark, skin, sand and plaster. Each has a normal map, roughness, metalness and ambient occlusion, attached to the object so no UVs or image files are needed.</p>
+          <div class="row"><a class="btn primary" href="examples/materials.html">Run</a><a href="docs/examples/materials.ts.txt">Source</a></div></div>
       </div>
       <div class="card">
         <img src="img/physics.png" alt="A crate pyramid, a wrecking ball on a rope and a swinging door" loading="lazy" />
@@ -84,28 +84,10 @@
           <div class="row"><a class="btn primary" href="app.html?demo=battle&bombard=14">Run</a><a href="app.html?demo=battle&era=modern">Modern era</a></div></div>
       </div>
       <div class="card">
-        <img src="img/forest.jpg" alt="Forest" loading="lazy" />
-        <div class="body"><span class="tag">Demo</span><h3>Forest of 60,000 trees</h3>
-          <p>First person: click the canvas, WASD to walk, Shift to run, left-click swings the axe. Every tree can be felled into a physics body.</p>
-          <div class="row"><a class="btn primary" href="app.html?demo=forest&trees=60000&half=1000">Run</a></div></div>
-      </div>
-      <div class="card">
         <img src="img/inspector.png" alt="Model inspector" loading="lazy" />
         <div class="body"><span class="tag">Tool</span><h3>Model inspector</h3>
           <p>Look at a procedurally built unit from any angle. Try <code>unit=footman</code>, <code>rifleman</code>, <code>archer</code>. The command-line version makes contact sheets and proportion reports.</p>
           <div class="row"><a class="btn primary" href="app.html?demo=inspect&unit=legionary">Run</a><a href="docs/MODELS.md">Model list</a></div></div>
-      </div>
-      <div class="card">
-        <img src="img/models.jpg" alt="Unit and animation line-up" loading="lazy" />
-        <div class="body"><span class="tag">Demo</span><h3>Units and animation clips</h3>
-          <p>Every unit playing every clip (idle, walk, run, attack, die), side by side.</p>
-          <div class="row"><a class="btn primary" href="app.html?demo=models">Run</a></div></div>
-      </div>
-      <div class="card">
-        <img src="img/crash.jpg" alt="Soft-body truck crash" loading="lazy" />
-        <div class="body"><span class="tag">Demo</span><h3>Soft-body truck</h3>
-          <p>A truck made of bonded particles with real wheels hits a wall and crumples. Add <code>&amp;drive=1</code> to drive it (W, S, X).</p>
-          <div class="row"><a class="btn primary" href="app.html?mat=solid&scene=crash&manual=1&noball=1&frame=0">Run</a><a href="app.html?mat=solid&scene=crash&drive=1">Drive it</a></div></div>
       </div>
       <div class="card">
         <img src="img/water.jpg" alt="Water" loading="lazy" />

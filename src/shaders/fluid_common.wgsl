@@ -17,6 +17,12 @@ struct Cam {
   sun: vec4<f32>,     // xyz = direction TOWARDS the sun (any length), w = sun light intensity multiplier (1 = default)
   studio: vec4<f32>,  // x = 0 normal world, 1 = studio (neutral ground + flat backdrop), 2 = key (flat backdrop only, for silhouettes); yzw = backdrop colour
   dof: vec4<f32>,     // depth of field: x = focus distance in cells (0 = off), y = largest blur radius in pixels, z = half-width of the sharp zone in cells
+  atmos: vec4<f32>,   // x = night 0..1 (stars), y = overcast 0..1, z = fog density multiplier, w = rain 0..1
+  skyTop: vec4<f32>,  // sky colour overhead
+  skyHor: vec4<f32>,  // sky colour at the horizon (the fog takes it)
+  sunCol: vec4<f32>,  // colour of the light from the sun (or moon) direction, already scaled (day: 1, 0.9, 0.74 x 3.1)
+  amb: vec4<f32>,     // xyz = tint of the sky-hemisphere ambient light, w = its strength
+  cloud: vec4<f32>,   // xyz = colour multiplier of the clouds, w = how much more of the sky they cover (0 = default)
 };
 @group(0) @binding(0) var<uniform> cam: Cam;
 
@@ -38,10 +44,17 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
   let sun = normalize(cam.sun.xyz);
   let h = clamp(d.y, -1.0, 1.0);
   let t = pow(clamp(h, 0.0, 1.0), 0.42);
-  var c = mix(vec3<f32>(0.66, 0.76, 0.90), vec3<f32>(0.16, 0.36, 0.78), t);
-  c = mix(c, vec3<f32>(0.27, 0.26, 0.24), 1.0 - smoothstep(-0.10, 0.0, h));   // below the horizon: haze / ground
+  var c = mix(cam.skyHor.xyz, cam.skyTop.xyz, t);
+  // stars: little cells of the direction, a few lit, fading in with the night and out towards the horizon
+  if (cam.atmos.x > 0.01 && h > 0.0) {
+    let sc = floor(d * 420.0);
+    let hs = fract(sin(dot(sc, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+    c += vec3<f32>(0.9, 0.95, 1.0) * step(0.9988, hs) * (0.35 + 0.65 * fract(hs * 91.7)) * cam.atmos.x * smoothstep(0.0, 0.2, h) * (1.0 - cam.atmos.y);
+  }
+  c = mix(c, cam.skyHor.xyz * vec3<f32>(0.40, 0.36, 0.30), 1.0 - smoothstep(-0.10, 0.0, h));   // below the horizon: haze / ground
   let s = max(dot(d, sun), 0.0);
-  c += vec3<f32>(1.0, 0.84, 0.58) * (pow(s, 1200.0) * 60.0 + pow(s, 14.0) * 0.30 + pow(s, 3.0) * 0.07);
+  let disc = cam.sunCol.xyz * (1.0 / 3.1) * vec3<f32>(1.0, 0.93, 0.78) * min(1.0, cam.sun.w * 3.0 + 0.25) * (1.0 - 0.85 * cam.atmos.y);
+  c += disc * (pow(s, 1200.0) * 60.0 + pow(s, 14.0) * 0.30 + pow(s, 3.0) * 0.07);
   return c;
 }
 fn tonemap(x: vec3<f32>) -> vec3<f32> {

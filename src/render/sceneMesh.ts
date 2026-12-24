@@ -175,13 +175,15 @@ export class InstancedMesh extends Mesh {
   /** model matrix + normal matrix (32 floats) per instance, relative to the mesh's own world transform */
   readonly matrices: Float32Array<ArrayBuffer>;
   dirty = true;
+  /** How many of the `count` instances are drawn (the first ones). Default all; a plant field draws only the ones it placed. */
+  visibleCount = -1;
   constructor(geometry: Geometry, material: Material, readonly count: number) {
     super(geometry, material);
     this.frustumCulled = false;
     this.matrices = new Float32Array(count * 32);
     for (let i = 0; i < count; i++) this.setTRSAt(i, [0, 0, 0], [0, 0, 0, 1], [1, 1, 1]);
   }
-  override get instanceCount(): number { return this.count; }
+  override get instanceCount(): number { return this.visibleCount < 0 ? this.count : Math.min(this.count, this.visibleCount); }
   setMatrixAt(i: number, m: ArrayLike<number>): void {
     for (let k = 0; k < 16; k++) this.matrices[i * 32 + k] = m[k];
     normalMatrixOf(m, this.matrices, i * 32 + 16);
@@ -256,7 +258,7 @@ export class Scene {
 
 interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; skin?: GPUBuffer; morph?: GPUBuffer }
 interface MeshGpu {
-  inst: GPUBuffer; cap: number; uni: GPUBuffer; last: Float32Array; joints?: GPUBuffer; jointCap: number;
+  inst: GPUBuffer; cap: number; uni: GPUBuffer; last: Float32Array; joints?: GPUBuffer; jointCap: number; jointFrame?: number;
   bg: Map<GPURenderPipeline, { key: unknown[]; group: GPUBindGroup }>;
   bgShadow?: Map<GPUBuffer, { key: unknown[]; group: GPUBindGroup }>;
 }
@@ -271,6 +273,9 @@ export class MeshPass {
   private pDrawS: GPURenderPipeline | null = null;     // skinned variants
   private pBlendS: GPURenderPipeline | null = null;
   private pShadowS: GPURenderPipeline | null = null;
+  private frameNo = 0;
+  /** Joint matrices of the skeletons met this frame (a car of fifteen meshes shares one skeleton: its matrices are worked out once). */
+  private skinCache = new Map<Skeleton, Float32Array>();
   private geos = new WeakMap<Geometry, GeoGpu>();
   private boundsCache = new WeakMap<Geometry, { c: V3; r: number }>();
   private meshes = new WeakMap<Mesh, MeshGpu>();
@@ -278,7 +283,7 @@ export class MeshPass {
   private white: GPUTexture;
   private whiteView: GPUTextureView;
   private sampler: GPUSampler;
-  private uniData = new Float32Array(64);
+  private uniData = new Float32Array(72);
   private morphDummy!: GPUBuffer;
   private lightData = new ArrayBuffer(16 + 8 * 64);
   private opaque: Mesh[] = [];
@@ -339,7 +344,8 @@ export class MeshPass {
         }),
         shadow: d.createRenderPipeline({
           label: 'sceneMeshShadow' + (skinned ? 'Skin' : ''), layout: 'auto',
-          vertex: { module: smod, entryPoint: vs, buffers: skinned ? [layout([0]), skinLayout] : [layout([0])] },
+          vertex: { module: smod, entryPoint: vs, buffers: skinned ? [layout([0]), skinLayout] : [layout([0, 2])] },
+          ...(skinned ? {} : { fragment: { module: smod, entryPoint: 'fsShadow', targets: [] } }),
           primitive: { topology: 'triangle-list', cullMode: 'none' },
           depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 3, depthBiasSlopeScale: 2.0 },
         }),
@@ -398,6 +404,7 @@ export class MeshPass {
    */
   prepare(viewProj: ArrayLike<number>, eye: V3) {
     this.scene.update();
+    this.frameNo++; this.skinCache.clear();
     const planes = frustumPlanesOf(viewProj);
     this.opaque = []; this.blended = []; this.casters = [];
     this.culled = 0;
@@ -434,14 +441,14 @@ export class MeshPass {
 
   /** Per-mesh GPU state: the instance matrices (uploaded when they change) and the material / transform uniform. */
   private state(m: Mesh): MeshGpu {
-    const n = m.instanceCount;
+    const n = m instanceof InstancedMesh ? m.count : m.instanceCount;
     let s = this.meshes.get(m);
     if (!s || s.cap < n) {
       s?.inst.destroy();
       s = {
         inst: this.device.createBuffer({ size: n * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshInst' }),
         cap: n,
-        uni: s?.uni ?? this.device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
+        uni: s?.uni ?? this.device.createBuffer({ size: 288, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
         last: new Float32Array(0), bg: new Map(), jointCap: 0, joints: s?.joints,
       };
       this.meshes.set(m, s);
@@ -461,7 +468,12 @@ export class MeshPass {
         s.joints = this.device.createBuffer({ size: Math.max(64, nj * 64), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshJoints' });
         s.jointCap = nj;
       }
-      this.device.queue.writeBuffer(s.joints, 0, m.skeleton.computeMatrices() as unknown as GPUAllowSharedBufferSource);
+      if (s.jointFrame !== this.frameNo) {
+        let a = this.skinCache.get(m.skeleton);
+        if (!a) { a = m.skeleton.computeMatrices(); this.skinCache.set(m.skeleton, a); }
+        this.device.queue.writeBuffer(s.joints, 0, a as unknown as GPUAllowSharedBufferSource);
+        s.jointFrame = this.frameNo;
+      }
     }
     const u = this.uniData, mt = m.material, c = hexToLinear(mt.color), e = hexToLinear(mt.emissive);
     u.set(m.worldMatrix, 0);
@@ -469,11 +481,13 @@ export class MeshPass {
     u.set([c[0], c[1], c[2], mt.opacity, e[0] * mt.emissiveIntensity, e[1] * mt.emissiveIntensity, e[2] * mt.emissiveIntensity, mt.alphaCutoff,
       mt.roughness, mt.metalness, mt.map ? 1 : 0, m.geometry.colors ? 1 : 0,
       mt.normalMap ? 1 : 0, mt.metalnessRoughnessMap ? 1 : 0, mt.emissiveMap ? 1 : 0, mt.aoMap ? 1 : 0,
-      mt.normalScale, 0, 0, 0], 32);
+      mt.normalScale, mt.triplanar, mt.triplanarSpace === 'world' ? 1 : 0, mt.clearcoat], 32);
     // blend shapes: weights (8) + [count, vertices]
     const nt = m.geometry.morphTargets.length;
     for (let i = 0; i < 8; i++) u[52 + i] = i < nt ? (m.morphWeights[i] ?? 0) : 0;
     u[60] = nt; u[61] = m.geometry.vertexCount; u[62] = 0; u[63] = 0;
+    u[64] = mt.windStrength; u[65] = mt.windScale; u[66] = mt.windSpeed; u[67] = Math.max(1e-3, mt.windHeight);
+    u[68] = performance.now() / 1000 % 3600; u[69] = mt.keepNormals ? 1 : 0; u[70] = mt.waterSpeed; u[71] = mt.waterRipple;
     this.device.queue.writeBuffer(s.uni, 0, u);
     return s;
   }
@@ -665,14 +679,14 @@ export class MeshPass {
       if (pipe !== current) { pass.setPipeline(pipe); current = pipe; }
       if (!this.morphDummy) this.morphDummy = this.device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'noMorph' });
       const morph = g.morph ?? this.morphDummy;
-      const key = [lightBuf, s.inst, s.joints, pipe, morph];
+      const key = [lightBuf, s.inst, s.joints, pipe, morph, m.material.map];
       if (!s.bgShadow) s.bgShadow = new Map();
       let cachedShadow = s.bgShadow.get(lightBuf);
       if (!cachedShadow || !same(cachedShadow.key, key)) {
         // the skinned shadow shader reads only the light and the joint matrices; the rigid one the light, instances and world matrix
         const entries: GPUBindGroupEntry[] = skin
           ? [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 2, resource: { buffer: s.uni } }, { binding: 3, resource: { buffer: s.joints! } }, { binding: 4, resource: { buffer: morph } }]
-          : [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 1, resource: { buffer: s.inst } }, { binding: 2, resource: { buffer: s.uni } }, { binding: 4, resource: { buffer: morph } }];
+          : [{ binding: 0, resource: { buffer: lightBuf } }, { binding: 1, resource: { buffer: s.inst } }, { binding: 2, resource: { buffer: s.uni } }, { binding: 4, resource: { buffer: morph } }, { binding: 5, resource: m.material.map ? m.material.map.view : this.whiteView }, { binding: 6, resource: this.sampler }];
         cachedShadow = { key, group: this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries }) };
         s.bgShadow.set(lightBuf, cachedShadow);
       }

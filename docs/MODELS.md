@@ -15,6 +15,8 @@ To look at a model: `npm run ai -- shot --query "?demo=models" --hide-hud --out 
 | rifleman | modern | Infantry with a rifle. Attack = aimed fire with recoil. | 2228 | 6684 | 13 | 3.68 |
 | archer | medieval | Ranged infantry with a longbow. Attack = draw and loose an arrow (defenders on the walls use it). | 2268 | 6804 | 13 | 3.882 |
 | legionary | ancient | Roman legionary: lorica segmentata, scutum and pilum. Attack = overhand pilum stab. | 7318 | 21954 | 13 | 5.12 |
+| lowpoly-legionary | ancient | Roman legionary in the faceted low-poly style, built from placed vertices (modeling/lowpolyHuman.ts): banded plate, shoulder tiers, cape, helmet, curved shield, gladius. Same skeleton and clips as the realistic legionary (no pilum). | 4828 | 14484 | 17 | 3.757 |
+| lowpoly-brawler | modern | Bare-chested bruiser in shorts and boots, the style reference for the low-poly human (built from placed vertices). Plays the footman clips. | 1844 | 5532 | 13 | 3.684 |
 
 ## footman (medieval)
 
@@ -636,16 +638,369 @@ Low-detail LOD (same skeleton, drawn beyond the crowd's lodDistance): 240 triang
 #### clip 3: attack (1 cycles/s at speed 1)
 | Joint | Channels |
 |---|---|
-| spine | rx 0.12 +-0.14, ry -0.25 |
-| armR_u | rx -1.55 +-0.7 |
-| armR_l | rx -0.9 +-0.5 |
-| armL_u | rx -0.5 +-0.04 @0.3, rz 0.1 |
+| spine | rx 0.06 |
+| armR_u | - |
+| armR_l | - |
+| armL_u | rx -0.5, rz 0.1 |
 | armL_l | rx -1 |
-| legL_u | rx -0.3 +-0.06 |
-| legR_u | rx 0.3 +-0.06 |
+| legL_u | rx -0.2 |
+| legR_u | rx 0.25 |
 | legL_l | rx 0.12 |
 | legR_l | rx 0.18 |
-| pelvis | ty -0.06 +-0.04 |
+| pelvis | ty -0.06 |
+| head | rx 0.05 |
+
+#### clip 4: die (0.5 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | rx -1.52, ty -1.5, tz -0.3 |
+| spine | rx -0.1 |
+| head | rx 0.3 |
+| armL_u | rx 0.3, rz -1.1 |
+| armR_u | rx -0.2, rz 1.2 |
+| armL_l | rx 0.2 |
+| armR_l | rx 0.1 |
+| legL_u | rx 0.5, rz -0.15 |
+| legR_u | rx -0.3, rz 0.2 |
+| legL_l | rx 0.3 |
+| legR_l | rx 0.6 |
+
+#### clip 5: guard (0.3 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | ty 0 +-0.015 |
+| spine | rx 0.02 +-0.012 @0.2 |
+| head | ry 0 +-0.08 @0.6 |
+| armL_u | rx -0.05 +-0.015 @0.4, rz 0.1 |
+| armL_l | rx -0.12 |
+| offhand | rx -1.3 |
+| armR_u | rx 0.02 +-0.015 @0.4, rz -0.09 |
+| armR_l | rx -0.12 |
+| legL_u | rx 0.03, rz 0.02 |
+| legR_u | rx -0.03, rz -0.02 |
+
+## lowpoly-legionary (ancient)
+
+Roman legionary in the faceted low-poly style, built from placed vertices (modeling/lowpolyHuman.ts): banded plate, shoulder tiers, cape, helmet, curved shield, gladius. Same skeleton and clips as the realistic legionary (no pilum).
+
+Mesh: 4828 triangles, 14484 vertices, 17 joints, 3.757 units tall.
+
+Low-detail LOD (same skeleton, drawn beyond the crowd's lodDistance): 4828 triangles, 14484 vertices, 70 parts.
+
+### Skeleton
+```
+- pelvis  offset [0, 1.9, 0]
+  - spine  offset [0, 0.18, 0]
+    - head  offset [0, 1.02, 0]
+    - armL_u  offset [-0.46, 0.87, 0]
+      - armL_l  offset [0, -0.68, 0]
+    - armR_u  offset [0.46, 0.87, 0]
+      - armR_l  offset [0, -0.68, 0]
+  - legL_u  offset [-0.22, -0.1, 0]
+    - legL_l  offset [0, -0.78, 0]
+  - legR_u  offset [0.22, -0.1, 0]
+    - legR_l  offset [0, -0.78, 0]
+        - weapon  offset [0, -0.58, 0]
+        - offhand  offset [0, -0.54, 0]
+    - capeU  offset [0, 0.92, -0.26]
+      - capeL  offset [0, -0.9, -0.1]
+  - skirtF  offset [0, 0.22, 0.2]
+  - skirtB  offset [0, 0.22, -0.2]
+```
+
+### Parts
+| Part | Shape | Size | Joint | Colour | Notes |
+|---|---|---|---|---|---|
+| torso | loft | [1, 1, 1] | spine | #d2a07e | - |
+| neck | loft | [1, 1, 1] | head | #d2a07e | - |
+| head | loft | [1, 1, 1] | head | #d2a07e | - |
+| nose | loft | [1, 1, 1] | head | #d2a07e | - |
+| eyes | loft | [1, 1, 1] | head | #2a1a14 | mirrored to head |
+| mouth | loft | [1, 1, 1] | head | #8a4a38 | - |
+| ear | loft | [1, 1, 1] | head | #d2a07e | mirrored to head |
+| upperArm | loft | [1, 1, 1] | armR_u | #d2a07e | mirrored to armL_u |
+| foreArm | loft | [1, 1, 1] | armR_l | #d2a07e | mirrored to armL_l |
+| fist | loft | [1, 1, 1] | armR_l | #d2a07e | mirrored to armL_l |
+| thigh | loft | [1, 1, 1] | legR_u | #d2a07e | mirrored to legL_u |
+| knee | loft | [1, 1, 1] | legR_l | #d2a07e | mirrored to legL_l |
+| calf | loft | [1, 1, 1] | legR_l | #d2a07e | mirrored to legL_l |
+| skirt | loft | [1, 1, 1] | pelvis | #b3282a | team-colour |
+| sleeve | loft | [1, 1, 1] | armR_u | #b3282a | team-colour, mirrored to armL_u |
+| tunicWaist | loft | [1, 1, 1] | spine | #b3282a | team-colour |
+| plate0 | loft | [1, 1, 1] | spine | #aab1b9 | - |
+| plate1 | loft | [1, 1, 1] | spine | #9aa1aa | - |
+| plate2 | loft | [1, 1, 1] | spine | #aab1b9 | - |
+| plate3 | loft | [1, 1, 1] | spine | #9aa1aa | - |
+| plate4 | loft | [1, 1, 1] | spine | #aab1b9 | - |
+| plate5 | loft | [1, 1, 1] | spine | #9aa1aa | - |
+| plate6 | loft | [1, 1, 1] | spine | #aab1b9 | - |
+| collarPlate | loft | [1, 1, 1] | spine | #aab1b9 | - |
+| guard0 | loft | [1, 1, 1] | armR_u | #aab1b9 | mirrored to armL_u |
+| guard1 | loft | [1, 1, 1] | armR_u | #9aa1aa | mirrored to armL_u |
+| guard2 | loft | [1, 1, 1] | armR_u | #aab1b9 | mirrored to armL_u |
+| belt | loft | [1, 1, 1] | pelvis | #5b3a22 | - |
+| buckle | loft | [1, 1, 1] | pelvis | #c9a24a | - |
+| strap0 | loft | [1, 1, 1] | skirtF | #5b3a22 | mirrored to skirtF |
+| stud00 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| stud01 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| stud02 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| tip0 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| strap1 | loft | [1, 1, 1] | skirtF | #5b3a22 | mirrored to skirtF |
+| stud10 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| stud11 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| stud12 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| tip1 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| strap2 | loft | [1, 1, 1] | skirtF | #5b3a22 | mirrored to skirtF |
+| stud20 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| stud21 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| stud22 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| tip2 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| strap3 | loft | [1, 1, 1] | skirtF | #5b3a22 | mirrored to skirtF |
+| stud30 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| stud31 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| stud32 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| tip3 | loft | [1, 1, 1] | skirtF | #c9a24a | mirrored to skirtF |
+| cowl | loft | [1, 1, 1] | spine | #9b2a26 | team-colour |
+| cape | loft | [1, 1, 1] | spine | #8a1f1c | team-colour |
+| helmet | loft | [1, 1, 1] | head | #aab1b9 | - |
+| browBand | loft | [1, 1, 1] | head | #c9a24a | - |
+| cheekGuard | loft | [1, 1, 1] | head | #aab1b9 | mirrored to head |
+| neckGuard | loft | [1, 1, 1] | head | #aab1b9 | - |
+| shield | loft | [1, 1, 1] | offhand | #b3282a | team-colour |
+| shieldTop | loft | [1, 1, 1] | offhand | #c9a24a | - |
+| shieldBottom | loft | [1, 1, 1] | offhand | #c9a24a | - |
+| boss | loft | [1, 1, 1] | offhand | #c9a24a | - |
+| shieldBar | loft | [1, 1, 1] | offhand | #c9a24a | - |
+| decal.shieldCrest | mesh | [1, 1, 1] | offhand | #c9a24a | - |
+| scabbard | loft | [1, 1, 1] | pelvis | #5b3a22 | - |
+| pugio | loft | [1, 1, 1] | pelvis | #5b3a22 | - |
+| pugioHilt | loft | [1, 1, 1] | pelvis | #c9a24a | - |
+| hilt | loft | [1, 1, 1] | pelvis | #c9a24a | - |
+| sock | loft | [1, 1, 1] | legR_l | #cdbf9f | mirrored to legL_l |
+| foot | loft | [1, 1, 1] | legR_l | #d2a07e | mirrored to legL_l |
+| sole | loft | [1, 1, 1] | legR_l | #6a4528 | mirrored to legL_l |
+| ankleStrap | loft | [1, 1, 1] | legR_l | #6a4528 | mirrored to legL_l |
+| footStrap | loft | [1, 1, 1] | legR_l | #6a4528 | mirrored to legL_l |
+
+### Animation clips
+
+#### clip 0: idle (0.35 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | ty 0 +-0.025 |
+| spine | rx 0.03 +-0.025 @0.2 |
+| head | ry 0 +-0.12 @0.6 |
+| armL_u | rx -0.45 +-0.03 @0.4, rz 0.08 |
+| armR_u | rx -0.1 +-0.03 @0.4, rz -0.08 |
+| armL_l | rx -1.05 |
+| armR_l | rx -0.16 |
+| legL_u | rx 0.04 |
+| legR_u | rx -0.04 |
+| capeU | rx 0.03 +-0.02 @0.1 |
+| capeL | rx 0.05 +-0.035 @0.35 |
+| skirtF | rx 0 +-0.012 @0.2 |
+| skirtB | rx 0 +-0.012 @0.6 |
+
+#### clip 1: walk (1 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | ty 0 +-0.07, harmonic x2 |
+| spine | rx 0.04, ry 0 +-0.1 @0.25 |
+| legL_u | rx 0 +-0.6 |
+| legR_u | rx 0 +-0.6 @0.5 |
+| legL_l | rx 0.35 +-0.35 @0.2 |
+| legR_l | rx 0.35 +-0.35 @0.7 |
+| armL_u | rx -0.45 +-0.5 @0.5, rz 0.06 |
+| armR_u | rx -0.1 +-0.5, rz -0.06 |
+| armL_l | rx -1.05 +-0.15 @0.5 |
+| armR_l | rx -0.16 +-0.15 |
+| head | rx 0 +-0.04 @0.5 |
+| capeU | rx 0.1 +-0.06 @0.25, harmonic x2 |
+| capeL | rx 0.18 +-0.15 @0.55, harmonic x2 |
+| skirtF | rx -0.05 +-0.16, harmonic x2 |
+| skirtB | rx 0.05 +-0.12 @0.5, harmonic x2 |
+
+#### clip 2: run (1.45 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | ty -0.05 +-0.12, harmonic x2 |
+| spine | rx 0.22 +-0.03, ry 0 +-0.14 @0.25 |
+| legL_u | rx 0 +-0.93 |
+| legR_u | rx 0 +-0.93 @0.5 |
+| legL_l | rx 0.595 +-0.595 @0.2 |
+| legR_l | rx 0.595 +-0.595 @0.7 |
+| armL_u | rx -0.45 +-0.775 @0.5, rz 0.06 |
+| armR_u | rx -0.1 +-0.775, rz -0.06 |
+| armL_l | rx -1.05 +-0.232 @0.5 |
+| armR_l | rx -0.16 +-0.232 |
+| head | rx 0 +-0.062 @0.5 |
+| capeU | rx 0.45 +-0.1 @0.25, harmonic x2 |
+| capeL | rx 0.75 +-0.2 @0.55, harmonic x2 |
+| skirtF | rx -0.12 +-0.3, harmonic x2 |
+| skirtB | rx 0.14 +-0.2 @0.5, harmonic x2 |
+
+#### clip 3: attack (1 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| spine | rx 0.06 |
+| armR_u | - |
+| armR_l | - |
+| armL_u | rx -0.5, rz 0.1 |
+| armL_l | rx -1 |
+| legL_u | rx -0.2 |
+| legR_u | rx 0.25 |
+| legL_l | rx 0.12 |
+| legR_l | rx 0.18 |
+| pelvis | ty -0.06 |
+| head | rx 0.05 |
+| capeU | - |
+| capeL | - |
+| skirtF | - |
+| skirtB | - |
+
+#### clip 4: die (0.5 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | rx -1.52, ty -1.5, tz -0.3 |
+| spine | rx -0.1 |
+| head | rx 0.3 |
+| armL_u | rx 0.3, rz -1.1 |
+| armR_u | rx -0.2, rz 1.2 |
+| armL_l | rx 0.2 |
+| armR_l | rx 0.1 |
+| legL_u | rx 0.5, rz -0.15 |
+| legR_u | rx -0.3, rz 0.2 |
+| legL_l | rx 0.3 |
+| legR_l | rx 0.6 |
+| capeU | rx 0.1 |
+| capeL | rx 0.2 |
+| skirtF | rx -0.2 |
+| skirtB | rx 0.2 |
+
+#### clip 5: guard (0.3 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | ty 0 +-0.015 |
+| spine | rx 0.02 +-0.012 @0.2 |
+| head | ry 0 +-0.08 @0.6 |
+| armL_u | rx -0.05 +-0.015 @0.4, rz 0.1 |
+| armL_l | rx -0.12 |
+| offhand | rx -1.3 |
+| armR_u | rx 0.02 +-0.015 @0.4, rz -0.09 |
+| armR_l | rx -0.12 |
+| legL_u | rx 0.03, rz 0.02 |
+| legR_u | rx -0.03, rz -0.02 |
+| capeU | rx 0.03 +-0.02 @0.1 |
+| capeL | rx 0.05 +-0.03 @0.35 |
+| skirtF | rx 0 +-0.01 @0.2 |
+| skirtB | rx 0 +-0.01 @0.6 |
+
+## lowpoly-brawler (modern)
+
+Bare-chested bruiser in shorts and boots, the style reference for the low-poly human (built from placed vertices). Plays the footman clips.
+
+Mesh: 1844 triangles, 5532 vertices, 13 joints, 3.684 units tall.
+
+Low-detail LOD (same skeleton, drawn beyond the crowd's lodDistance): 1844 triangles, 5532 vertices, 19 parts.
+
+### Skeleton
+```
+- pelvis  offset [0, 1.9, 0]
+  - spine  offset [0, 0.18, 0]
+    - head  offset [0, 1.02, 0]
+    - armL_u  offset [-0.46, 0.87, 0]
+      - armL_l  offset [0, -0.68, 0]
+    - armR_u  offset [0.46, 0.87, 0]
+      - armR_l  offset [0, -0.68, 0]
+  - legL_u  offset [-0.22, -0.1, 0]
+    - legL_l  offset [0, -0.78, 0]
+  - legR_u  offset [0.22, -0.1, 0]
+    - legR_l  offset [0, -0.78, 0]
+        - weapon  offset [0, -0.58, 0]
+        - offhand  offset [0, -0.54, 0]
+```
+
+### Parts
+| Part | Shape | Size | Joint | Colour | Notes |
+|---|---|---|---|---|---|
+| torso | loft | [1, 1, 1] | spine | #d98e5a | - |
+| neck | loft | [1, 1, 1] | head | #d98e5a | - |
+| head | loft | [1, 1, 1] | head | #d98e5a | - |
+| nose | loft | [1, 1, 1] | head | #d98e5a | - |
+| eyes | loft | [1, 1, 1] | head | #2a1a14 | mirrored to head |
+| mouth | loft | [1, 1, 1] | head | #8a4a38 | - |
+| ear | loft | [1, 1, 1] | head | #d98e5a | mirrored to head |
+| upperArm | loft | [1, 1, 1] | armR_u | #d98e5a | mirrored to armL_u |
+| foreArm | loft | [1, 1, 1] | armR_l | #d98e5a | mirrored to armL_l |
+| fist | loft | [1, 1, 1] | armR_l | #d98e5a | mirrored to armL_l |
+| thigh | loft | [1, 1, 1] | legR_u | #d98e5a | mirrored to legL_u |
+| knee | loft | [1, 1, 1] | legR_l | #d98e5a | mirrored to legL_l |
+| calf | loft | [1, 1, 1] | legR_l | #d98e5a | mirrored to legL_l |
+| wristband | loft | [1, 1, 1] | armR_l | #eeeeee | mirrored to armL_l |
+| waist | loft | [1, 1, 1] | pelvis | #1d1d20 | - |
+| shortsLeg | loft | [1, 1, 1] | legR_u | #1d1d20 | mirrored to legL_u |
+| waistband | loft | [1, 1, 1] | pelvis | #0e0e10 | - |
+| boot | loft | [1, 1, 1] | legR_l | #17171a | mirrored to legL_l |
+| sole | loft | [1, 1, 1] | legR_l | #0a0a0c | mirrored to legL_l |
+
+### Animation clips
+
+#### clip 0: idle (0.35 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | ty 0 +-0.025 |
+| spine | rx 0.03 +-0.025 @0.2 |
+| head | ry 0 +-0.12 @0.6 |
+| armL_u | rx -0.5 +-0.03 @0.4, rz 0.08 |
+| armR_u | rx -0.25 +-0.03 @0.4, rz -0.08 |
+| armL_l | rx -0.9 |
+| armR_l | rx -0.55 |
+| legL_u | rx 0.04 |
+| legR_u | rx -0.04 |
+
+#### clip 1: walk (1 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | ty 0 +-0.07, harmonic x2 |
+| spine | rx 0.04, ry 0 +-0.1 @0.25 |
+| legL_u | rx 0 +-0.6 |
+| legR_u | rx 0 +-0.6 @0.5 |
+| legL_l | rx 0.35 +-0.35 @0.2 |
+| legR_l | rx 0.35 +-0.35 @0.7 |
+| armL_u | rx -0.5 +-0.5 @0.5, rz 0.06 |
+| armR_u | rx -0.25 +-0.5, rz -0.06 |
+| armL_l | rx -0.9 +-0.15 @0.5 |
+| armR_l | rx -0.55 +-0.15 |
+| head | rx 0 +-0.04 @0.5 |
+
+#### clip 2: run (1.45 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| pelvis | ty -0.05 +-0.12, harmonic x2 |
+| spine | rx 0.22 +-0.03, ry 0 +-0.14 @0.25 |
+| legL_u | rx 0 +-0.93 |
+| legR_u | rx 0 +-0.93 @0.5 |
+| legL_l | rx 0.595 +-0.595 @0.2 |
+| legR_l | rx 0.595 +-0.595 @0.7 |
+| armL_u | rx -0.5 +-0.775 @0.5, rz 0.06 |
+| armR_u | rx -0.25 +-0.775, rz -0.06 |
+| armL_l | rx -0.9 +-0.232 @0.5 |
+| armR_l | rx -0.55 +-0.232 |
+| head | rx 0 +-0.062 @0.5 |
+
+#### clip 3: attack (1.1 cycles/s at speed 1)
+| Joint | Channels |
+|---|---|
+| spine | rx 0.06 +-0.2, ry 0 +-0.12 |
+| armR_u | rx -1.9 +-0.95 |
+| armR_l | rx -0.5 +-0.45 |
+| armL_u | rx -1.15 +-0.05 @0.3, rz 0.1 |
+| armL_l | rx -0.9 |
+| legL_u | rx -0.25 +-0.08 |
+| legR_u | rx 0.3 +-0.08 |
+| legL_l | rx 0.1 |
+| legR_l | rx 0.15 |
+| pelvis | ty -0.05 +-0.05 |
 | head | rx 0.05 |
 
 #### clip 4: die (0.5 cycles/s at speed 1)

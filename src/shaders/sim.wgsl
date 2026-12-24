@@ -10,6 +10,12 @@
 @group(0) @binding(6) var<storage, read_write> bonds: array<u32>;   // [id * BOND_SLOTS + k] = partner id | NONE
 @group(0) @binding(7) var<storage, read> idMap: array<u32>;          // particle id -> current sorted index
 @group(0) @binding(8) var<storage, read_write> sleepBuf: array<u32>;  // per solid id: calm-substep counter, >= SLEEP_FRAMES = asleep
+// Water surface height per 2 x 2 cell column, u32(height * 16): 64 x 64 columns, written by water_top.wgsl (mixed worlds).
+@group(0) @binding(11) var<uniform> wtop: array<vec4<u32>, 1024>;
+fn waterTopAt(x: f32, z: f32) -> f32 {
+  let c = u32(clamp(i32(z * 0.5), 0, 63) * 64 + clamp(i32(x * 0.5), 0, 63));
+  return f32(wtop[c >> 2u][c & 3u]) * 0.0625;
+}
 
 // Breakable solids: particles in a lattice are tied to up to 18 lattice neighbours
 // (6 faces at rest length 1, 12 edge diagonals at rest length sqrt 2) by damped springs.
@@ -57,6 +63,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let pw0 = sortedPos[i];
   if (MIXED && !isSolidId(bitcast<u32>(pw0.w))) { return; }   // water: moved by the PBF kernels
+  // Pinned solids (the foundation of a dam, set with `Voxels.pinned`): sleepBuf holds 0xffffffff, the particle never moves.
+  if (MIXED && sleepBuf[bitcast<u32>(pw0.w)] == 0xffffffffu) {
+    pos[i] = pw0;
+    vel[i] = vec4<f32>(0.0, 0.0, 0.0, sortedVel[i].w);
+    return;
+  }
   var p = pw0.xyz;
   var v = sortedVel[i].xyz;
   if (BONDS && sortedVel[i].w >= 3.0) {   // member of a rigid chunk: rigid_member.wgsl moves it
@@ -107,6 +119,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var acc = vec3<f32>(0.0, -gravity, 0.0);
   var waterCount = 0.0;          // water neighbours within 1.5 (how submerged this particle is)
   var waterVel = vec3<f32>(0.0);
+  var press = vec3<f32>(0.0);    // sum of (direction away from each water neighbour) x (its depth below the surface) x kernel weight
 
   for (var dz = -1; dz <= 1; dz++) {
     for (var dy = -1; dy <= 1; dy++) {
@@ -124,6 +137,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (r2 < 2.25) {
               waterCount += 1.0;
               waterVel += sortedVel[j].xyz + pj.xyz / dt;   // water stores u = v - x*/dt
+              let rw = sqrt(max(r2, 1e-6));
+              let depth = max(waterTopAt(pj.x, pj.z) - pj.y, 0.0);
+              press += (d / rw) * (clamp(1.0 - rw / 1.5, 0.0, 1.0) * depth);
             }
             continue;
           }
@@ -150,6 +166,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     acc.y += gravity * phi / max(params.mixed.y, 1.0);
     let vw = waterVel / max(waterCount, 1.0);
     acc -= (v - vw) * (params.bond.w * phi);
+    // Hydrostatic pressure: every water neighbour pushes the solid away from itself in proportion to its depth below the surface; on a wall
+    // face the kernel-weighted directions add up to about 0.5, hence the division (a unit-density solid face then feels g x depth).
+    acc += press * (gravity * params.mixed.w / (0.5 * max(params.mixed.y, 1.0)));
   }
 
   var status = 0.0;

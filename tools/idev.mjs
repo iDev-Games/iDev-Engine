@@ -5,8 +5,12 @@
  *   node tools/idev.mjs shot  [--query "?mat=water&n=262144"] [--wait 8000] [--eval "<js>"] [--out shot.png]
  *   node tools/idev.mjs eval  "<js expression>"  [--query ...] [--wait ...]
  *   node tools/idev.mjs bench [--n 1048576] [--fn suite|profile|quality] [--query ...]
+ *   node tools/idev.mjs fit --model car --masks masks.json   fit a parametric model to reference silhouettes (tools/fit.mjs)
  *   node tools/idev.mjs inspect --unit legionary [--ref front.png] [--hide a,b] [--views ...]   model inspector: contact sheet + proportions (see tools/inspect.mjs)
  *   node tools/idev.mjs docs                  regenerate generated docs (docs/MODELS.md) from the code
+ *   node tools/idev.mjs timelapse --page examples/world.html [--times 6,12,17.7,0]   one sheet of the light through the day + brightness checks (tools/views.mjs)
+ *   node tools/idev.mjs tour --page examples/world.html [--save dir | --baseline dir]   fixed camera places on one sheet, optionally diffed against a saved baseline (tools/views.mjs)
+ *   node tools/idev.mjs budget --page examples/world.html   frame time and fps against tools/budgets.json; exit code 3 when over (tools/views.mjs)
  *
  * Every command prints ONE JSON object on stdout (machine readable): result, page errors, HUD text.
  * It starts a Vite dev server and a headless Chromium browser (Edge or Chrome, WebGPU on) and stops
@@ -27,6 +31,8 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { runInspect, inspectQuery } from './inspect.mjs';
+import { fitScript, writeFitResult } from './fit.mjs';
+import { runTimelapse, runTour, runBudget } from './views.mjs';
 
 const require = createRequire(import.meta.url);
 const WebSocket = require('ws');
@@ -46,8 +52,8 @@ for (let i = 0; i < argv.length; i++) {
     else { opts[k] = next; i++; }
   } else positional.push(argv[i]);
 }
-if (!['shot', 'eval', 'bench', 'docs', 'inspect'].includes(cmd)) {
-  console.error('usage: node tools/idev.mjs <shot|eval|bench|docs|inspect> [options]   (see header of tools/idev.mjs)');
+if (!['shot', 'eval', 'bench', 'docs', 'inspect', 'fit', 'timelapse', 'tour', 'budget'].includes(cmd)) {
+  console.error('usage: node tools/idev.mjs <shot|eval|bench|docs|inspect|fit|timelapse|tour|budget> [options]   (see header of tools/idev.mjs)');
   process.exit(2);
 }
 
@@ -101,7 +107,7 @@ async function main() {
   const size = (opts.size || (cmd === 'inspect' ? '640x640' : '1280x720')).replace('x', ',');
   const profile = mkdtempSync(join(tmpdir(), 'idev-browser-'));
   profiles.push(profile);
-  const query = opts.query || (cmd === 'docs' ? '?demo=models' : cmd === 'inspect' ? inspectQuery(opts) : '');
+  const query = opts.query || (cmd === 'docs' ? '?demo=models' : cmd === 'inspect' ? inspectQuery(opts) : cmd === 'tour' || cmd === 'timelapse' || cmd === 'budget' ? '?budget=0' : '');   // tour/timelapse: no adaptive quality, so two runs match
   const browser = spawn(findBrowser(), [
     '--headless=new', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist',
     `--user-data-dir=${profile}`, `--remote-debugging-port=${dbgPort}`, `--window-size=${size}`,
@@ -159,6 +165,16 @@ async function main() {
     out.bytes = md.length;
   } else if (cmd === 'inspect') {
     await runInspect({ opts, evalJs, send, sleep, out });
+  } else if (cmd === 'timelapse') {
+    await runTimelapse({ opts, evalJs, send, sleep, out, wait: Number(opts.wait || 5000) });
+  } else if (cmd === 'tour') {
+    await sleep(Number(opts.wait || 5000));
+    await runTour({ opts, evalJs, send, sleep, out });
+  } else if (cmd === 'budget') {
+    await runBudget({ opts, evalJs, sleep, out });
+  } else if (cmd === 'fit') {
+    out.fit = await evalJs(fitScript(opts));
+    writeFitResult(opts, out.fit);
   } else if (cmd === 'eval') {
     await sleep(Number(opts.wait || 0));
     out.result = await evalJs(positional[0] ?? opts.eval);
@@ -181,11 +197,12 @@ async function main() {
   out.errors = errors;
   console.log(JSON.stringify(out, null, 2));
   ws.close();
+  if (cmd === 'budget' && out.ok === false) process.exitCode = 3;
 }
 
 // watchdog: a page that never answers must not leave a browser running for ever (default 4 minutes; --timeout <ms>)
 setTimeout(() => { console.error(JSON.stringify({ fatal: 'idev: timed out after ' + (Number(opts.timeout) || 240000) + ' ms' })); cleanup(); process.exit(124); }, Number(opts.timeout) || 240000).unref();
-main().then(() => { cleanup(); process.exit(0); }).catch((e) => {
+main().then(() => { cleanup(); process.exit(process.exitCode ?? 0); }).catch((e) => {
   console.log(JSON.stringify({ command: cmd, fatal: String(e?.stack ?? e) }, null, 2));
   cleanup();
   process.exit(1);

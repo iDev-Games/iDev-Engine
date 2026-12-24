@@ -13,13 +13,15 @@ struct Meta { count: u32, joints: u32, pad0: u32, pad1: u32 };
 @group(0) @binding(2) var<storage, read> clips: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> skeleton: array<vec4<f32>>;        // xyz = pivot offset, w = parent index
 @group(0) @binding(4) var<storage, read_write> jointMats: array<vec4<f32>>;  // 3 rows (vec4) per joint per soldier
+@group(0) @binding(5) var<storage, read> keyLut: array<f32>;                  // keyframed channels: [clip][joint][rx ry rz tx ty tz][32 samples over the cycle]
 
 const TAU = 6.28318530718;
 const ROWS = 6u;
-const MAXJ = 16u;
+const MAXJ = 24u;
+const KSTEPS = 32u;
 
-var<private> rotJ: array<mat3x3<f32>, 16>;
-var<private> posJ: array<vec3<f32>, 16>;
+var<private> rotJ: array<mat3x3<f32>, 24>;
+var<private> posJ: array<vec3<f32>, 24>;
 
 fn rotXYZ(e: vec3<f32>) -> mat3x3<f32> {
   let cx = cos(e.x); let sx = sin(e.x);
@@ -39,6 +41,14 @@ fn hashU(x: u32) -> f32 {
   return f32(((h >> 22u) ^ h) & 0xffffffu) / 16777216.0;
 }
 
+fn keyAt(clip: u32, j: u32, ch: u32, x: f32) -> f32 {
+  let base = ((clip * MAXJ + j) * 6u + ch) * KSTEPS;
+  let f = fract(x) * f32(KSTEPS);
+  let i0 = u32(f) % KSTEPS;
+  let i1 = (i0 + 1u) % KSTEPS;
+  return mix(keyLut[base + i0], keyLut[base + i1], fract(f));
+}
+
 fn evalChan(clip: u32, j: u32, phase: f32, k: f32) -> Chan {
   let o = (clip * MAXJ + j) * ROWS;
   let rb = clips[o];
@@ -51,6 +61,10 @@ fn evalChan(clip: u32, j: u32, phase: f32, k: f32) -> Chan {
   var c: Chan;
   c.rot = rb.xyz + ra * k * sin(TAU * (harm * phase + rp));
   c.trans = tb + ta * sin(TAU * (harm * phase + tp));
+  // keyframed channels add on (zero where a joint has none)
+  let hp = harm * phase;
+  c.rot += vec3<f32>(keyAt(clip, j, 0u, hp), keyAt(clip, j, 1u, hp), keyAt(clip, j, 2u, hp));
+  c.trans += vec3<f32>(keyAt(clip, j, 3u, hp), keyAt(clip, j, 4u, hp), keyAt(clip, j, 5u, hp));
   return c;
 }
 

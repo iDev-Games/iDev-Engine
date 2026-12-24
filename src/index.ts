@@ -25,20 +25,45 @@ export { Engine, type EngineOptions, type EngineStatus } from './engine';
 // ---- crowds and animation ---------------------------------------------------------------------------
 export { Crowd, STATE, type SoldierInit } from './crowd/crowd';
 export { CLIP, type ClipDef, type JointAnim } from './animation/clips';
-export { UNITS, type UnitSpec } from './modeling/registry';
+export { UNITS, EXTRA_MODELS, findUnit, type UnitSpec } from './modeling/registry';
+export { lowPolyTree, TREE_JOINTS, type TreeParams } from './modeling/lowpolyTree';
+export { lowPolyDefender, DEFENDER_JOINTS, DEFENDER_VEHICLE } from './modeling/lowpolyDefender';
+export { lowPolyHatchback, CAR_JOINTS, CAR_VEHICLE, CAR_PARAMS, CAR_DEFAULTS, type CarParams } from './modeling/lowpolyCar';
+export { edgeMapFromGray, edgeMapFromRGBA, edgeF1, fitModel, type FitParam, type FitTarget, type FitResult } from './modeling/fit';
 export { FOOTMAN, FOOTMAN_LOW, RIFLEMAN, RIFLEMAN_LOW, ARCHER, ARCHER_LOW, LEGIONARY, LEGIONARY_LOW } from './modeling/humanoid';
-export { FOOTMAN_CLIPS, RIFLEMAN_CLIPS, ARCHER_CLIPS, LEGIONARY_CLIPS } from './animation/clips';
+export { FOOTMAN_CLIPS, RIFLEMAN_CLIPS, ARCHER_CLIPS, LEGIONARY_CLIPS, LEGIONARY_CLOTH, withCloth, sampleKeys, packClips, MAX_JOINTS, type Key } from './animation/clips';
 
 // ---- general rendering: meshes, materials, lights, glTF (new in 0.3, experimental) ---------------------
 export { Geometry, boxGeometry, planeGeometry, sphereGeometry, cylinderGeometry, torusGeometry, geometryFromModel, type GeometryData } from './render/geometry';
 export { Material, Texture, type MaterialOptions } from './render/material';
+export { proceduralMaterial, type SurfaceKind, type SurfaceOptions } from './render/proceduralMaterials';
 export { Object3D, Group, Mesh, InstancedMesh, PointLight, SpotLight, Scene, Skeleton } from './render/sceneMesh';
+export { meshesFromModel, type ModelMeshes, type ModelMeshesOptions } from './render/modelMeshes';
 export { AnimationClip, AnimationMixer, AnimationAction, type AnimationTrack } from './render/animation';
 export { loadGLTF, type GltfOptions, type GltfResult } from './render/gltf';
 export { Raycaster, type RayHit } from './render/raycaster';
+export { meshCollider, type MeshColliderOptions, type MeshColliderResult } from './physics/meshCollider';
 export { CharacterController, type CharacterOptions } from './physics/character';
 export { Vehicle, type VehicleOptions } from './physics/vehicle';
+export { DayNight, type DayNightOptions, type SkyTarget } from './world/daynight';
+export { lowPolyMannequin } from './modeling/lowpolyMannequin';
+export { lowPolyFigure, type LowPolyFigureOptions } from './modeling/lowpolyFigure';
+export { lowPolyPerson, personLook, scaleModel, type PersonOptions } from './modeling/person';
+export { addFace, faceTexture, faceStyle, type FaceOptions } from './modeling/face';
+export { lowPolyVillager, lowPolyDeer, lowPolyRabbit, lowPolyBird, lowPolyDuck, DEER_JOINTS, RABBIT_JOINTS, BIRD_JOINTS, DUCK_JOINTS, type VillagerOptions } from './modeling/lowpolyLife';
+export { makePersona, villageName, greeting, answer, compassWord, TOPICS, Npc, Animal, poseVillager, poseDeer, poseRabbit, poseBird, poseDuck, type Persona, type Job, type DialogueCtx, type NpcEnv, type AnimalEnv, type Species, type Pose, type Euler } from './world/life';
+export { fenceModel, wallModel, lampModel, signModel, wellModel, type PropModel, type PropKind } from './world/props';
+export { WorldGen, lakeGeometry, lakeRadius, type WorldGenOptions, type BuildingSite, type LakeSite, type PropSite } from './world/worldgen';
+export { planBuilding, buildBuilding, Building, type BuildingPlan, type BuildingModel, type BuildingKind } from './world/buildings';
+export { flowPath, carveRiver, planRiver, channelHeight, type RiverPlan, type River, type RiverOptions, type FlowPathOptions } from './world/rivers';
+export { CarDamage, type CarDamageOptions } from './physics/damage';
+export { SoftBody, type SoftBodyOptions } from './physics/softbody';
+export { Gearbox, type GearboxOptions, type GearState } from './physics/gearbox';
 export { Sfx } from './audio/sfx';
+export { Ambience, type AmbienceState } from './audio/ambience';
+export { Input } from './input/input';
+export { FlowField } from './crowd/navigation';
+export { Clock, Scenes, saveGame, loadGame, listSaves, deleteSave, type GameScene, type Handle, type Ease } from './game/kit';
 export { UI, Widget, Bar, Label, makeTextMesh, type TextOptions, type Anchor } from './ui/ui';
 export { Effects, type EffectStyle, type BurstOptions, type Emitter } from './render/effects';
 export { Budget, type BudgetLevel, type BudgetStatus } from './core/budget';
@@ -52,6 +77,15 @@ export {
   type ModelDef, type Part, type JointDef, type BuiltModel, type Shape, type Pattern, type Vec3,
 } from './modeling/model';
 export { voxelizeModel, type VoxelSet, type VoxelizeOptions } from './modeling/voxelize';
+export type { Blend } from './modeling/model';
+export { LowPoly, ringPoints, ringZ, ringX, rounded, kOf, iNear, sharpIndices, subdivideRings, type Section, type PartOptions, type SubdivideOptions } from './modeling/lowpoly';
+export { lintModel, lintSurfaces, lintSmoothness, type LintIssue, type SurfaceIssue, type SmoothIssue } from './modeling/lint';
+export { capRings, insertRings, cellsInPolygon, polygonBounds, carveRings, type Cutter } from './modeling/shapeTools';
+export { csg, type CsgOp, type CsgPolygon } from './modeling/csg';
+export { rasterize, maskIoU, normalizeMask, normalizeGray, type RasterResult } from './modeling/raster';
+export { Canvas, CLEAR, textWidth, plateTexture, plateRes, slatTexture, meshTexture, roundelTexture, lampTexture, wingsTexture, type DecalTexture, type Texel } from './modeling/decals';
+export { smoothNormals } from './modeling/model';
+export { lowPolyBrawler, lowPolyLegionary, LOWPOLY_JOINTS, type LowPolyHumanOptions } from './modeling/lowpolyHuman';
 
 // ---- active ragdoll --------------------------------------------------------------------------------
 export { Ragdoll } from './demos/ragdoll';
@@ -75,3 +109,12 @@ export { SoftMesh, type SkinBinding, type SoftBuffers } from './render/softMesh'
 export { OrbitCamera } from './render/camera';
 /** @experimental castle siege coordinator (armies, defenders, guns). */
 export { Siege, type SiegeConfig, type Era } from './battle/siege';
+
+// ---- foliage: procedural trees, grass and plant fields (see docs/AI_GUIDE.md "Foliage")
+export { planRoute, roadNetwork, type RouteGround, type RouteOptions, type NetworkOptions } from './world/routes';
+export { generateTree, leafTexture, TREE_SPECIES, type TreeSpecies, type TreeLevel, type TreeOptions, type TreeGeometry } from './foliage/tree';
+export { grassTuft, type GrassOptions } from './foliage/grass';
+export { generateRock, generateBush, flowerPatch, reedClump, lilyPad, mushroomCluster, fallenLog, type RockOptions, type BushOptions, type BushGeometry, type SceneryGeometry } from './foliage/scenery';
+export { barkTextures, type BarkKind } from './foliage/bark';
+export { FoliageField, type Ground, type FoliagePart, type FoliageVariant, type FoliageOptions } from './foliage/field';
+export { fbm, valueNoise, hash2, rng } from './foliage/noise';

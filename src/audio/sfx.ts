@@ -16,16 +16,16 @@ export class Sfx {
   /** Looping rumble whose loudness follows how fast the structure is breaking. */
   private rumble?: { gain: GainNode; src: AudioBufferSourceNode };
   muted = false;
+  /** Sounds loaded from files (see `load`) and the music that is playing, or waiting for the first user gesture. */
+  private bank = new Map<string, AudioBuffer>();
+  private musicNode: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private pendingMusic: { name: string; volume: number; fade: number; loop: boolean } | null = null;
   /** True after the first click or key press: before that browsers forbid audio, so nothing is created (no console warning, no sound). */
   private gesture = false;
 
   constructor() {
-    const unlock = () => {
-      this.gesture = true;
-      this.ensure();
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
-    };
+    // every click and key press (not only the first) tries to start or resume the context: a context made while the tab had no activation stays suspended until a later gesture
+    const unlock = () => { this.gesture = true; this.ensure(); };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
   }
@@ -78,8 +78,61 @@ export class Sfx {
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (this.pendingMusic) { const m = this.pendingMusic; this.pendingMusic = null; queueMicrotask(() => this.playMusic(m.name, m)); }
     return this.ctx;
   }
+
+  /**
+   * Load a sound file (wav, mp3, ogg...) under a name: `await sfx.load('coin', '/sounds/coin.ogg')`. `source` is a URL, a Blob or the bytes. Decoding
+   * does not need a user gesture, so you can load everything at start-up.
+   */
+  async load(name: string, source: string | Blob | ArrayBuffer): Promise<void> {
+    const bytes = typeof source === 'string' ? await (await fetch(source)).arrayBuffer() : source instanceof Blob ? await source.arrayBuffer() : source;
+    const OAC = window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+    this.bank.set(name, await new OAC(2, 1, 44100).decodeAudioData(bytes.slice(0)));
+  }
+  /** Has a sound been loaded under this name? */
+  has(name: string): boolean { return this.bank.has(name); }
+
+  /** Play a loaded sound: `volume` 0..1 (default 1), `rate` playback speed (pitch, default 1), `at` a world position for 3D sound, `loop`. Returns the node (`.stop()`), or null before the first user gesture. */
+  play(name: string, o: { volume?: number; rate?: number; at?: V3; loop?: boolean } = {}): AudioBufferSourceNode | null {
+    const buf = this.bank.get(name), c = this.ensure();
+    if (!buf || !c || !this.master) return null;
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = o.loop ?? false; src.playbackRate.value = o.rate ?? 1;
+    const g = c.createGain(); g.gain.value = o.volume ?? 1;
+    src.connect(g).connect(this.dest(o.at)); src.start();
+    return src;
+  }
+
+  /**
+   * Start background music from a loaded sound (looping, fading in over `fade` seconds; the previous track fades out). Before the first user
+   * gesture the request waits and starts by itself on it.
+   */
+  playMusic(name: string, o: { volume?: number; fade?: number; loop?: boolean } = {}): void {
+    const volume = o.volume ?? 0.4, fade = o.fade ?? 1.2, loop = o.loop ?? true;
+    const c = this.ensure();
+    if (!c || !this.master) { this.pendingMusic = { name, volume, fade, loop }; return; }
+    const buf = this.bank.get(name);
+    if (!buf) return;
+    this.stopMusic(fade);
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = loop;
+    const gain = c.createGain(); gain.gain.value = 0.0001;
+    src.connect(gain).connect(this.master); src.start();
+    gain.gain.setTargetAtTime(volume, c.currentTime, Math.max(0.01, fade / 3));
+    this.musicNode = { src, gain };
+  }
+
+  /** Fade the music out over `fade` seconds (default 1.2) and stop it. */
+  stopMusic(fade = 1.2): void {
+    this.pendingMusic = null;
+    const m = this.musicNode, c = this.ctx;
+    if (!m || !c) return;
+    this.musicNode = null;
+    m.gain.gain.setTargetAtTime(0.0001, c.currentTime, Math.max(0.01, fade / 3));
+    setTimeout(() => { try { m.src.stop(); } catch { /* already stopped */ } }, fade * 1000 + 100);
+  }
+  /** Is music playing (or waiting for the first gesture)? */
+  get musicPlaying(): boolean { return this.musicNode !== null || this.pendingMusic !== null; }
 
   get state(): string {
     return this.ctx ? this.ctx.state : 'not-started';
@@ -253,7 +306,7 @@ export class Sfx {
   }
 
   /**
-   * A vehicle engine: call every frame with `speed` 0..1 (idle .. top speed) and `load` 0..1 (throttle). The pitch follows the speed, the
+   * A vehicle engine: call every frame with `rpm` 0..1 (idle .. redline: the revs from a `Gearbox`, or just the speed) and `load` 0..1 (throttle). The pitch follows the revs, the
    * level follows the load. Pass `null` to switch it off.
    */
   setEngine(speed: number | null, load = 0) {
@@ -270,9 +323,127 @@ export class Sfx {
       this.motor = { osc, sub, gain };
     }
     const s = Math.min(1, Math.max(0, speed)), f = 42 + s * 120 + load * 18, t = c.currentTime;
-    this.motor.osc.frequency.setTargetAtTime(f, t, 0.08);
-    this.motor.sub.frequency.setTargetAtTime(f * 0.5, t, 0.08);
+    this.motor.osc.frequency.setTargetAtTime(f, t, 0.045);
+    this.motor.sub.frequency.setTargetAtTime(f * 0.5, t, 0.045);
     this.motor.gain.gain.setTargetAtTime(0.025 + 0.06 * load + 0.025 * s, t, 0.1);
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------ ambience (wind, rain, birds, crickets, footsteps, tyres)
+  private windBed?: { gain: GainNode; bp: BiquadFilterNode };
+  private rainBed?: { gain: GainNode };
+  private tyreBed?: { gain: GainNode; bp: BiquadFilterNode };
+
+  /** A looping bed of noise: `kind` shapes it. Made once, then only its gain and filter move. */
+  private bed(freq: number, q: number, type: BiquadFilterType, extra?: (c: AudioContext, bp: BiquadFilterNode) => void): { gain: GainNode; bp: BiquadFilterNode } | undefined {
+    const c = this.ctx;
+    if (!c || !this.master || !this.noise) return undefined;
+    const src = c.createBufferSource(); src.buffer = this.noise; src.loop = true;
+    const bp = c.createBiquadFilter(); bp.type = type; bp.frequency.value = freq; bp.Q.value = q;
+    const gain = c.createGain(); gain.gain.value = 0;
+    src.connect(bp).connect(gain).connect(this.master); src.start(0, Math.random() * 1.5);
+    extra?.(c, bp);
+    return { gain, bp };
+  }
+
+  /**
+   * WIND: a soft band of noise whose pitch drifts slowly (two low oscillators move the filter) and whose loudness follows `level` 0..1 (0 = off; 0.15 a breeze, 0.6 a gale).
+   * Call it every frame with the level you want; it eases there.
+   */
+  setWind(level: number) {
+    if (!this.ensure()) return;
+    this.windBed ??= this.bed(420, 0.6, 'bandpass', (c, bp) => {
+      for (const [hz, depth] of [[0.11, 170], [0.29, 90]] as [number, number][]) { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = hz; g.gain.value = depth; o.connect(g).connect(bp.frequency); o.start(); }
+    });
+    if (this.windBed) this.windBed.gain.gain.setTargetAtTime(Math.min(1, Math.max(0, level)) * 0.5, this.ctx!.currentTime, 0.6);
+  }
+
+  /** RAIN: a steady hiss, brighter and louder with `level` 0..1. */
+  setRain(level: number) {
+    if (!this.ensure()) return;
+    this.rainBed ??= this.bed(5200, 0.3, 'highpass');
+    if (this.rainBed) this.rainBed.gain.gain.setTargetAtTime(Math.min(1, Math.max(0, level)) * 0.2, this.ctx!.currentTime, 0.5);
+  }
+
+  /** TYRES on the ground: a rolling roar that follows `speed` 0..1 and the ground (`rough` 0 tarmac .. 1 gravel and mud, which is lower and louder). */
+  setTyres(speed: number, rough = 0.5) {
+    if (!this.ensure()) return;
+    this.tyreBed ??= this.bed(900, 0.7, 'bandpass');
+    if (!this.tyreBed || !this.ctx) return;
+    const t = this.ctx.currentTime, s = Math.min(1, Math.max(0, speed));
+    this.tyreBed.bp.frequency.setTargetAtTime(500 + 900 * s - 300 * rough, t, 0.15);
+    this.tyreBed.gain.gain.setTargetAtTime(Math.min(1, s * (0.35 + 0.65 * rough)) * 0.22, t, 0.12);
+  }
+
+  /**
+   * A BIRD CALL, synthesised: 'tweet' (three quick notes), 'trill' (a run of fast up-down notes), 'coo' (two soft low notes, a dove), 'chirp' (one sharp note, a sparrow), 'caw' (a rough low bark, a crow).
+   * `pitch` scales every frequency (1 = typical), `volume` 0..1, `at` a world position for 3D sound.
+   */
+  chirp(kind: 'tweet' | 'trill' | 'coo' | 'chirp' | 'caw' = 'tweet', o: { at?: V3; volume?: number; pitch?: number } = {}) {
+    const c = this.ensure();
+    if (!c || !this.master) return;
+    const dst = this.dest(o.at), vol = (o.volume ?? 1) * 0.09, p = o.pitch ?? 1, t0 = c.currentTime + 0.01;
+    const note = (t: number, f0: number, f1: number, dur: number, v: number, type: OscillatorType = 'sine', vib = 0) => {
+      const os = c.createOscillator(); os.type = type;
+      os.frequency.setValueAtTime(f0 * p, t); os.frequency.exponentialRampToValueAtTime(Math.max(40, f1 * p), t + dur);
+      if (vib) { const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = 38; lg.gain.value = vib * p; l.connect(lg).connect(os.frequency); l.start(t); l.stop(t + dur + 0.02); }
+      const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v * vol, t + dur * 0.2); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      os.connect(g).connect(dst); os.start(t); os.stop(t + dur + 0.03);
+    };
+    const r = () => 0.85 + Math.random() * 0.3;
+    if (kind === 'tweet') { const f = 2600 * r(); for (let i = 0; i < 3; i++) note(t0 + i * 0.13, f * (1 + i * 0.12), f * (1.5 + i * 0.1), 0.09, 1, 'sine', 60); }
+    else if (kind === 'trill') { const f = 3000 * r(), n = 7 + Math.floor(Math.random() * 6); for (let i = 0; i < n; i++) note(t0 + i * 0.05, f, f * (i % 2 ? 0.8 : 1.25), 0.045, 0.8, 'sine', 0); }
+    else if (kind === 'coo') { const f = 520 * r(); note(t0, f, f * 0.9, 0.35, 1.2, 'sine', 8); note(t0 + 0.42, f * 1.05, f * 0.85, 0.5, 1.2, 'sine', 8); }
+    else if (kind === 'chirp') note(t0, 3600 * r(), 5200, 0.07, 1.1, 'triangle', 0);
+    else { const f = 380 * r(); for (let i = 0; i < 2; i++) note(t0 + i * 0.3, f, f * 0.7, 0.2, 1.4, 'sawtooth', 0); }
+  }
+
+  /** A CRICKET: a short rapid run of high pulses. */
+  cricket(at?: V3, volume = 1) {
+    const c = this.ensure();
+    if (!c || !this.master) return;
+    const dst = this.dest(at), t0 = c.currentTime + 0.01, f = 4300 + Math.random() * 500;
+    for (let i = 0; i < 6; i++) {
+      const os = c.createOscillator(); os.type = 'sine'; os.frequency.value = f;
+      const g = c.createGain(), t = t0 + i * 0.045; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.03 * volume, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+      os.connect(g).connect(dst); os.start(t); os.stop(t + 0.05);
+    }
+  }
+
+  /**
+   * A FOOTSTEP on 'grass' (a soft swish), 'dirt' (a dull scuff), 'gravel' (a crunch), 'wood' (a knock and a creak of noise), 'stone' (a hard tick) or 'water' (a splash).
+   * `strength` 0..1 (a walk .5, a run 1, a jump landing 1.3); each call is a little different (pitch and length are random).
+   */
+  footstep(surface: 'grass' | 'dirt' | 'gravel' | 'wood' | 'stone' | 'water' = 'grass', strength = 0.6, at?: V3) {
+    const c = this.ensure();
+    if (!c || !this.master || !this.noise) return;
+    const dst = this.dest(at), t = c.currentTime, s = Math.min(1.5, Math.max(0.1, strength)), j = 0.85 + Math.random() * 0.3;
+    const burst = (start: number, type: BiquadFilterType, f: number, q: number, dur: number, v: number) => {
+      const n = c.createBufferSource(); n.buffer = this.noise!;
+      const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f * j; fl.Q.value = q;
+      const g = c.createGain(); g.gain.setValueAtTime(0.0001, start); g.gain.exponentialRampToValueAtTime(v * s, start + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      n.connect(fl).connect(g).connect(dst); n.start(start, Math.random() * 1.5); n.stop(start + dur + 0.02);
+    };
+    const thump = (start: number, f: number, dur: number, v: number) => {
+      const o = c.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(f * j, start); o.frequency.exponentialRampToValueAtTime(f * j * 0.5, start + dur);
+      const g = c.createGain(); g.gain.setValueAtTime(v * s, start); g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      o.connect(g).connect(dst); o.start(start); o.stop(start + dur + 0.02);
+    };
+    if (surface === 'grass') { burst(t, 'lowpass', 900, 0.5, 0.16, 0.16); burst(t + 0.02, 'bandpass', 2600, 0.8, 0.12, 0.05); }
+    else if (surface === 'dirt') { burst(t, 'lowpass', 650, 0.6, 0.1, 0.24); burst(t, 'bandpass', 1400, 0.7, 0.08, 0.07); }
+    else if (surface === 'gravel') { for (let i = 0; i < 4; i++) burst(t + i * 0.025, 'bandpass', 2200 + Math.random() * 1500, 1.1, 0.05, 0.1); burst(t, 'lowpass', 500, 0.6, 0.09, 0.12); }
+    else if (surface === 'wood') { thump(t, 130, 0.14, 0.45); burst(t, 'bandpass', 420, 1.2, 0.09, 0.18); burst(t + 0.01, 'bandpass', 1500, 2, 0.04, 0.05); }
+    else if (surface === 'stone') { burst(t, 'highpass', 1900, 0.7, 0.05, 0.16); thump(t, 200, 0.05, 0.12); }
+    else { burst(t, 'bandpass', 1400, 0.7, 0.3, 0.26); burst(t + 0.05, 'highpass', 3000, 0.5, 0.2, 0.1); }
+  }
+
+  /** A pop or crackle from the exhaust (lifting off the throttle at high revs). */
+  exhaustPop(at?: V3, strength = 1) {
+    const c = this.ensure();
+    if (!c || !this.master || !this.noise) return;
+    const dst = this.dest(at), t = c.currentTime, n = c.createBufferSource(); n.buffer = this.noise;
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 600 + Math.random() * 500; bp.Q.value = 0.9;
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08 * strength, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+    n.connect(bp).connect(g).connect(dst); n.start(t, Math.random() * 1.5); n.stop(t + 0.08);
   }
 
   /** Light tick for UI. */

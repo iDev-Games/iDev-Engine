@@ -14,6 +14,17 @@ override JOINTS: u32 = 13u;
 @group(0) @binding(1) var<storage, read> soldiers: array<Soldier>;
 @group(0) @binding(2) var<storage, read> jointMats: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> visible: array<u32>;
+@group(0) @binding(4) var<storage, read> pivots: array<vec4<f32>>;      // rest-pose world position of every joint (skinning: a vertex stored relative to its own joint is moved into the other joints' frames)
+
+fn jointPos(sid: u32, j: u32, p: vec3<f32>) -> vec3<f32> {
+  let b = (sid * JOINTS + j) * 3u;
+  let r0 = jointMats[b]; let r1 = jointMats[b + 1u]; let r2 = jointMats[b + 2u];
+  return vec3<f32>(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
+}
+fn jointDir(sid: u32, j: u32, n: vec3<f32>) -> vec3<f32> {
+  let b = (sid * JOINTS + j) * 3u;
+  return vec3<f32>(dot(jointMats[b].xyz, n), dot(jointMats[b + 1u].xyz, n), dot(jointMats[b + 2u].xyz, n));
+}
 
 struct VSOut {
   @builtin(position) clip: vec4<f32>,
@@ -40,7 +51,7 @@ fn variantVisible(group: u32, sid: u32) -> bool {
 
 @vertex
 fn vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) col: vec4<f32>,
-      @location(3) packed: u32, @builtin(instance_index) inst: u32) -> VSOut {
+      @location(3) packed: u32, @location(4) skin: vec2<u32>, @builtin(instance_index) inst: u32) -> VSOut {
   let sid = visible[inst];
   let joint = packed & 255u;
   let rough = f32((packed >> 8u) & 255u) / 255.0;
@@ -48,10 +59,16 @@ fn vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) col: ve
   let pattern = (packed >> 24u) & 15u;
   let variant = packed >> 28u;
 
-  let base = (sid * JOINTS + joint) * 3u;
-  let r0 = jointMats[base]; let r1 = jointMats[base + 1u]; let r2 = jointMats[base + 2u];
-  let wp = vec3<f32>(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
-  let wn = normalize(vec3<f32>(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n)));
+  // up to 4 bones: the vertex's own joint takes the weight the extra joints leave (all zero = rigid, the old path)
+  let sw = vec3<f32>(f32(skin.y & 255u), f32((skin.y >> 8u) & 255u), f32((skin.y >> 16u) & 255u)) / 255.0;
+  let w0 = max(0.0, 1.0 - sw.x - sw.y - sw.z);
+  var wp = jointPos(sid, joint, p) * w0;
+  var wnv = jointDir(sid, joint, n) * w0;
+  let pv = pivots[joint].xyz;
+  if (sw.x > 0.0) { let j = skin.x & 255u; wp += jointPos(sid, j, p + pv - pivots[j].xyz) * sw.x; wnv += jointDir(sid, j, n) * sw.x; }
+  if (sw.y > 0.0) { let j = (skin.x >> 8u) & 255u; wp += jointPos(sid, j, p + pv - pivots[j].xyz) * sw.y; wnv += jointDir(sid, j, n) * sw.y; }
+  if (sw.z > 0.0) { let j = (skin.x >> 16u) & 255u; wp += jointPos(sid, j, p + pv - pivots[j].xyz) * sw.z; wnv += jointDir(sid, j, n) * sw.z; }
+  let wn = normalize(wnv);
 
   let s = soldiers[sid];
   let h2 = fract(sin(f32(sid) * 78.233 + 1.7) * 12345.678);

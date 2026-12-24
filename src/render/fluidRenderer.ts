@@ -101,7 +101,7 @@ export class FluidRenderer {
   private bgShadowSolid!: GPUBindGroup;
 
   private camBuf: GPUBuffer;
-  private camData = new Float32Array(76);
+  private camData = new Float32Array(100);
   /** 0 = normal world, 1 = studio (neutral ground, flat backdrop), 2 = key (flat backdrop only, for silhouettes). Used by the model inspector. */
   studio: { mode: 0 | 1 | 2; color: [number, number, number] } = { mode: 0, color: [0.2, 0.2, 0.22] };
   /**
@@ -110,6 +110,13 @@ export class FluidRenderer {
    * glow. The sky colour and ambient light do not change with it: a low sun with a blue sky is a stylised sunset, not a simulated one.
    */
   sun: { direction: [number, number, number]; intensity: number } = { direction: [0.5, 0.69, 0.44], intensity: 1 };
+  /**
+   * The atmosphere (what `DayNight` drives; the defaults are the clear-day look): `night` 0..1 shows stars, `overcast` 0..1 hides the sun disc and stars, `fog` multiplies the
+   * fog density, `rain` 0..1 draws falling streaks; `skyTop` / `skyHorizon` are the sky colours (the fog takes the horizon one), `sunColor` the light colour from `sun.direction`
+   * (linear, day is [3.1, 2.79, 2.29]), `ambient` tints and scales the sky-hemisphere ambient light, `cloudTint` multiplies the cloud colour and `cloudCover` adds to how much of
+   * the sky they cover. @experimental
+   */
+  atmosphere = { night: 0, overcast: 0, fog: 1, rain: 0, skyTop: [0.16, 0.36, 0.78] as [number, number, number], skyHorizon: [0.66, 0.76, 0.90] as [number, number, number], sunColor: [3.1, 2.79, 2.294] as [number, number, number], ambient: [1, 1, 1] as [number, number, number], ambientStrength: 1, cloudTint: [1, 1, 1] as [number, number, number], cloudCover: 0 };
   private blurBufH: GPUBuffer;
   private blurBufV: GPUBuffer;
   private blurData = new ArrayBuffer(32);
@@ -463,6 +470,7 @@ export class FluidRenderer {
     c.set([...this.sun.direction, this.sun.intensity], 64);                 // Cam.sun precedes Cam.studio in fluid_common.wgsl
     c.set([this.studio.mode, ...this.studio.color], 68);
     c.set(this.dof && this.dof.focus > 0 ? [this.dof.focus, this.dof.aperture ?? 10, this.dof.range ?? 4, 0] : [0, 0, 0, 0], 72);
+    { const a = this.atmosphere; c.set([a.night, a.overcast, a.fog, a.rain, ...a.skyTop, 0, ...a.skyHorizon, 0, ...a.sunColor, 0, ...a.ambient, a.ambientStrength, ...a.cloudTint, a.cloudCover], 76); }
     this.device.queue.writeBuffer(this.camBuf, 0, c);
 
     const focal = h / 2 / tanHalf;

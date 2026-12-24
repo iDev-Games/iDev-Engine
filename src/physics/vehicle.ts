@@ -13,6 +13,15 @@ export interface VehicleOptions {
   heading?: number;
   /** Half extents of the chassis box in cells (default [1.8, 0.55, 3.6]). */
   chassisHalf?: V3;
+  /** A second box on top of the chassis (the cabin): `half` extents and `offset` of its centre from the chassis centre. It gives the car height when it rolls onto its roof instead of the roof sinking into the ground. */
+  /** Extra ground clearance in cells: the wheel centres sit this much further below the chassis (default 0). The body rides higher on the same wheels. */
+  rideHeight?: number;
+  /** How fast the steering lock falls with speed: lock = maxSteer / (1 + (speed / steerSpeed) ^ steerPower). Default 25 and 1 (gentle); a tall car that tips wants about 18 and 2. */
+  steerSpeed?: number;
+  /** Arcade roll assist, 0 (off, default) to 1+: when the body leans sideways past about 8 degrees it is eased back upright (a torque about the car's forward axis, stronger the further it leans, with damping) so cornering at speed does not tip it, while a real crash can still flip it. */
+  antiRoll?: number;
+  steerPower?: number;
+  cabin?: { half: V3; offset: V3 };
   /** Wheel radius in cells (default 0.9). */
   wheelRadius?: number;
   /** Chassis mass (default 40). Wheels weigh 3 each. */
@@ -33,6 +42,18 @@ export interface VehicleOptions {
   grip?: number;
   /** Body colour as 0xRRGGBB (default red). */
   color?: number;
+  /** Your own materials for the body, the glass and the tyres (for example `proceduralMaterial(device, 'paint', { color })`). */
+  materials?: { body?: Material; glass?: Material; tyre?: Material };
+  /** Distance of the wheel centres from the chassis centre across the car (default chassisHalf x + 0.5). */
+  track?: number;
+  /** Distance of both axles from the chassis centre along the car (default 0.68 x chassisHalf z). */
+  axleZ?: number;
+  /**
+   * Draw your own meshes instead of the built-in box and spoked wheels: `chassis` is attached to the chassis body (its origin is the chassis centre) and
+   * `wheels` to the four wheel bodies in the order front +X, front -X, rear +X, rear -X (each centred on its wheel). `meshesFromModel` builds exactly this from a
+   * procedural car model (`body` and `wheels`; its hinged `parts` are children of the body that you can rotate).
+   */
+  visual?: { chassis: Mesh; wheels: Mesh[] };
 }
 
 /** A car-style vehicle built from ordinary rigid bodies and hinge motors: a chassis, four sphere wheels, steering knuckles on the front pair. @experimental */
@@ -62,40 +83,44 @@ export class Vehicle {
     const mass = o.mass ?? 40;
     const grip = o.grip ?? 1.6;
     this.opt = { maxSteer: o.maxSteer ?? 0.5, engineTorque: o.engineTorque ?? 700, maxSpeed: o.maxSpeed ?? 45, brakeTorque: o.brakeTorque ?? 900 };
+    this.antiRoll = o.antiRoll ?? 0;
+    this.steerSpeed = o.steerSpeed ?? 25; this.steerPower = o.steerPower ?? 1;
     const drive = o.drive ?? 'all';
     this.driven = [drive !== 'rear', drive !== 'rear', drive !== 'front', drive !== 'front'];
     physics.iterations = Math.max(physics.iterations, 16);          // chains of hinges between light and heavy bodies need more passes
-    const drop = 0.25;                                              // wheel centres sit this far below the chassis centre
+    const drop = 0.25 + (o.rideHeight ?? 0);                                              // wheel centres sit this far below the chassis centre
     const heading = o.heading ?? 0;
     const q: Q = [0, Math.sin(heading / 2), 0, Math.cos(heading / 2)];
     const pos: V3 = o.position ?? [0, R + drop, 0];
     const world = (l: V3): V3 => { const r = rotY(heading, l); return [pos[0] + r[0], pos[1] + r[1], pos[2] + r[2]]; };
 
-    const bodyMat = new Material({ color: o.color ?? 0xb02a22, roughness: 0.45, metalness: 0.5 });
-    const glassMat = new Material({ color: 0x1b2430, roughness: 0.15, metalness: 0.2 });
+    const bodyMat = o.materials?.body ?? new Material({ color: o.color ?? 0xb02a22, roughness: 0.45, metalness: 0.5 });
+    const glassMat = o.materials?.glass ?? new Material({ color: 0x1b2430, roughness: 0.15, metalness: 0.2 });
     const mk = (g: Geometry, m: Material) => { const me = new Mesh(g, m); scene?.add(me); if (scene) this.meshes.push(me); return scene ? me : undefined; };
 
-    const chassisMesh = mk(boxGeometry(half[0] * 2, half[1] * 2, half[2] * 2), bodyMat);
-    if (chassisMesh) {
+    const own = (m: Mesh) => { scene?.add(m); if (scene) this.meshes.push(m); return scene ? m : undefined; };
+    const chassisMesh = o.visual ? own(o.visual.chassis) : mk(boxGeometry(half[0] * 2, half[1] * 2, half[2] * 2), bodyMat);
+    if (chassisMesh && !o.visual) {
       const cabin = new Mesh(boxGeometry(half[0] * 1.7, half[1] * 1.1, half[2] * 0.9), glassMat);
       cabin.position = [0, half[1] + half[1] * 0.55, -half[2] * 0.12];
       chassisMesh.add(cabin);
     }
     // wheels and the chassis must not collide with each other (group 2 = chassis, 4 = wheel, knuckles collide with nothing)
     this.chassis = physics.addBody({
-      shape: { type: 'box', half }, mass, position: pos, quaternion: q, friction: 0.5, canSleep: false,
+      shape: o.cabin ? { type: 'compound', children: [{ shape: { type: 'box', half } }, { shape: { type: 'box', half: o.cabin.half }, position: o.cabin.offset }] } : { type: 'box', half }, mass, position: pos, quaternion: q, friction: 0.5, canSleep: false,
       group: 2, mask: 0xffff & ~4, pushParticles: true, mesh: chassisMesh, linearDamping: 0.002, angularDamping: 0.02,
     });
     this.all.push(this.chassis);
 
-    const wx = half[0] + 0.5, wz = half[2] * 0.68;
+    const wx = o.track ?? half[0] + 0.5, wz = o.axleZ ?? half[2] * 0.68;
     const spots: V3[] = [[wx, -drop, wz], [-wx, -drop, wz], [wx, -drop, -wz], [-wx, -drop, -wz]];
     const wheelGeo = spokedWheel(R, 0.7);
-    const tyre = new Material({ color: 0xffffff, roughness: 0.7, metalness: 0.1 });
+    const tyre = o.materials?.tyre ?? new Material({ color: 0xffffff, roughness: 0.7, metalness: 0.1 });
     const sus = o.suspension === false ? null : { stiffness: o.suspension?.stiffness ?? 2800, damping: o.suspension?.damping ?? 260, travel: o.suspension?.travel ?? 0.45 };
     const armLen = 1.5;
+    const armR = Math.min(0.8, R - 0.1);                           // the arm and knuckle bodies must stay smaller than the wheel: ground contact ignores collision masks, so a bigger helper sphere would stand on the ground and lift the wheel clear of it
     for (let i = 0; i < 4; i++) {
-      const wmesh = mk(wheelGeo, tyre);
+      const wmesh = o.visual ? own(o.visual.wheels[i]) : mk(wheelGeo, tyre);
       const wp = world(spots[i]);
       const wheel = physics.addBody({
         shape: { type: 'sphere', radius: R }, mass: 3, position: wp, quaternion: q, friction: grip, canSleep: false,
@@ -107,7 +132,7 @@ export class Vehicle {
       if (sus) {
         // trailing arm: a light body at the wheel, hinged to the chassis `armLen` cells inboard along Z, held up by a torsion spring
         const dz = (front ? -1 : 1) * armLen;
-        const arm = physics.addBody({ shape: { type: 'sphere', radius: 0.8 }, mass: 8, position: wp, quaternion: q, group: 8, mask: 0, canSleep: false });
+        const arm = physics.addBody({ shape: { type: 'sphere', radius: armR }, mass: 8, position: wp, quaternion: q, group: 8, mask: 0, canSleep: false });
         this.all.push(arm);
         const hinge = physics.addJoint(new HingeJoint(arm, this.chassis, [0, 0, dz], [spots[i][0], spots[i][1], spots[i][2] + dz], [1, 0, 0], [1, 0, 0], [-sus.travel, sus.travel]));
         hinge.alignBeta = 0.6;
@@ -116,7 +141,7 @@ export class Vehicle {
         parent = arm; anchorOnParent = [0, 0, 0];
       }
       if (front) {
-        const knuckle = physics.addBody({ shape: { type: 'sphere', radius: 0.8 }, mass: 8, position: wp, quaternion: q, group: 8, mask: 0, canSleep: false });
+        const knuckle = physics.addBody({ shape: { type: 'sphere', radius: armR }, mass: 8, position: wp, quaternion: q, group: 8, mask: 0, canSleep: false });
         this.all.push(knuckle);
         const steer = physics.addJoint(new HingeJoint(knuckle, parent, [0, 0, 0], anchorOnParent, [0, 1, 0], [0, 1, 0]));
         steer.motor = { speed: 0, maxTorque: 1e5 };
@@ -140,12 +165,16 @@ export class Vehicle {
   }
 
   /** Set the controls (call every frame, before the physics step): `throttle` -1..1, `steer` -1 (left) .. 1 (right), `brake` 0..1. */
+  private antiRoll = 0;
+  private steerSpeed = 25;
+  private steerPower = 1;
   drive(throttle: number, steer: number, brake = 0) {
     this.throttle = Math.max(-1, Math.min(1, throttle));
     this.steer = Math.max(-1, Math.min(1, steer));
     this.brake = Math.max(0, Math.min(1, brake));
     const { maxSteer, engineTorque, maxSpeed, brakeTorque } = this.opt;
-    const lock = maxSteer / (1 + Math.abs(this.speed) / 25);            // less lock at speed, like a real car
+    if (this.antiRoll > 0) this.assistRoll();
+    const lock = maxSteer / (1 + Math.pow(Math.abs(this.speed) / this.steerSpeed, this.steerPower));            // less lock at speed, like a real car
     const target = -this.steer * lock;                                // positive hinge angle = a left turn
     for (const s of this.steers) s.motor = { speed: Math.max(-6, Math.min(6, 10 * (target - s.angle))), maxTorque: 1e5 };
     for (let i = 0; i < 4; i++) {
@@ -154,6 +183,21 @@ export class Vehicle {
       else if (this.throttle !== 0 && this.driven[i]) j.motor = { speed: this.throttle * maxSpeed / this.wheelRadius, maxTorque: engineTorque * Math.abs(this.throttle) };
       else j.motor = { speed: 0, maxTorque: 15 };                    // rolling resistance
     }
+  }
+
+  /** Roll assist (see `antiRoll`): called from drive(), once per frame. */
+  private assistRoll() {
+    const ch = this.chassis, q = ch.quaternion as Q;
+    if (Math.abs(this.speed) < 3) return;
+    const fwd = rotQ(q, [0, 0, 1]), up = rotQ(q, [0, 1, 0]);
+    const hl = Math.hypot(fwd[0], fwd[2]);
+    if (hl < 0.3) return;
+    const hr: V3 = [fwd[2] / hl, 0, -fwd[0] / hl];                       // horizontal right
+    const tilt = up[0] * hr[0] + up[2] * hr[2];                          // sin of the lean: + leaning to the right
+    if (Math.abs(tilt) < 0.14 || Math.abs(tilt) > 0.9) return;
+    const w = ch.angularVelocity as V3, rate = w[0] * fwd[0] + w[1] * fwd[1] + w[2] * fwd[2];
+    const a = (this.antiRoll * 36 * (tilt - Math.sign(tilt) * 0.14) * Math.min(1, Math.abs(this.speed) / 12) - this.antiRoll * 3.5 * rate) / 60;
+    ch.angularVelocity = [w[0] + fwd[0] * a, w[1] + fwd[1] * a, w[2] + fwd[2] * a];
   }
 
   /** Remove the bodies, joints and meshes from the world. */

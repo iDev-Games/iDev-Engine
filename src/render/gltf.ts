@@ -11,6 +11,13 @@ export interface GltfOptions {
   quaternion?: [number, number, number, number];
   /** Where relative buffer / image URIs resolve from (set automatically when you pass a URL). */
   baseUrl?: string;
+  /**
+   * A Draco decoder for `KHR_draco_mesh_compression` files. The engine ships none (the decoder is a 300 KB WASM module, and the engine has no
+   * dependencies): plug in Google's `draco3d` or `DRACOLoader` decoder and adapt it to this callback. It receives the compressed bytes and the
+   * attribute ids (`{ POSITION: 0, NORMAL: 1, ... }`) and returns the indices and each attribute as floats with its item size. Without it a Draco file
+   * is refused with a message that says how to convert it (meshopt, which loads natively, compresses just as well).
+   */
+  draco?: (compressed: Uint8Array, attributeIds: Record<string, number>) => Promise<{ indices: Uint32Array | Uint16Array; attributes: Record<string, { data: Float32Array; itemSize: number }> }>;
 }
 
 export interface GltfResult {
@@ -86,9 +93,9 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
 
   // ---- extensions: refuse what we cannot decode (with the way out), warn about what we ignore
   const required: string[] = json.extensionsRequired ?? [];
-  if (required.includes('KHR_draco_mesh_compression')) throw new Error('loadGLTF: this file is Draco-compressed (KHR_draco_mesh_compression), which iDev Engine cannot decode. Re-export it uncompressed or with meshopt (gltfpack -i in.glb -o out.glb -cc).');
+  if (required.includes('KHR_draco_mesh_compression') && !opts.draco) throw new Error('loadGLTF: this file is Draco-compressed (KHR_draco_mesh_compression), which iDev Engine does not bundle a decoder for. Either pass your own as the `draco` option of loadGLTF (see GltfOptions), or re-export the file uncompressed or with meshopt (gltfpack -i in.glb -o out.glb -cc), which loads natively.');
   if (required.includes('KHR_texture_basisu')) warnings.push('KTX2 / Basis textures (KHR_texture_basisu) are not supported: those textures are skipped; re-export with PNG or JPEG textures');
-  const unknownRequired = required.filter((e) => !['EXT_meshopt_compression', 'KHR_mesh_quantization', 'KHR_texture_transform', 'KHR_materials_emissive_strength', 'KHR_texture_basisu'].includes(e));
+  const unknownRequired = required.filter((e) => !['EXT_meshopt_compression', 'KHR_draco_mesh_compression', 'KHR_mesh_quantization', 'KHR_texture_transform', 'KHR_materials_emissive_strength', 'KHR_texture_basisu'].includes(e));
   if (unknownRequired.length) warnings.push('required extensions not supported: ' + unknownRequired.join(', '));
 
   const buffers: ArrayBuffer[] = [];
@@ -183,6 +190,17 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
   };
 
   // ---- geometry per primitive (shared by every node that uses the mesh)
+  // Draco: decode every compressed primitive up front (the decoder is async), keyed like the geometry cache
+  const dracoOut = new Map<string, { indices: Uint32Array; attrs: Record<string, { data: Float32Array; itemSize: number }> }>();
+  if (opts.draco) {
+    for (let mi = 0; mi < (json.meshes?.length ?? 0); mi++) for (let pi = 0; pi < json.meshes[mi].primitives.length; pi++) {
+      const ext = json.meshes[mi].primitives[pi].extensions?.KHR_draco_mesh_compression;
+      if (!ext) continue;
+      const bv = json.bufferViews[ext.bufferView];
+      const out = await opts.draco(new Uint8Array(buffers[bv.buffer], bv.byteOffset ?? 0, bv.byteLength), ext.attributes);
+      dracoOut.set(mi + ':' + pi, { indices: Uint32Array.from(out.indices), attrs: out.attributes });
+    }
+  }
   const geoCache = new Map<string, Geometry>();
   const getGeometry = (meshIdx: number, primIdx: number): Geometry | null => {
     const key = meshIdx + ':' + primIdx;
@@ -190,12 +208,17 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
     const p = json.meshes[meshIdx].primitives[primIdx];
     if ((p.mode ?? 4) !== 4) { warnings.push(`mesh ${meshIdx}: only triangle lists are supported (mode ${p.mode})`); return null; }
     if (p.attributes.POSITION === undefined) return null;
-    const pos = readAccessor(p.attributes.POSITION).data as Float32Array;
-    const nrm = p.attributes.NORMAL !== undefined ? (readAccessor(p.attributes.NORMAL).data as Float32Array) : undefined;
-    const uv = p.attributes.TEXCOORD_0 !== undefined ? (readAccessor(p.attributes.TEXCOORD_0).data as Float32Array) : undefined;
+    const dr = dracoOut.get(key);
+    const acc = (sem: string): { data: Float32Array | Uint32Array; n: number; count: number } => {
+      if (dr) { const a = dr.attrs[sem]; return { data: a.data, n: a.itemSize, count: a.data.length / a.itemSize }; }
+      return readAccessor(p.attributes[sem]);
+    };
+    const pos = acc('POSITION').data as Float32Array;
+    const nrm = p.attributes.NORMAL !== undefined ? (acc('NORMAL').data as Float32Array) : undefined;
+    const uv = p.attributes.TEXCOORD_0 !== undefined ? (acc('TEXCOORD_0').data as Float32Array) : undefined;
     let colors: Uint8Array | undefined;
     if (p.attributes.COLOR_0 !== undefined) {
-      const c = readAccessor(p.attributes.COLOR_0);
+      const c = acc('COLOR_0');
       colors = new Uint8Array(c.count * 4);
       for (let i = 0; i < c.count; i++) {
         for (let k = 0; k < 3; k++) colors[i * 4 + k] = toSrgbByte((c.data as Float32Array)[i * c.n + k]);   // glTF vertex colours are linear
@@ -204,11 +227,11 @@ export async function loadGLTF(device: GPUDevice, source: string | ArrayBuffer, 
     }
     let joints: Uint16Array | undefined, weights: Float32Array | undefined;
     if (p.attributes.JOINTS_0 !== undefined && p.attributes.WEIGHTS_0 !== undefined) {
-      joints = Uint16Array.from(readAccessor(p.attributes.JOINTS_0).data);
-      weights = Float32Array.from(readAccessor(p.attributes.WEIGHTS_0).data);
+      joints = Uint16Array.from(acc('JOINTS_0').data);
+      weights = Float32Array.from(acc('WEIGHTS_0').data);
       if (p.attributes.JOINTS_1 !== undefined) warnings.push(`mesh ${meshIdx}: only 4 joint influences per vertex are used`);
     }
-    const idx = p.indices !== undefined ? Uint32Array.from(readAccessor(p.indices).data) : undefined;
+    const idx = dr ? dr.indices : p.indices !== undefined ? Uint32Array.from(readAccessor(p.indices).data) : undefined;
     // morph targets (blend shapes): position and normal offsets per target, names from mesh.extras.targetNames
     let morphTargets: { positions: Float32Array; normals?: Float32Array; name?: string }[] | undefined;
     if (p.targets?.length) {

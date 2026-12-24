@@ -1,4 +1,6 @@
-import { Engine, FpsController, Material, Mesh, STATE, boxGeometry, cylinderGeometry, sphereGeometry } from '../src/index';
+// TEST FIXTURE (not a public example any more: the world example, examples/world.ts, replaced it): a 256-cell terrain with a marching legion, a voxel tower, first person and the raise / dig click tools.
+// The smoke tests 'terrain: ...', 'example: terrain' and 'first person' run against this page.
+import { Engine, FlowField, proceduralMaterial, FpsController, Mesh, STATE, boxGeometry, cylinderGeometry, sphereGeometry } from '../../src/index';
 
 // Heightfield terrain: generated in code, lit and shadowed like every other mesh, editable at runtime, and queryable for gameplay.
 // Click = raise a hill, Shift+click = dig a crater (the picking ray hits the terrain mesh). Press F to walk on it in first person.
@@ -8,8 +10,8 @@ async function main() {
   const terrain = engine.addTerrain({ size: 256, height: 34, seed: 7, ridge: 0.45, origin: [0, 0] });
 
   // place things ON the ground with heightAt / normalAt: trees (cone + trunk) scattered over the gentle slopes
-  const trunk = new Material({ color: 0x5a3d26, roughness: 0.9 });
-  const leaves = new Material({ color: 0x2f5a2a, roughness: 0.85 });
+  const trunk = proceduralMaterial(engine.device, 'bark', { color: 0x8a6a4a });
+  const leaves = proceduralMaterial(engine.device, 'leaf', { color: 0x4a8a34, tile: 1.1 });
   let seed = 11;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   for (let i = 0; i < 260; i++) {
@@ -30,13 +32,20 @@ async function main() {
   for (let i = 0; i < 6; i++) terrain.paint(190 + (i % 3) * 8, 70 + Math.floor(i / 3) * 9, 8, 'field', 0.9, 0.7);
   terrain.refresh();
   const padY = terrain.heightAt(px, pz);
-  const house = new Mesh(boxGeometry(8, 5, 6), new Material({ color: 0xc9b99a, roughness: 0.8 }));
+  const house = new Mesh(boxGeometry(8, 5, 6), proceduralMaterial(engine.device, 'plaster', { color: 0xd9ccb0 }));
   house.position = [px, padY + 2.5, pz];
   engine.scene.add(house);
 
   // a legion that marches ACROSS the hills: crowds and their GPU ragdolls stand on the terrain (press B to blast them)
   const legion = await engine.addCrowd('legionary', 400);
   legion.spawn(Array.from({ length: 160 }, (_, i) => ({ x: 30 + (i % 16) * 3, z: 24 + Math.floor(i / 16) * 3, heading: 0, team: 0, state: STATE.march, tx: 40 + (i % 16) * 3, tz: 215 })));
+  // navigation: the legion follows a flow field that avoids steep slopes and the house, and is solved again whenever you reshape the ground
+  const nav = new FlowField({ origin: [0, 0], size: 256, cell: 2 });
+  const goals: [number, number][] = Array.from({ length: 17 }, (_, i) => [40 + i * 3, 215]);
+  const solveNav = () => { nav.clearBlocked().blockFromTerrain(terrain, 0.8).blockCircle(px, pz, 8).setGoals(goals); nav.solve(); };
+  solveNav();
+  legion.setFlowField(nav);
+  terrain.onChange(solveNav);
   window.addEventListener('keydown', (e) => { if (e.key === 'b' || e.key === 'B') legion.blast([60, terrain.heightAt(60, 120), 120], 40); });
 
   // a voxel tower on the building pad: it collides with the terrain (GPU solids use the heights too). Press X to blast it.
@@ -63,6 +72,7 @@ async function main() {
   // first person on the terrain (press F): fps.ground follows the hills. The controller starts disabled so clicks edit the terrain;
   // F hands it the camera (WASD, Shift run, Space jump, C crouch), Esc or F again gives it back.
   const fps = new FpsController(canvas, engine.camera, (x, z) => [x, z], { enabled: false });
+  fps.input = engine.input;                       // gamepad and on-screen touch controls drive the walk as well
   fps.ground = terrain.ground;
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'f' && e.key !== 'F') return;

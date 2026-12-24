@@ -112,10 +112,30 @@ fn sceneAO(p: vec2<i32>, sd: f32, dims: vec2<i32>) -> f32 {
 /** Aerial perspective: distant things fade into the sky colour, warmer towards the sun. */
 fn applyFog(col: vec3<f32>, dist: f32, rdn: vec3<f32>) -> vec3<f32> {
   if (dist > 1.0e8) { return col; }                        // the sky already carries its own haze
-  let f = min(1.0 - exp(-dist * 0.00042), 0.7);
+  let f = min(1.0 - exp(-dist * 0.00042 * cam.atmos.z), 0.7 + 0.25 * cam.atmos.y);
   let sunAmt = pow(max(dot(rdn, normalize(cam.sun.xyz)), 0.0), 6.0);
-  let fogCol = mix(vec3<f32>(0.60, 0.70, 0.84), vec3<f32>(1.0, 0.85, 0.62), sunAmt * 0.65);
+  let fogCol = mix(cam.skyHor.xyz * 0.92, cam.sunCol.xyz * (1.0 / 3.1) * vec3<f32>(1.0, 0.95, 0.84), sunAmt * 0.65 * min(1.0, cam.sun.w * 2.0) * (1.0 - cam.atmos.y));
   return mix(col, fogCol, f);
+}
+
+/** Rain: streaks falling in screen space (three layers, nearer = bigger and brighter), brighter in front of dark things, only when it rains. */
+fn rainFx(col: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
+  let rain = cam.atmos.w;
+  if (rain <= 0.0) { return col; }
+  var acc = 0.0;
+  for (var k = 0; k < 3; k++) {
+    let sc = 150.0 + f32(k) * 110.0;
+    let x = frag.x / cam.proj.w * sc;
+    let id = floor(x);
+    let h = fract(sin(id * 12.9898 + f32(k) * 37.1) * 43758.5453);
+    let y = fract(frag.y / cam.proj.w * (1.2 + f32(k) * 0.6) + cam.misc.z * (1.4 + h * 0.8 + f32(k) * 0.5) + h * 11.0);
+    let line = 1.0 - smoothstep(0.05, 0.13, abs(fract(x) - 0.5));
+    let streak = smoothstep(0.0, 0.03, y) * (1.0 - smoothstep(0.03, 0.2, y));
+    let gate = step(1.0 - rain * 0.9, fract(h * 7.3));
+    acc += line * streak * gate * (0.55 - 0.12 * f32(k));
+  }
+  let near = 1.0 - smoothstep(60.0, 700.0, min(dist, 1.0e5));
+  return col + vec3<f32>(0.62, 0.68, 0.78) * acc * rain * (0.18 + 0.4 * near) * (1.0 - 0.6 * cam.atmos.x);
 }
 
 @fragment
@@ -126,9 +146,9 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
   let rdn = normalize(camRay(pixelNdc(frag.xy)));
   let scene = dofScene(p, fxaaScene(p, dims), sd, dims) * sceneAO(p, sd, dims)
     + textureSampleLevel(bloomTex, bloomSamp, (vec2<f32>(p) + vec2<f32>(0.5)) / vec2<f32>(dims), 0.0).rgb;
-  if (cam.info.w > 0.5) { return vec4<f32>(tonemap(applyFog(scene, sd, rdn)), 1.0); }   // no fluid this frame
+  if (cam.info.w > 0.5) { return vec4<f32>(tonemap(rainFx(applyFog(scene, sd, rdn), frag.xy, sd)), 1.0); }   // no fluid this frame
   let d = textureLoad(depthTex, p, 0).r;
-  if (d <= 0.0 || sd < d) { return vec4<f32>(tonemap(applyFog(scene, sd, rdn)), 1.0); }
+  if (d <= 0.0 || sd < d) { return vec4<f32>(tonemap(rainFx(applyFog(scene, sd, rdn), frag.xy, sd)), 1.0); }
   // Normal from the smoothed depth (pick the smaller one-sided difference at edges).
   // Stencil width ~ one particle spacing in pixels, so lattice-scale depth lumps average out
   // instead of turning into noisy normals (and sparkly glints).
@@ -200,5 +220,5 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
   // Very thin spray is translucent.
   let alpha = smoothstep(0.0, 1.6, t);
-  return vec4<f32>(tonemap(applyFog(mix(scene, col, alpha), d, rdn)), 1.0);
+  return vec4<f32>(tonemap(rainFx(applyFog(mix(scene, col, alpha), d, rdn), frag.xy, d)), 1.0);
 }

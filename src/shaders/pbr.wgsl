@@ -1,11 +1,10 @@
 // Physically based lighting shared by every opaque material: Cook-Torrance GGX for the sun, a sky-hemisphere
 // ambient with ambient occlusion, and an environment reflection from the analytic sky. Needs fluid_common.wgsl.
 const PI = 3.14159265;
-const SUN_COLOR = vec3<f32>(1.0, 0.90, 0.74) * 3.1;
 
 fn hemiAmbient(n: vec3<f32>) -> vec3<f32> {
   let k = n.y * 0.5 + 0.5;
-  return mix(vec3<f32>(0.13, 0.115, 0.095), vec3<f32>(0.30, 0.40, 0.60), k);
+  return mix(vec3<f32>(0.13, 0.115, 0.095), vec3<f32>(0.30, 0.40, 0.60), k) * cam.amb.xyz * cam.amb.w;
 }
 
 fn distGGX(NdotH: f32, a: f32) -> f32 {
@@ -33,7 +32,7 @@ fn pbrLight(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, metal: f3
   let F = F0 + (vec3<f32>(1.0) - F0) * pow(1.0 - VdotH, 5.0);
   let spec = distGGX(NdotH, a) * geomSchlick(NdotV, k) * geomSchlick(NdotL, k) * F / max(4.0 * NdotV * NdotL, 0.001);
   let kd = (vec3<f32>(1.0) - F) * (1.0 - metal);
-  let direct = (kd * albedo / PI + spec) * SUN_COLOR * cam.sun.w * NdotL * sunVis;
+  let direct = (kd * albedo / PI + spec) * cam.sunCol.xyz * cam.sun.w * NdotL * sunVis;
 
   // Ambient: hemisphere diffuse + a rough-blurred sky reflection (Fresnel-weighted), both occluded by ao.
   let refl = reflect(-v, n);

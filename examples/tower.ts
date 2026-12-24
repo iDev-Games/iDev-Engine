@@ -36,6 +36,7 @@ async function main() {
   // first person: PlayerCollider maps the solids around the player (walls block, low rubble can be climbed) and the controller asks it
   const pc = new PlayerCollider(world);
   const fps = new FpsController(engine.canvas, engine.camera, pc.collide);
+  fps.input = engine.input;
   fps.ground = pc.ground;
   fps.x = CX; fps.z = CZ - 40; fps.yaw = 0;
   await pc.refresh(fps.x, fps.z);
@@ -57,7 +58,7 @@ async function main() {
 
   engine.start();
   (window as unknown as { __started: boolean }).__started = true;
-  (window as unknown as { __example: unknown }).__example = { engine, fps, pc };
+  (window as unknown as { __example: unknown }).__example = { engine, fps, pc, world };
 }
 
 main().catch((e) => {

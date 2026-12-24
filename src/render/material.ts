@@ -30,6 +30,33 @@ export interface MaterialOptions {
   emissiveMap?: Texture | null;
   /** Ambient-occlusion map (red channel; load with `{ srgb: false }`). */
   aoMap?: Texture | null;
+  /**
+   * Triplanar mapping: when > 0, every texture is projected from the three axes by WORLD position (no UVs needed, so sculpted and generated
+   * meshes texture correctly) and blended by the surface normal. The number is how many cells one repeat of the texture covers (0.5 = a
+   * 0.5 cell tile). Default 0 (use the mesh's UVs).
+   */
+  triplanar?: number;
+  /**
+   * Where triplanar mapping is anchored: 'object' (default) projects from the mesh's own coordinates, so the texture is attached to the object and
+   * moves, tumbles and scales with it (balls, crates, soldiers); 'world' projects from world positions, so the texture stays put while things
+   * move through it (a huge static ground or wall where seams between tiles of geometry must line up).
+   */
+  triplanarSpace?: 'object' | 'world';
+  /** Clear coat 0..1 (default 0): a smooth glossy layer over the surface, as on car paint, lacquered wood or glazed ceramic: a sharp sun glint and a crisp sky reflection on top of a rougher base. */
+  clearcoat?: number;
+  /**
+   * WIND (grass, leaves, banners): the vertex shader sways the mesh. `strength` = how far (cells) a vertex at `height` (local y, in the mesh's own units) moves, `scale` = how many
+   * gusts per cell of ground (0.15 is broad rolling waves, 1 is choppy), `speed` = gust rate (radians per second, 1.6 is a breeze). The sway grows with the square of the height, so
+   * roots stay put; every instance gets its own phase from where it stands. Shadows follow the sway. @experimental
+   */
+  wind?: { strength: number; scale?: number; speed?: number; height?: number };
+  /** Do not flip the normal on the back of a triangle (default: flip, right for solid thin objects). Leaf cards and grass blades set it: their vertex normals are authored to light the plant as a volume (up for grass, out of the crown for leaves), whichever side faces you. @experimental */
+  keepNormals?: boolean;
+  /**
+   * WATER: flowing ripples on a ribbon whose UVs run u across (0..1) and v along the flow: the shader scrolls small waves along +v at `speed` (v units per second, 0.6 is a gentle
+   * stream), tilts the normal by `ripple` (default 1) and adds foam where u nears the edges. Use with `transparent: true`, a dark colour and a low roughness. See `carveRiver`. @experimental
+   */
+  water?: { speed?: number; ripple?: number };
 }
 
 /**
@@ -52,6 +79,16 @@ export class Material {
   metalnessRoughnessMap: Texture | null;
   emissiveMap: Texture | null;
   aoMap: Texture | null;
+  /** Cells per texture repeat for triplanar (world-position) mapping; 0 = use UVs. */
+  triplanar: number;
+  /** 'object' (default): triplanar textures move with the object; 'world': they stay fixed in space. */
+  triplanarSpace: 'object' | 'world';
+  /** Clear coat strength 0..1 (see MaterialOptions). */
+  clearcoat: number;
+  /** See `MaterialOptions.wind` (all 0 = still). */
+  windStrength: number; windScale: number; windSpeed: number; windHeight: number;
+  keepNormals: boolean;
+  waterSpeed: number; waterRipple: number;
   /** True when the mesh must be drawn in the blended pass. */
   get isTransparent(): boolean { return this.transparent || this.opacity < 1; }
   constructor(o: MaterialOptions = {}) {
@@ -69,6 +106,12 @@ export class Material {
     this.metalnessRoughnessMap = o.metalnessRoughnessMap ?? null;
     this.emissiveMap = o.emissiveMap ?? null;
     this.aoMap = o.aoMap ?? null;
+    this.triplanar = o.triplanar ?? 0;
+    this.triplanarSpace = o.triplanarSpace ?? 'object';
+    this.clearcoat = o.clearcoat ?? 0;
+    this.windStrength = o.wind?.strength ?? 0; this.windScale = o.wind?.scale ?? 0.2; this.windSpeed = o.wind?.speed ?? 1.6; this.windHeight = o.wind?.height ?? 1;
+    this.keepNormals = o.keepNormals ?? false;
+    this.waterSpeed = o.water ? (o.water.speed ?? 0.6) : 0; this.waterRipple = o.water?.ripple ?? 1;
   }
 }
 

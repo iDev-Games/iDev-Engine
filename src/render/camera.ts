@@ -15,6 +15,9 @@ export class OrbitCamera {
   override: { eye: Vec3; target: Vec3; fov?: number; near?: number } | null = null;
   /** false while something else (the first-person controller) owns the mouse. */
   inputEnabled = true;
+  /** Near plane of the orbit camera (the model inspector uses a tiny one for close-ups) and the closest the wheel zooms. */
+  nearPlane = 1;
+  minDistance = 30;
   lookYaw = 0;
   lookPitch = 0;
   /** Called with CSS-pixel coordinates relative to the canvas when the user clicks (not drags). */
@@ -55,7 +58,7 @@ export class OrbitCamera {
       if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.size === 2) {
         const s = span();
-        if (pinch > 0 && s > 0) this.distance = Math.min(1500, Math.max(30, this.distance * (pinch / s)));
+        if (pinch > 0 && s > 0) this.distance = Math.min(1500, Math.max(this.minDistance, this.distance * (pinch / s)));
         pinch = s;
         return;
       }
@@ -79,7 +82,7 @@ export class OrbitCamera {
       (e) => {
         e.preventDefault();
         if (!this.inputEnabled) return;
-        this.distance = Math.min(1500, Math.max(30, this.distance * Math.exp(e.deltaY * 0.001)));
+        this.distance = Math.min(1500, Math.max(this.minDistance, this.distance * Math.exp(e.deltaY * 0.001)));
       },
       { passive: false, signal: this.abort.signal },
     );
@@ -102,7 +105,7 @@ export class OrbitCamera {
       this.target[2] + this.distance * cp * Math.cos(this.yaw),
     ];
     const { view, right, up, forward } = lookAt(eye, this.target, [0, 1, 0]);
-    const proj = perspective(this.fov, aspect, 1, 4000);
+    const proj = perspective(this.fov, aspect, this.nearPlane, 4000);
     return { viewProj: mul(proj, view), right, up, forward, eye };
   }
 

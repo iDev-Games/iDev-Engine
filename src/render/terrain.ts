@@ -42,6 +42,14 @@ export interface TerrainOptions {
   detailTile?: number;
   /** `engine.addTerrain` only: add the generated grain + normal-map detail textures (default true). */
   detail?: boolean;
+  /** STREAMING: the height of the world at (x, z) in cells. `Terrain.streaming` fills the grid from it and `scroll` / `follow` fill the strips that come into view. */
+  sample?: (x: number, z: number) => number;
+  /** Fixed [lowest, highest] height used for the altitude colouring (default: measured from the grid; a streamed terrain must set it so tiles do not change colour as they scroll). */
+  range?: [number, number];
+  /** A ground colour laid over the automatic one at a world position: `[hex, weight 0..1]` or null (roads and river beds of a generated world). */
+  tint?: (x: number, z: number) => [number, number] | null;
+  /** A streaming terrain keeps your edits for when you come back (default true); false for a terrain whose heights you rewrite yourself (a distant horizon). */
+  persist?: boolean;
 }
 
 /** What `terrain.paint` lays on the ground: a palette name or any sRGB hex colour. */
@@ -58,14 +66,14 @@ function hash2(x: number, y: number, seed: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-function valueNoise(x: number, y: number, seed: number): number {
+export function valueNoise(x: number, y: number, seed: number): number {
   const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
   const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
   const a = hash2(xi, yi, seed), b = hash2(xi + 1, yi, seed), c = hash2(xi, yi + 1, seed), d = hash2(xi + 1, yi + 1, seed);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-function fbm(x: number, y: number, seed: number, octaves: number, ridge: number): number {
+export function terrainFbm(x: number, y: number, seed: number, octaves: number, ridge: number): number {
   let sum = 0, amp = 0.5, norm = 0, f = 1;
   for (let o = 0; o < octaves; o++) {
     let n = valueNoise(x * f, y * f, seed + o * 17);
@@ -93,6 +101,8 @@ export class Terrain extends Group {
   onChange(cb: () => void): () => void { this.listeners.push(cb); return () => { this.listeners = this.listeners.filter((l) => l !== cb); }; }
   /** Painted ground colour per height sample: r, g, b and the weight (0 = untouched), allocated on the first `paint`. */
   private paintMap: Uint8Array | null = null;
+  private filling = false;
+  private persistEdits = true;
   private colorSeed: number;
   private edgeBlend: number;
   private lodOn: boolean;
@@ -100,6 +110,15 @@ export class Terrain extends Group {
   private tile: number;
   private detail = false;
   private range: [number, number] | null = null;
+  private fixedRange: [number, number] | null = null;
+  private tintFn: ((x: number, z: number) => [number, number] | null) | null = null;
+  private sampler: ((x: number, z: number) => number) | null = null;
+  /** Edited chunks that scrolled out of the window (world chunk key -> heights and paint), restored when they come back. */
+  private store = new Map<string, { h: Float32Array; p: Uint8Array | null }>();
+  private edited = new Set<string>();
+  private scrollListeners: (() => void)[] = [];
+  /** Be told when `scroll` / `follow` moved the window (the engine re-uploads the heights). */
+  onScroll(cb: () => void): () => void { this.scrollListeners.push(cb); return () => { this.scrollListeners = this.scrollListeners.filter((l) => l !== cb); }; }
   /** Per chunk: the three level-of-detail geometries (built on first use) and the level currently shown. */
   private lodGeo: (Geometry | null)[][] = [];
   private lodLevel: number[] = [];
@@ -119,6 +138,7 @@ export class Terrain extends Group {
     this.lodOn = opts.lod !== false;
     this.lodDistances = (typeof opts.lod === 'object' && opts.lod.distances) || [110, 260];
     this.tile = opts.detailTile ?? 12;
+    this.persistEdits = opts.persist !== false; this.fixedRange = opts.range ?? null; this.tintFn = opts.tint ?? null; this.sampler = opts.sample ?? null;
     this.material = new Material({ color: 0xffffff, roughness: 0.96, metalness: 0 });
     this.buildAll();
   }
@@ -134,7 +154,7 @@ export class Terrain extends Group {
       // domain warp for less regular hills
       const qx = wx + 0.35 * (valueNoise(wx * 1.7 + 5.2, wz * 1.7 + 1.3, seed + 101) - 0.5);
       const qz = wz + 0.35 * (valueNoise(wx * 1.7 + 8.1, wz * 1.7 + 4.7, seed + 202) - 0.5);
-      const v = fbm(qx, qz, seed, 6, ridge);
+      const v = terrainFbm(qx, qz, seed, 6, ridge);
       const h = Math.pow(v, 1.6) * H;
       heights[z * res + x] = h;
       if (h < min) min = h;
@@ -150,6 +170,19 @@ export class Terrain extends Group {
       heights[i] = base + (heights[i] - min) * f;
     }
     return new Terrain(heights, res, { ...opts, size, resolution: res });
+  }
+
+  /**
+   * A STREAMING terrain: a window of `size` cells whose heights come from `sample(x, z)` (any deterministic function: noise, plus roads and rivers carved in). Call
+   * `follow(x, z)` every frame with the player or camera position: when it leaves the middle of the window the window scrolls by whole chunks, only the new strips are
+   * sampled and meshed, and edits you made (`raise`, `flatten`, `paint`) are kept for when you come back. `range` fixes the colour scale (`[lowest, highest]` height).
+   */
+  static streaming(sample: (x: number, z: number) => number, opts: TerrainOptions & { range: [number, number] }, at: [number, number] = [0, 0]): Terrain {
+    const size = opts.size ?? 2048, res = opts.resolution ?? 513, c = size / (res - 1), cs = Math.max(8, Math.min(opts.chunk ?? 64, res - 1));
+    const ox = Math.round((at[0] - size / 2) / (cs * c)) * cs * c, oz = Math.round((at[1] - size / 2) / (cs * c)) * cs * c;
+    const heights = new Float32Array(res * res);
+    for (let iz = 0; iz < res; iz++) for (let ix = 0; ix < res; ix++) heights[iz * res + ix] = sample(ox + ix * c, oz + iz * c);
+    return new Terrain(heights, res, { ...opts, size, resolution: res, origin: [ox, oz], edgeBlend: 0, sample });
   }
 
   /** From your own heights (row-major, `resolution` x `resolution`, cells above y = 0). */
@@ -171,7 +204,7 @@ export class Terrain extends Group {
     return new Terrain(heights, n, { ...opts, size: opts.size ?? n - 1 });
   }
 
-  private get cell(): number { return this.size / (this.resolution - 1); }
+  get cell(): number { return this.size / (this.resolution - 1); }
 
   /** Height of the ground at a world position (bilinear; outside the grid the nearest edge height). */
   heightAt(x: number, z: number): number {
@@ -268,6 +301,10 @@ export class Terrain extends Group {
 
   private markDirty(ix: number, iz: number) {
     const cs = this.chunkSize, nc = Math.ceil((this.resolution - 1) / cs);
+    if (this.sampler && !this.filling && this.persistEdits) {                      // remember which world chunks were edited (a border sample belongs to both chunks)
+      const gcx = Math.round(this.origin[0] / (cs * this.cell)), gcz = Math.round(this.origin[1] / (cs * this.cell));
+      for (const [a, b] of [[Math.floor(ix / cs), Math.floor(iz / cs)], [Math.floor((ix - 1) / cs), Math.floor(iz / cs)], [Math.floor(ix / cs), Math.floor((iz - 1) / cs)], [Math.floor((ix - 1) / cs), Math.floor((iz - 1) / cs)]]) if (a >= 0 && b >= 0 && a < nc && b < nc) this.edited.add((gcx + a) + ',' + (gcz + b));
+    }
     // a sample on a chunk border (and its normal) affects the neighbouring chunks too
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const cx = Math.floor((ix + dx) / cs), cz = Math.floor((iz + dz) / cs);
@@ -275,10 +312,16 @@ export class Terrain extends Group {
     }
   }
 
-  /** Rebuild the meshes of every chunk touched by `setHeight` / `raise` / `flatten`. */
-  refresh() {
+  /** Chunks edited and not yet rebuilt (see `refresh(notify, maxChunks)`). */
+  get pendingChunks(): number { return this.dirty.size; }
+
+  /** Rebuild the meshes of every chunk touched by `setHeight` / `raise` / `flatten` / `paint`. `notify: false` skips the `onChange` listeners (the foliage rebuild): for small, frequent edits such as wheel ruts. `maxChunks` rebuilds only that many dirty chunks now (the rest stay dirty for the next call): a chunk costs a few milliseconds, so ruts rebuild one at a time. */
+  refresh(notify = true, maxChunks = Infinity) {
     this.range = null;
+    let made = 0;
     for (const id of this.dirty) {
+      if (made >= maxChunks) break;
+      this.dirty.delete(id); made++;
       const ch = this.chunks[id];
       if (!ch) continue;
       for (let l = 0; l < 3; l++) { const g = this.lodGeo[id][l]; if (g && g !== ch.mesh.geometry) g.dispose(); this.lodGeo[id][l] = null; }
@@ -287,8 +330,7 @@ export class Terrain extends Group {
       ch.mesh.geometry = this.geometryFor(id, lvl);
       old.dispose();
     }
-    this.dirty.clear();
-    for (const l of this.listeners) l();
+    if (notify && this.dirty.size === 0) for (const l of this.listeners) l();
   }
 
   /**
@@ -314,6 +356,102 @@ export class Terrain extends Group {
       }
     }
     return counts;
+  }
+
+  /**
+   * Scroll a streaming window (see `Terrain.streaming`) by whole chunks: `dcx` / `dcz` chunks towards +X / +Z. Heights that stay in view are kept (and so are their meshes: only the
+   * chunks that come into view are rebuilt), the new strips come from `sample` or from your stored edits. Fires `onScroll` listeners, not `onChange`.
+   */
+  scroll(dcx: number, dcz: number) {
+    if (!this.sampler || (dcx === 0 && dcz === 0)) return;
+    const cs = this.chunkSize, r = this.resolution, c = this.cell, nc = Math.ceil((r - 1) / cs), sample = this.sampler;
+    if (Math.abs(dcx) >= nc || Math.abs(dcz) >= nc) throw new Error('Terrain.scroll: scroll by less than the window');
+    const gcx0 = Math.round(this.origin[0] / (cs * c)), gcz0 = Math.round(this.origin[1] / (cs * c));
+    this.filling = true;
+    // 1. keep the edits of the chunks that leave
+    for (let b = 0; b < nc; b++) for (let a = 0; a < nc; a++) {
+      const na = a - dcx, nb = b - dcz;
+      if (na >= 0 && nb >= 0 && na < nc && nb < nc) continue;           // stays in view
+      const key = (gcx0 + a) + ',' + (gcz0 + b);
+      if (!this.edited.has(key)) continue;
+      const hh = new Float32Array((cs + 1) * (cs + 1)), pp = this.paintMap ? new Uint8Array((cs + 1) * (cs + 1) * 4) : null;
+      for (let j = 0; j <= cs; j++) for (let i = 0; i <= cs; i++) {
+        const src = Math.min(r - 1, b * cs + j) * r + Math.min(r - 1, a * cs + i);
+        hh[j * (cs + 1) + i] = this.heights[src];
+        if (pp && this.paintMap) pp.set(this.paintMap.subarray(src * 4, src * 4 + 4), (j * (cs + 1) + i) * 4);
+      }
+      this.store.set(key, { h: hh, p: pp });
+      this.edited.delete(key);
+    }
+    // 2. shift the samples
+    const oldH = this.heights.slice(), oldP = this.paintMap ? this.paintMap.slice() : null, sx = dcx * cs, sz = dcz * cs;
+    this.origin[0] += sx * c; this.origin[1] += sz * c;
+    if (this.paintMap) this.paintMap.fill(0);
+    for (let iz = 0; iz < r; iz++) for (let ix = 0; ix < r; ix++) {
+      const ox = ix + sx, oz = iz + sz, i = iz * r + ix;
+      if (ox >= 0 && oz >= 0 && ox < r && oz < r) { this.heights[i] = oldH[oz * r + ox]; if (oldP && this.paintMap) this.paintMap.set(oldP.subarray((oz * r + ox) * 4, (oz * r + ox) * 4 + 4), i * 4); }
+      else this.heights[i] = sample(this.origin[0] + ix * c, this.origin[1] + iz * c);
+    }
+    // 3. edits that come back
+    const gcx1 = gcx0 + dcx, gcz1 = gcz0 + dcz;
+    for (let b = 0; b < nc; b++) for (let a = 0; a < nc; a++) {
+      const oa = a + dcx, ob = b + dcz;
+      if (oa >= 0 && ob >= 0 && oa < nc && ob < nc) continue;           // was already in view
+      const key = (gcx1 + a) + ',' + (gcz1 + b), st = this.store.get(key);
+      if (!st) continue;
+      for (let j = 0; j <= cs; j++) for (let i = 0; i <= cs; i++) {
+        const ix = a * cs + i, iz = b * cs + j;
+        if (ix >= r || iz >= r) continue;
+        this.heights[iz * r + ix] = st.h[j * (cs + 1) + i];
+        if (st.p) { if (!this.paintMap) this.paintMap = new Uint8Array(r * r * 4); this.paintMap.set(st.p.subarray((j * (cs + 1) + i) * 4, (j * (cs + 1) + i) * 4 + 4), (iz * r + ix) * 4); }
+      }
+      this.edited.add(key);
+      this.store.delete(key);
+    }
+    // 4. the chunk meshes move with their data; the ones that left are re-used for the ones that arrive
+    const old = this.chunks, oldGeo = this.lodGeo, oldLvl = this.lodLevel, spare: number[] = [];
+    for (let b = 0; b < nc; b++) for (let a = 0; a < nc; a++) { const na = a - dcx, nb = b - dcz; if (na < 0 || nb < 0 || na >= nc || nb >= nc) spare.push(b * nc + a); }
+    const chunks: typeof old = [], geo: typeof oldGeo = [], lvl: number[] = [], dirty = new Set<number>();
+    for (let b = 0; b < nc; b++) for (let a = 0; a < nc; a++) {
+      const id = b * nc + a, oa = a + dcx, ob = b + dcz;
+      if (oa >= 0 && ob >= 0 && oa < nc && ob < nc) {
+        const oid = ob * nc + oa, ch = old[oid];
+        ch.cx = a; ch.cz = b; chunks[id] = ch; geo[id] = oldGeo[oid]; lvl[id] = oldLvl[oid];
+      } else {
+        const sid = spare.pop()!, ch = old[sid];
+        for (const g of oldGeo[sid]) if (g && g !== ch.mesh.geometry) g.dispose();
+        ch.cx = a; ch.cz = b; chunks[id] = ch; geo[id] = [null, null, null]; lvl[id] = this.lodOn ? 2 : 0;
+        ch.mesh.name = `terrain ${gcx1 + a},${gcz1 + b}`;
+        dirty.add(id);
+      }
+    }
+    this.chunks = chunks; this.lodGeo = geo; this.lodLevel = lvl;
+    // 5. chunks next to the new ones saw clamped neighbours at the old edge: rebuild them too
+    for (const id of [...dirty]) { const a = id % nc, b = Math.floor(id / nc); for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const x = a + dx, z = b + dz; if (x >= 0 && z >= 0 && x < nc && z < nc) dirty.add(z * nc + x); } }
+    this.filling = false;
+    for (const id of dirty) {
+      const ch = chunks[id];
+      for (let l = 0; l < 3; l++) { const g = this.lodGeo[id][l]; if (g && g !== ch.mesh.geometry) g.dispose(); this.lodGeo[id][l] = null; }
+      const prev = ch.mesh.geometry;
+      ch.mesh.geometry = this.geometryFor(id, this.lodLevel[id]);
+      if (prev !== ch.mesh.geometry) prev.dispose();
+    }
+    this.range = null;
+    for (const l of this.scrollListeners) l();
+  }
+
+  /**
+   * Keep a streaming window centred on a moving point (the player, the camera): when (x, z) is more than `slack` chunks (default 1.5) from the middle, scroll by whole chunks
+   * to bring it back. Cheap to call every frame (it only compares numbers); returns true on the frames it scrolled.
+   */
+  follow(x: number, z: number, slack = 1.5): boolean {
+    if (!this.sampler) return false;
+    const cs = this.chunkSize, span = cs * this.cell, cx = this.origin[0] + this.size / 2, cz = this.origin[1] + this.size / 2;
+    const sx = Math.abs(x - cx) > slack * span ? Math.round((x - cx) / span) : 0, sz = Math.abs(z - cz) > slack * span ? Math.round((z - cz) / span) : 0;
+    if (!sx && !sz) return false;
+    const lim = Math.ceil((this.resolution - 1) / cs) - 1;
+    this.scroll(Math.max(-lim, Math.min(lim, sx)), Math.max(-lim, Math.min(lim, sz)));
+    return true;
   }
 
   /** The chunk meshes (for custom materials or hiding). */
@@ -384,6 +522,7 @@ export class Terrain extends Group {
   }
 
   private heightRange(): [number, number] {
+    if (this.fixedRange) return this.fixedRange;
     if (!this.range) {
       let lo = Infinity, hi = -Infinity;
       for (let i = 0; i < this.heights.length; i++) { const v = this.heights[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -407,6 +546,7 @@ export class Terrain extends Group {
     const [hmin, hmax] = this.heightRange();
     const span = Math.max(hmax - hmin, 1e-3);
     const boost = this.detail ? 1.13 : 1;                         // the albedo grain texture averages about 0.88
+    const gox = this.origin[0] / c, goz = this.origin[1] / c;
     let k = 0;
     for (let iz = iz0; iz <= iz1; iz += s) for (let ix = ix0; ix <= ix1; ix += s, k++) {
       const hh = this.hAt(ix, iz);
@@ -419,7 +559,8 @@ export class Terrain extends Group {
       // colour by slope and altitude, broken up with noise
       const slope = 1 - 1 / nl;                             // 0 flat .. 1 vertical
       const alt = (hh - hmin) / span;
-      const n1 = valueNoise(ix * 0.09, iz * 0.09, this.colorSeed + 5), n2 = valueNoise(ix * 0.6, iz * 0.6, this.colorSeed + 9), n3 = valueNoise(ix * 0.031, iz * 0.031, this.colorSeed + 13);
+      const gx = ix + gox, gz = iz + goz;          // noise in WORLD sample units, so a scrolled window keeps its colours
+      const n1 = valueNoise(gx * 0.09, gz * 0.09, this.colorSeed + 5), n2 = valueNoise(gx * 0.6, gz * 0.6, this.colorSeed + 9), n3 = valueNoise(gx * 0.031, gz * 0.031, this.colorSeed + 13);
       const mix = (a: number[], b: number[], t: number) => a.map((v, q) => v + (b[q] - v) * Math.min(Math.max(t, 0), 1));
       let col = mix(cGrass, cGrass2, n1 * 1.4 - 0.2);
       col = mix(col, cDirt, (n3 - 0.52) * 4 * (1 - slope * 2));        // worn dirt patches
@@ -428,7 +569,8 @@ export class Terrain extends Group {
       col = mix(col, cSand, (0.12 - alt) * 14 * edge);
       col = mix(col, cRock, (slope - 0.16) * 9 + (n2 - 0.5) * 0.6);    // steep faces
       col = mix(col, cSnow, (alt - 0.78) * 12 * (1 - slope * 1.6));    // high, gentle ground
-      if (this.paintMap) {                                   // painted ground wins over the automatic colouring
+      if (this.tintFn) { const tn = this.tintFn(wx, wz); if (tn) col = mix(col, rgb(tn[0]), tn[1]); }
+      if (this.paintMap) {                                   // painted ground wins over the automatic colouring AND the tint (wheel tracks show in a bog)
         const o = (iz * r + ix) * 4, pa = this.paintMap[o + 3] / 255;
         if (pa > 0) col = mix(col, [this.paintMap[o], this.paintMap[o + 1], this.paintMap[o + 2]], pa);
       }

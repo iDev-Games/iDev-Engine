@@ -8,6 +8,7 @@ import poseWgsl from '../shaders/crowd_pose.wgsl?raw';
 import updateWgsl from '../shaders/crowd_update.wgsl?raw';
 import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
 import type { TerrainGpu } from '../physics/terrainGpu';
+import type { FlowField } from './navigation';
 import type { Terrain } from '../render/terrain';
 import neighboursWgsl from '../shaders/grid_neighbors.wgsl?raw';
 import cullWgsl from '../shaders/crowd_cull.wgsl?raw';
@@ -98,6 +99,8 @@ export class Crowd {
   private soldiers: GPUBuffer;
   private jointMats: GPUBuffer;
   private vertexBufs: GPUBuffer[] = [];
+  private skinBufs: GPUBuffer[] = [];
+  private pivotBuf!: GPUBuffer;
   private indexBufs: GPUBuffer[] = [];
   private visible: GPUBuffer;
   private args: GPUBuffer;
@@ -114,6 +117,10 @@ export class Crowd {
   private bgUpdate!: GPUBindGroup;
   private freqBuf!: GPUBuffer;
   private terrainGpu!: TerrainGpu;
+  private flow: FlowField | null = null;
+  private flowVersion = -1;
+  private flowTex!: GPUTexture;
+  private flowU!: GPUBuffer;
   private bgCull!: GPUBindGroup;
   private bgMesh?: { cam: GPUBuffer; groups: GPUBindGroup[] };
   private bgShadow?: { light: GPUBuffer; groups: GPUBindGroup[] };
@@ -144,11 +151,18 @@ export class Crowd {
     this.poseMeta = mk(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'poseMeta');
     this.updateU = mk(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'crowdU');
     this.cullU = mk(144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'cullU');
+    this.flowU = mk(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'flowU');
+    this.flowTex = device.createTexture({ size: [1, 1], format: 'rg32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'flowOff' });
     for (const mdl of this.models) {
       const vb = mk(mdl.vertices.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, 'crowdVertices');
       const ib = mk(mdl.indices.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, 'crowdIndices');
       device.queue.writeBuffer(vb, 0, mdl.vertices);
       device.queue.writeBuffer(ib, 0, mdl.indices);
+      // skinning stream: 2 words per vertex (zeros = rigid), always present so the pipelines have one layout
+      const skinData = mdl.skin && mdl.skin.length >= mdl.vertexCount * 2 ? mdl.skin : new Uint32Array(mdl.vertexCount * 2);
+      const sb = mk(skinData.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, 'crowdSkin');
+      device.queue.writeBuffer(sb, 0, skinData as Uint32Array<ArrayBuffer>);
+      this.skinBufs.push(sb);
       this.vertexBufs.push(vb);
       this.indexBufs.push(ib);
     }
@@ -174,7 +188,7 @@ export class Crowd {
     const m = this.models[0];
     if (m.jointNames.length > MAX_JOINTS) throw new Error('too many joints');
     if (this.clips.length > MAX_CLIPS) throw new Error('too many clips');
-    const { table, freqs } = packClips(m.jointNames, this.clips);
+    const { table, freqs, keyTable } = packClips(m.jointNames, this.clips);
     const mkStorage = (data: Float32Array<ArrayBuffer>, label: string) => {
       const b = d.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label });
       d.queue.writeBuffer(b, 0, data);
@@ -182,7 +196,12 @@ export class Crowd {
     };
     const clipBuf = mkStorage(table, 'clipTable');
     const freqBuf = mkStorage(freqs, 'clipFreq');
+    const keyBuf = mkStorage(keyTable, 'clipKeys');
     const skelBuf = mkStorage(m.skeleton, 'skeleton');
+    // rest-pose world pivot of every joint (skinning moves a vertex between its joints' local frames with it)
+    const pv = new Float32Array(m.jointNames.length * 4);
+    for (let j = 0; j < m.jointNames.length; j++) { let i = j, x = 0, y = 0, z = 0; while (i >= 0) { x += m.skeleton[i * 4]; y += m.skeleton[i * 4 + 1]; z += m.skeleton[i * 4 + 2]; i = m.skeleton[i * 4 + 3]; } pv.set([x, y, z, 0], j * 4); }
+    this.pivotBuf = mkStorage(pv, 'jointPivots');
 
     const poseMod = d.createShaderModule({ label: 'crowdPose', code: poseWgsl });
     const updMod = d.createShaderModule({ label: 'crowdUpdate', code: commonWgsl + '\n' + neighboursWgsl + '\n' + terrainHeightWgsl + '\n' + updateWgsl });
@@ -201,6 +220,7 @@ export class Crowd {
         { shaderLocation: 3, offset: 28, format: 'uint32' as GPUVertexFormat },
       ].filter((a) => locations.includes(a.shaderLocation)),
     });
+    const skinLayout: GPUVertexBufferLayout = { arrayStride: 8, attributes: [{ shaderLocation: 4, offset: 0, format: 'uint32x2' as GPUVertexFormat }] };
     [this.pPose, this.pUpdate, this.pCull, this.pMesh, this.pShadow] = await Promise.all([
       d.createComputePipelineAsync({ label: 'crowdPose', layout: 'auto', compute: { module: poseMod, entryPoint: 'main' } }),
       d.createComputePipelineAsync({ label: 'crowdUpdate', layout: 'auto', compute: { module: updMod, entryPoint: 'main' } }),
@@ -208,7 +228,7 @@ export class Crowd {
       d.createRenderPipelineAsync({
         label: 'crowdMesh',
         layout: 'auto',
-        vertex: { module: meshMod, entryPoint: 'vs', constants: { JOINTS: m.jointNames.length }, buffers: [vbLayout([0, 1, 2, 3])] },
+        vertex: { module: meshMod, entryPoint: 'vs', constants: { JOINTS: m.jointNames.length }, buffers: [vbLayout([0, 1, 2, 3]), skinLayout] },
         fragment: { module: meshMod, entryPoint: 'fs', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
         primitive: { topology: 'triangle-list', cullMode: 'back' },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
@@ -216,7 +236,7 @@ export class Crowd {
       d.createRenderPipelineAsync({
         label: 'crowdShadow',
         layout: 'auto',
-        vertex: { module: shadowMod, entryPoint: 'vs', constants: { JOINTS: m.jointNames.length }, buffers: [vbLayout([0, 3])] },
+        vertex: { module: shadowMod, entryPoint: 'vs', constants: { JOINTS: m.jointNames.length }, buffers: [vbLayout([0, 3]), skinLayout] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.0 },
       }),
@@ -229,7 +249,7 @@ export class Crowd {
     const entries = (bufs: GPUBuffer[], start = 0) => bufs.map((buffer, i) => ({ binding: start + i, resource: { buffer } }));
     this.bgPose = d.createBindGroup({
       layout: this.pPose.getBindGroupLayout(0),
-      entries: entries([this.poseMeta, this.soldiers, clipBuf, skelBuf, this.jointMats]),
+      entries: entries([this.poseMeta, this.soldiers, clipBuf, skelBuf, this.jointMats, keyBuf]),
     });
     this.freqBuf = freqBuf;
     this.makeUpdateBindGroup();
@@ -249,6 +269,8 @@ export class Crowd {
         ...bufs.map((buffer, i) => ({ binding: 1 + i, resource: { buffer } })),
         { binding: 7, resource: { buffer: this.terrainGpu.uniform } },
         { binding: 8, resource: this.terrainGpu.view },
+        { binding: 9, resource: { buffer: this.flowU } },
+        { binding: 10, resource: this.flowTex.createView() },
       ],
     });
   }
@@ -285,9 +307,36 @@ export class Crowd {
     this.device.queue.writeBuffer(this.poseMeta, 0, new Uint32Array([n, this.model.jointNames.length, 0, 0]));
   }
 
+  /**
+   * Make marching soldiers follow a navigation flow field (`FlowField`, see crowd/navigation.ts) instead of walking straight at their target,
+   * so they route around walls, cliffs and buildings. Pass `null` to go back to straight lines. Re-`solve()` the field after changing it: the
+   * new directions are uploaded automatically. Soldiers walk straight to their own target once they are within 3 cells of it, so set their
+   * targets at (or near) the field's goal. @experimental
+   */
+  setFlowField(field: FlowField | null) {
+    this.flow = field;
+    this.flowVersion = -1;
+    this.uploadFlow();
+  }
+  private uploadFlow() {
+    const f = this.flow;
+    this.flowTex.destroy();
+    if (!f) {
+      this.flowTex = this.device.createTexture({ size: [1, 1], format: 'rg32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'flowOff' });
+      this.device.queue.writeBuffer(this.flowU, 0, new Float32Array([0, 0, 1, 0]));
+    } else {
+      this.flowTex = this.device.createTexture({ size: [f.n, f.n], format: 'rg32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'flow' });
+      this.device.queue.writeTexture({ texture: this.flowTex }, f.dir as unknown as GPUAllowSharedBufferSource, { bytesPerRow: f.n * 8 }, [f.n, f.n]);
+      this.device.queue.writeBuffer(this.flowU, 0, new Float32Array([f.origin[0], f.origin[1], 1 / f.cell, f.n]));
+      this.flowVersion = f.version;
+    }
+    this.makeUpdateBindGroup();
+  }
+
   /** Behaviour step (march / fight / die). `simDt` is simulated seconds this frame. */
   update(encoder: GPUCommandEncoder, simDt: number, time: number) {
     if (this.count === 0) return;
+    if (this.flow && this.flow.version !== this.flowVersion) this.uploadFlow();      // the field was solved again
     const buf = new ArrayBuffer(64);
     const f = new Float32Array(buf);
     const u = new Uint32Array(buf);
@@ -382,6 +431,7 @@ export class Crowd {
               { binding: 1, resource: { buffer: this.soldiers } },
               { binding: 2, resource: { buffer: this.jointMats } },
               this.listBinding(lod, 3),
+              { binding: 4, resource: { buffer: this.pivotBuf } },
             ],
           }),
         ),
@@ -392,6 +442,7 @@ export class Crowd {
     for (let lod = 0; lod < 3; lod++) {
       pass.setBindGroup(0, this.bgMesh.groups[lod]);
       pass.setVertexBuffer(0, this.vertexBufs[lod]);
+      pass.setVertexBuffer(1, this.skinBufs[lod]);
       pass.setIndexBuffer(this.indexBufs[lod], 'uint32');
       pass.drawIndexedIndirect(this.args, lod * 20);
     }
@@ -410,6 +461,7 @@ export class Crowd {
               { binding: 0, resource: { buffer: lightBuf } },
               { binding: 1, resource: { buffer: this.jointMats } },
               this.listBinding(lod, 2),
+              { binding: 3, resource: { buffer: this.pivotBuf } },
             ],
           }),
         ),
@@ -417,6 +469,7 @@ export class Crowd {
     }
     pass.setPipeline(this.pShadow);
     pass.setVertexBuffer(0, this.vertexBufs[1]);
+    pass.setVertexBuffer(1, this.skinBufs[1]);
     pass.setIndexBuffer(this.indexBufs[1], 'uint32');
     pass.setBindGroup(0, this.bgShadow.groups[0]);
     pass.drawIndexedIndirect(this.args, 60);   // list 0 (near soldiers) with the cheap mesh

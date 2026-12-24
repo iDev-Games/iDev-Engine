@@ -1,4 +1,4 @@
-import { Engine, Material, Mesh, Terrain, boxGeometry } from '../src/index';
+import { Engine, Mesh, Terrain, boxGeometry, proceduralMaterial } from '../src/index';
 
 /** Canyon walls around the 128 x 128 simulation box, so the flood reads as a valley and not a tank: flat inside, cliffs and hills outside. */
 function canyon(): Terrain {
@@ -30,7 +30,7 @@ async function main() {
   const physics = engine.enablePhysics();      // rigid bodies share the world: the crates below float on the water
   world.mixedScene = 'dam';
   // wooden crates on the reservoir: they float (buoyancy from the GPU water) and the flood carries them away when the dam goes
-  const wood = new Material({ color: 0xb08a55, roughness: 0.85 });
+  const wood = proceduralMaterial(engine.device, 'wood', { color: 0xd9a066 });
   const crates: ReturnType<typeof physics.addMesh>[] = [];
   const dropCrates = () => {
     for (const b of crates) { physics.removeBody(b); if (b.mesh) engine.scene.remove(b.mesh); }
