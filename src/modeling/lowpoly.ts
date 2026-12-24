@@ -2,6 +2,7 @@ import { csg, type CsgOp, type CsgPolygon } from './csg';
 import { cellsInPolygon, polygonBounds } from './shapeTools';
 import { freeMesh, loftMesh, smoothNormals, type Blend, type JointDef, type Part, type Pattern, type Vec3 } from './model';
 import type { DecalTexture } from './decals';
+import { rng } from '../foliage/noise';
 
 /**
  * Low-poly modelling by placing vertices. A body part is a stack of cross SECTIONS (a height, a half width, a half depth, an optional centre
@@ -57,6 +58,8 @@ export interface PartOptions {
    * animation clip instead of sticking out in the rest-pose orientation.
    */
   held?: { anchor: Vec3; at: Vec3; rot: Vec3 };
+  /** `box` only: chamfer every edge by this much (cells), so props get soft edges without extra parts (needs `bevel` < half of the smallest side / 2). */
+  bevel?: number;
 }
 
 /**
@@ -734,7 +737,134 @@ export class LowPoly {
 
   /** An axis-aligned box from its centre and half sizes (a loft with 4 points). */
   box(name: string, joint: string, c: Vec3, half: Vec3, o: PartOptions): Part {
+    const b = Math.min(o.bevel ?? 0, half[0] / 2.01, half[1] / 2.01, half[2] / 2.01);
+    if (b > 0) {
+      // chamfered edges: 8 points per ring (the corners cut), and an inset ring at each end
+      const oct = (w: number, d: number, k: number): Vec3[] => ([[-(w - k), d], [w - k, d], [w, d - k], [w, -(d - k)], [w - k, -d], [-(w - k), -d], [-w, -(d - k)], [-w, d - k]] as [number, number][]).map(([x, z]) => [c[0] + x, 0, c[2] + z] as Vec3);
+      const at = (y: number, w: number, d: number, k: number): Vec3[] => oct(w, d, k).map((p) => [p[0], y, p[2]] as Vec3);
+      const rings = [at(c[1] + half[1], half[0] - b, half[2] - b, b), at(c[1] + half[1] - b, half[0], half[2], b), at(c[1] - half[1] + b, half[0], half[2], b), at(c[1] - half[1], half[0] - b, half[2] - b, b)];
+      return this.rings(name, joint, rings, { ...o, n: 8 });
+    }
     return this.loft(name, joint, [{ y: c[1] + half[1], w: half[0], d: half[2], x: c[0], z: c[2] }, { y: c[1] - half[1], w: half[0], d: half[2], x: c[0], z: c[2] }], { ...o, n: 4, offset: 0.5 });
+  }
+
+  /**
+   * A TAPERED LIMB: a smooth tube from `from` to `to` (WORLD REST-POSE coordinates, like every other call here: the helper subtracts the pivot of `joint` itself; the line can run in any
+   * direction, so a leaning arm is one call) with radius `r0` at `from` and `r1` at `to`. `bulge` swells it near `at` (0..1 along the limb, default the middle) by `amount` (a fraction,
+   * 0.25 = a quarter wider) over `width` (default 0.3): a bicep, a calf, a knee. `flat` squashes it front to back (0.8 = an oval arm). `capFrom` / `capTo` close that end with a rounded
+   * dome (a shoulder or an elbow that must not show a gap or a flat disc when the limb bends). `rings` is how many cross sections the straight part has (default 5, 9 with a bulge),
+   * `n` the points per ring (default 10). Weld it across a joint with `bend` like a loft (heights are world y).
+   */
+  limb(name: string, joint: string, o: PartOptions & { from: Vec3; to: Vec3; r0: number; r1: number; bulge?: { at?: number; amount?: number; width?: number }; flat?: number; rings?: number; capFrom?: boolean; capTo?: boolean }): Part {
+    const n = o.n ?? 10, off = o.offset ?? 0.5, flat = o.flat ?? 1;
+    const d = vsub(o.to, o.from), len = Math.hypot(d[0], d[1], d[2]) || 1e-6, ax: Vec3 = [d[0] / len, d[1] / len, d[2] / len];
+    const [u, v] = tubeFrame(ax);
+    const K = Math.max(2, Math.round(o.rings ?? (o.bulge ? 9 : 5)));
+    const radius = (t: number): number => {
+      const base = o.r0 + (o.r1 - o.r0) * t, b = o.bulge;
+      if (!b) return base;
+      const w = b.width ?? 0.3, k = Math.max(0, 1 - ((t - (b.at ?? 0.5)) / w) ** 2);
+      return base * (1 + (b.amount ?? 0.2) * k * k);
+    };
+    const ring = (c: Vec3, r: number): Vec3[] => Array.from({ length: n }, (_, i) => {
+      const a = ((i + off) / n) * Math.PI * 2, s = Math.sin(a) * r, q = Math.cos(a) * r * flat;
+      return [c[0] + u[0] * s + v[0] * q, c[1] + u[1] * s + v[1] * q, c[2] + u[2] * s + v[2] * q] as Vec3;
+    });
+    const rings: Vec3[][] = [], centres: number[] = [];
+    const at = (c: Vec3, r: number) => { rings.push(ring(c, r)); centres.push(c[1]); };
+    if (o.capFrom) for (const phi of [82, 60, 30]) { const p = (phi * Math.PI) / 180; at([o.from[0] - ax[0] * o.r0 * Math.sin(p), o.from[1] - ax[1] * o.r0 * Math.sin(p), o.from[2] - ax[2] * o.r0 * Math.sin(p)], o.r0 * Math.cos(p)); }
+    for (let k = 0; k < K; k++) { const t = k / (K - 1); at([o.from[0] + d[0] * t, o.from[1] + d[1] * t, o.from[2] + d[2] * t], radius(t)); }
+    if (o.capTo) for (const phi of [30, 60, 82]) { const p = (phi * Math.PI) / 180; at([o.to[0] + ax[0] * o.r1 * Math.sin(p), o.to[1] + ax[1] * o.r1 * Math.sin(p), o.to[2] + ax[2] * o.r1 * Math.sin(p)], o.r1 * Math.cos(p)); }
+    const part = this.rings(name, joint, rings, o);
+    if (o.bend?.length) part.blend = [...(o.blend ?? []), ...o.bend.map((b) => ({ to: b.to, mirrorTo: b.mirrorTo, rings: [kOf(centres, b.from), kOf(centres, b.until)] as [number, number] }))].slice(0, 3);
+    return part;
+  }
+
+  /**
+   * LOOSE CLOTH hanging along a path: a sleeve, a trouser leg, a coat, as a thin double-sided shell (it has a real thickness, so it never vanishes when seen from inside, down a sleeve or
+   * through a torn hem). `path` is the centre line, top to hem, in WORLD REST-POSE coordinates (the helper subtracts the pivot of `joint`); `radius` is one number, one per path point, or
+   * `{ top, bottom }`. `folds: { count, depth }` makes vertical folds that deepen towards the hem. `hem: { ragged, seed }` tears the bottom edge: up to `ragged` cells shorter, a different
+   * length for every point, THE SAME EVERY RUN for the same `seed` (so a saved character reloads identically). `open: { width, angle }` leaves a slit down the tube (a torn shirt, an open coat):
+   * `width` radians (about 1 is a hand wide on a sleeve), `angle` where it is (0 = the front, positive towards +X, default 0). `layers: [{ color, inset }]` adds cloth underneath in its own
+   * colour (a dirty undershirt under a jacket): each is another part named `<name>_layer1`, `_layer2`... with the radius smaller by `inset`. `rows` is the cross sections per path segment
+   * (default 3), `n` the points round the tube (default 14), `thickness` the cloth thickness (default 0.025), `flat` front-to-back squash. One cloth hangs from ONE joint: for an arm make
+   * one for the upper arm and one for the forearm (they bunch at the elbow like a real sleeve).
+   */
+  cloth(name: string, joint: string, o: PartOptions & {
+    path: Vec3[]; radius: number | number[] | { top: number; bottom: number }; rows?: number; folds?: { count: number; depth: number; phase?: number };
+    hem?: { ragged: number; seed?: number }; open?: { width: number; angle?: number }; thickness?: number; flat?: number; layers?: { color: number; inset: number }[];
+  }): Part {
+    const P = o.path, segs = P.length - 1;
+    if (segs < 1) throw new Error('cloth: path needs at least two points');
+    const rows = Math.max(1, Math.round(o.rows ?? 3)), R = segs * rows + 1, flat = o.flat ?? 1, thick = o.thickness ?? 0.025;
+    const rAt = (pi: number): number => Array.isArray(o.radius) ? o.radius[Math.min(o.radius.length - 1, Math.round(pi))] : typeof o.radius === 'number' ? o.radius : o.radius.top + (o.radius.bottom - o.radius.top) * (pi / segs);
+    const rArr = Array.isArray(o.radius) ? o.radius : null;
+    const radiusAt = (f: number): number => {      // f in 0..segs
+      if (rArr) { const i = Math.min(rArr.length - 2, Math.floor(f)), t = f - i; return rArr.length === 1 ? rArr[0] : rArr[i] + (rArr[i + 1] - rArr[i]) * t; }
+      return rAt(f);
+    };
+    const centre: Vec3[] = [], tangent: Vec3[] = [], rad: number[] = [];
+    for (let k = 0; k < R; k++) {
+      const f = (k / (R - 1)) * segs, i = Math.min(segs - 1, Math.floor(f)), t = f - i;
+      centre.push([P[i][0] + (P[i + 1][0] - P[i][0]) * t, P[i][1] + (P[i + 1][1] - P[i][1]) * t, P[i][2] + (P[i + 1][2] - P[i][2]) * t]);
+      rad.push(radiusAt(f));
+    }
+    for (let k = 0; k < R; k++) { const a = centre[Math.max(0, k - 1)], b = centre[Math.min(R - 1, k + 1)]; tangent.push(vnorm(vsub(b, a))); }
+    const n = Math.max(6, o.n ?? 14), open = o.open;
+    const m = open ? Math.max(3, Math.round((n * (Math.PI * 2 - open.width)) / (Math.PI * 2)) + 1) : n;
+    const th0 = open ? (open.angle ?? 0) + open.width / 2 : (o.offset ?? 0.5) / n * Math.PI * 2, span = open ? Math.PI * 2 - open.width : Math.PI * 2;
+    const fold = o.folds, total = tangent.length;
+    const rnd = rngSeed(o.hem?.seed ?? 1);
+    const jag = Array.from({ length: m }, () => rnd());
+    const spacing = vlen(vsub(centre[R - 1], centre[R - 2]));
+    const outer: Vec3[][] = [], inner: Vec3[][] = [];
+    for (let k = 0; k < R; k++) {
+      const [u, v] = tubeFrame(tangent[k]), t = k / (R - 1), row: Vec3[] = [], row2: Vec3[] = [];
+      for (let j = 0; j < m; j++) {
+        const th = th0 + (open ? (j / (m - 1)) * span : (j / m) * span);
+        const f = fold ? fold.depth * (0.3 + 0.7 * t) * Math.sin(fold.count * th + (fold.phase ?? 0) + 1.3 * t) : 0;
+        const r = rad[k] + f, s = Math.sin(th), q = Math.cos(th) * flat;
+        const dir: Vec3 = [u[0] * s + v[0] * q, u[1] * s + v[1] * q, u[2] * s + v[2] * q];
+        let p: Vec3 = [centre[k][0] + dir[0] * r, centre[k][1] + dir[1] * r, centre[k][2] + dir[2] * r];
+        let pi: Vec3 = [centre[k][0] + dir[0] * (r - thick), centre[k][1] + dir[1] * (r - thick), centre[k][2] + dir[2] * (r - thick)];
+        if (o.hem && o.hem.ragged > 0 && k >= R - 2) {                // torn hem: pull the last rows up by a different amount per point (identical every run for one seed)
+          const amt = Math.min(o.hem.ragged * jag[j], spacing * 2.5) * (k === R - 1 ? 1 : 0.35), tg = tangent[k];
+          p = [p[0] - tg[0] * amt, p[1] - tg[1] * amt, p[2] - tg[2] * amt]; pi = [pi[0] - tg[0] * amt, pi[1] - tg[1] * amt, pi[2] - tg[2] * amt];
+        }
+        row.push(p); row2.push(pi);
+      }
+      outer.push(row); inner.push(row2);
+    }
+    void total;
+    const verts: Vec3[] = [], faces: number[][] = [], idx = (g: number, k: number, j: number) => g * R * m + k * m + j;
+    for (const g of [outer, inner]) for (let k = 0; k < R; k++) for (let j = 0; j < m; j++) verts.push(g[k][j]);
+    const quad = (a: number, b: number, c: number, d: number, expect: Vec3) => {
+      const A = verts[a], B = verts[b], D = verts[d], nrm = vcross(vsub(B, A), vsub(D, A));
+      faces.push(vdot(nrm, expect) >= 0 ? [a, b, c, d] : [d, c, b, a]);
+    };
+    const cols = open ? m - 1 : m;
+    for (let k = 0; k < R - 1; k++) for (let j = 0; j < cols; j++) {
+      const j2 = (j + 1) % m, mid = vlerp(centre[k], centre[k + 1], 0.5);
+      const oa = idx(0, k, j), ob = idx(0, k, j2), oc = idx(0, k + 1, j2), od = idx(0, k + 1, j);
+      const cq = vscale(vadd(vadd(verts[oa], verts[ob]), vadd(verts[oc], verts[od])), 0.25), out = vsub(cq, mid);
+      quad(oa, ob, oc, od, out);
+      quad(idx(1, k, j), idx(1, k, j2), idx(1, k + 1, j2), idx(1, k + 1, j), vscale(out, -1));
+    }
+    for (let j = 0; j < cols; j++) {                                   // the cut edges at the top and the hem have thickness
+      const j2 = (j + 1) % m;
+      quad(idx(0, 0, j), idx(0, 0, j2), idx(1, 0, j2), idx(1, 0, j), vsub(verts[idx(0, 0, j)], verts[idx(0, 1, j)]));
+      quad(idx(0, R - 1, j), idx(0, R - 1, j2), idx(1, R - 1, j2), idx(1, R - 1, j), vsub(verts[idx(0, R - 1, j)], verts[idx(0, R - 2, j)]));
+    }
+    if (open) for (const j of [0, m - 1]) for (let k = 0; k < R - 1; k++) {
+      const nb = j === 0 ? 1 : m - 2;
+      quad(idx(0, k, j), idx(0, k + 1, j), idx(1, k + 1, j), idx(1, k, j), vsub(verts[idx(0, k, j)], verts[idx(0, k, nb)]));
+    }
+    const part = this.mesh(name, joint, verts, faces, o);
+    o.layers?.forEach((l, i) => {
+      const r2 = Array.isArray(o.radius) ? o.radius.map((x) => x - l.inset * (i + 1)) : typeof o.radius === 'number' ? o.radius - l.inset * (i + 1) : { top: o.radius.top - l.inset * (i + 1), bottom: o.radius.bottom - l.inset * (i + 1) };
+      this.cloth(`${name}_layer${i + 1}`, joint, { ...o, color: l.color, radius: r2, layers: undefined, thickness: thick, folds: o.folds ? { ...o.folds, depth: o.folds.depth * 0.6 } : undefined });
+    });
+    return part;
   }
 
   /** Free vertices and faces (world coordinates, counter-clockwise from outside; quads and polygons are fanned). `colors` = one 0xRRGGBB per vertex. */
@@ -748,3 +878,21 @@ export class LowPoly {
     return part;
   }
 }
+
+// ---- small vector helpers for limb / cloth
+const vsub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vadd = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vscale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const vdot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vcross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const vlen = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
+const vnorm = (a: Vec3): Vec3 => { const l = vlen(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const vlerp = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+/** Side (u, towards +X for a hanging tube) and front (v, towards +Z) axes of a tube running along `ax`: ring point angle a = centre + u sin a + v cos a, like `ringPoints`. */
+function tubeFrame(ax: Vec3): [Vec3, Vec3] {
+  let v = vsub([0, 0, 1], vscale(ax, ax[2]));
+  if (vlen(v) < 0.2) v = vsub([0, 1, 0], vscale(ax, ax[1]));
+  v = vnorm(v);
+  return [vnorm(vcross(v, ax)), v];
+}
+const rngSeed = rng;

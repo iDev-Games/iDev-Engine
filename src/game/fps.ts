@@ -7,7 +7,7 @@ export interface FpsOptions {
 
 /**
  * First-person controller: WASD / arrows to walk, Shift to run, Space to jump, C (hold) to crouch, mouse to look (click the canvas to
- * capture the mouse; Esc releases it), Q / E or the arrow keys also turn, which keeps it usable without a mouse. Walks on flat ground
+ * capture the mouse; Esc releases it), the arrow keys also turn (Q / E too with `qeTurn = true`), which keeps it usable without a mouse. Walks on flat ground
  * or on whatever `ground` returns, and slides around obstacles given by `collide` (return the corrected position).
  *
  * Jumping and crouching are vertical only: the eye rises with a ballistic jump (`jumpSpeed`, `gravity`) and drops to `crouchEyeHeight`
@@ -18,6 +18,20 @@ export class FpsController {
   z = 0;
   yaw = 0;
   pitch = 0;
+  /** Q and E turn the view (default false: E opens doors and picks things up, and must not also turn you; the arrow keys always turn). */
+  qeTurn = false;
+  /**
+   * Lean round corners: while `canLean` is true Q leans left and E leans right (the eye moves sideways by `leanDistance` cells, kept out of walls by `collide`, and the view rolls by `leanRoll`
+   * radians). Default false, because E usually means "use": a game turns it on while aiming (`fps.canLean = vm.aiming`). `lean` is the smoothed amount, -1..1.
+   */
+  canLean = false;
+  lean = 0;
+  leanDistance = 0.9;
+  leanRoll = 0.16;
+  /** Where the eye is on the ground plane (the leaned position; equals x, z when not leaning). */
+  eyeX = 0; eyeZ = 0;
+  /** Vertical field of view in degrees (default 72). A game zooms it when aiming: `fps.fov = 72 - 20 * viewmodel.aimT`. */
+  fov = 72;
   eyeHeight = 3.4;      // cells (0.5 m): a 1.7 m person
   /** Eye height while crouching (cells). */
   crouchEyeHeight = 2.0;
@@ -82,7 +96,8 @@ export class FpsController {
     canvas.addEventListener('click', () => {
       if (this.active && document.pointerLockElement !== canvas) void canvas.requestPointerLock?.();
     }, sig);
-    canvas.addEventListener('pointerdown', (e) => {
+    // `mousedown`, not `pointerdown`: a left click while the right button is held (aiming down the sights) sends no pointerdown, only a pointermove
+    canvas.addEventListener('mousedown', (e) => {
       if (this.active && e.button === 0 && document.pointerLockElement === canvas) this.clicks.forEach((f) => f());
     }, sig);
     let settle = 0;                                    // the first mouse events after a lock are untrusted
@@ -133,8 +148,9 @@ export class FpsController {
     const k = this.keys;
     const inp = this.input;
     if (inp) { const l = inp.lookDelta(dt); this.yaw -= l.x; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - l.y)); }
-    if (k.has('arrowleft') || k.has('q')) this.yaw += 1.8 * dt;
-    if (k.has('arrowright') || k.has('e')) this.yaw -= 1.8 * dt;
+    if (k.has('arrowleft') || (this.qeTurn && k.has('q'))) this.yaw += 1.8 * dt;
+    if (k.has('arrowright') || (this.qeTurn && k.has('e'))) this.yaw -= 1.8 * dt;
+    this.lean += (((this.canLean ? (k.has('e') ? 1 : 0) - (k.has('q') ? 1 : 0) : 0) - this.lean)) * Math.min(1, dt * 10);
     if (k.has('pageup')) this.pitch = Math.min(1.45, this.pitch + 1.2 * dt);
     if (k.has('pagedown')) this.pitch = Math.max(-1.45, this.pitch - 1.2 * dt);
     // crouch: hold C; the eye eases down / up
@@ -162,8 +178,9 @@ export class FpsController {
       const yc = this.eyeY + (moving && ch.grounded ? Math.sin(this.bob) * 0.1 : 0);
       const cpc = Math.cos(this.pitch);
       const dirc: [number, number, number] = [Math.sin(this.yaw) * cpc, Math.sin(this.pitch), Math.cos(this.yaw) * cpc];
-      const eyec: [number, number, number] = [this.x, yc, this.z];
-      this.camera.override = { eye: eyec, target: [eyec[0] + dirc[0] * 10, eyec[1] + dirc[1] * 10, eyec[2] + dirc[2] * 10], fov: (72 * Math.PI) / 180, near: 0.25 };
+      const [lx, lz] = this.leaned();
+      const eyec: [number, number, number] = [lx, yc, lz];
+      this.camera.override = { eye: eyec, target: [eyec[0] + dirc[0] * 10, eyec[1] + dirc[1] * 10, eyec[2] + dirc[2] * 10], fov: (this.fov * Math.PI) / 180, near: 0.25, roll: this.lean * this.leanRoll };
       return;
     }
     if (moving) {
@@ -192,13 +209,23 @@ export class FpsController {
     const y = this.eyeY + (moving && this.grounded ? Math.sin(this.bob) * 0.1 : 0);
     const cp = Math.cos(this.pitch);
     const dir: [number, number, number] = [Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp];
-    const eye: [number, number, number] = [this.x, y, this.z];
-    this.camera.override = { eye, target: [eye[0] + dir[0] * 10, eye[1] + dir[1] * 10, eye[2] + dir[2] * 10], fov: (72 * Math.PI) / 180, near: 0.25 };
+    const [lx, lz] = this.leaned();
+    const eye: [number, number, number] = [lx, y, lz];
+    this.camera.override = { eye, target: [eye[0] + dir[0] * 10, eye[1] + dir[1] * 10, eye[2] + dir[2] * 10], fov: (this.fov * Math.PI) / 180, near: 0.25, roll: this.lean * this.leanRoll };
+  }
+
+  /** The eye's ground position with the lean applied (and kept out of walls); also stored in `eyeX` / `eyeZ`. */
+  private leaned(): [number, number] {
+    let p: [number, number] = [this.x, this.z];
+    if (Math.abs(this.lean) > 1e-3) { const r = this.right; p = this.collide(this.x + r[0] * this.lean * this.leanDistance, this.z + r[1] * this.lean * this.leanDistance); }
+    this.eyeX = p[0]; this.eyeZ = p[1];
+    return p;
   }
 
   /** World-space ray of the crosshair. */
   ray(): { origin: [number, number, number]; dir: [number, number, number] } {
     const cp = Math.cos(this.pitch);
-    return { origin: [this.x, this.eyeY, this.z], dir: [Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp] };
+    const lean = Math.abs(this.lean) > 1e-3;
+    return { origin: [lean ? this.eyeX : this.x, this.eyeY, lean ? this.eyeZ : this.z], dir: [Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp] };
   }
 }

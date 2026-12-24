@@ -249,6 +249,24 @@ export class Sfx {
   }
 
   /** Cannon shot: short thud with a noise crack. */
+  /** A rifle shot: a sharp crack, a short thump and a fading tail. `at` places it in 3D. */
+  gunshot(at?: V3) {
+    const c = this.ensure();
+    if (!c || !this.master || !this.noise) return;
+    const dst = this.dest(at), t = c.currentTime;
+    const crack = c.createBufferSource(); crack.buffer = this.noise;
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
+    const cg = c.createGain(); cg.gain.setValueAtTime(0.9, t); cg.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    crack.connect(hp).connect(cg).connect(dst); crack.start(t); crack.stop(t + 0.1);
+    const o = c.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(50, t + 0.12);
+    const og = c.createGain(); og.gain.setValueAtTime(0.7, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    o.connect(og).connect(dst); o.start(t); o.stop(t + 0.18);
+    const tail = c.createBufferSource(); tail.buffer = this.noise;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700;
+    const tg = c.createGain(); tg.gain.setValueAtTime(0.0001, t); tg.gain.linearRampToValueAtTime(0.25, t + 0.02); tg.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+    tail.connect(lp).connect(tg).connect(dst); tail.start(t); tail.stop(t + 0.6);
+  }
+
   cannon(at?: V3) {
     const c = this.ensure();
     if (!c || !this.master || !this.noise) return;

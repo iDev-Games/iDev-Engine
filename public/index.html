@@ -177,6 +177,20 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
 
 <section>
   <div class="wrap">
+    <h2>New in 0.7.1</h2>
+    <p class="sub">A first-person combat kit, characters you can pose and dress, and a modeller that works from a reference picture.</p>
+    <img src="img/combat.jpg" alt="A first-person view in the generated world with a bolt-action rifle held low at the waist" loading="lazy" style="width:100%;height:auto;border-radius:10px;margin:0 0 18px" />
+    <ul class="tick">
+      <li><b>Shoot things.</b> <code>WorldQuery</code> is one ray against terrain, walls, trees and people; <code>Viewmodel</code> holds a weapon with bob, sway, recoil, aiming and leaning in its own pass so it never clips a wall; <code>Decals</code> leave bullet holes and blood; a villager you hit falls as a <code>RigRagdoll</code>. Press <b>G</b> in the <a href="examples/world.html">world demo</a>.</li>
+      <li><b>Characters you can pose and dress.</b> Crossfades and masked layers (<code>RigAnimator</code>), arm and leg IK (<code>solveTwoBone</code>), clothes recoloured at runtime, and sockets for hands, backs, guns and vehicles.</li>
+      <li><b>A modeller that learns from a picture.</b> Tapered limbs, loose double-sided cloth with a seeded torn hem, bevels, a part-labelled contact sheet, and the Marksman rifle traced from a reference sheet with the method written down so an assistant can repeat it.</li>
+      <li><b>More lights, and games you can play from outside.</b> Up to 32 point and spot lights; the screenshot tool can press keys and move the mouse; runs can be made repeatable; the docs are checked against the code.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
     <h2>New in 0.7</h2>
     <p class="sub">An endless world you can walk around in, people made from a seed, and the sound of the place.</p>
     <ul class="tick">
@@ -290,12 +304,12 @@ dummy.shove(1, [0.4, 0.1, 1], 150);</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.7 preview</h2>
+      <h2>Status: v0.7.1 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
-        <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), color grading and motion blur, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), and music or sound files.</li>
+        <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), color grading and motion blur, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), terrain texture splatting (the ground is coloured by slope and height with one detail map), and 2D or sprites.</li>
         <li>Player-versus-rubble collision (<code>PlayerCollider</code>) is a single-player helper: it maps the solids around one player and is not meant for crowds.</li>
-        <li>Crowd ragdolls run on the GPU by the thousand but are passive: they fall and lie down, collide with the ground only, and do not get up. The balancing ragdoll is a CPU solver for one hero character.</li>
+        <li>Crowd ragdolls run on the GPU by the thousand but are passive: they fall and lie down, collide with the ground only, and do not get up. A single person can also fall as a CPU ragdoll (<code>RigRagdoll</code>); the balancing ragdoll is a CPU solver for one hero character.</li>
         <li>The API is not stable yet and will change before 1.0 (the main entry point is the supported surface; <code>idev-engine/advanced</code> has no promise).</li>
         <li>Numbers above come from one GPU (an NVIDIA RTX 4070), not a hardware survey. Run <code>npm run gpu-report</code> and send us the JSON to help.</li>
       </ul>

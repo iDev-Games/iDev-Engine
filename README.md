@@ -4,7 +4,7 @@
 
 > **The WebGPU game engine for worlds that break, flow and move.** Physics that runs on the GPU: castles collapse, water floods, sand piles up, a hundred thousand soldiers march and thousands of ragdolls tumble, while you reshape the terrain under them. A full 3D engine around it, **no asset files**, and documentation written for the AI coding assistants that will use it. `npm i idev-engine`
 
-> **Status: v0.7 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
+> **Status: v0.7.1 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
 
 <p align="center">
 <a href="https://idev-games.github.io/iDev-Engine/app.html?demo=battle"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/castle-readme.gif" width="49%" alt="A castle collapsing under a blast, rubble and soldiers thrown into ragdolls" /></a>
@@ -26,6 +26,14 @@
 </table>
 
 All demos: https://idev-games.github.io/iDev-Engine/examples.html (needs a WebGPU browser: Chrome, Edge, Safari 26 or Firefox).
+
+## New in 0.7.1
+
+- **A first-person combat kit.** `WorldQuery` is one ray against terrain, walls, trees, bodies and people (line of sight, bullets, "what is in front of me"); `Viewmodel` holds a weapon in your hands with bob, look sway, recoil, aiming, a sprint pose and leaning (drawn in its own pass, so it never clips into a wall); `Decals` puts bullet holes, scorch marks, blood and mud on what was hit; `RigRagdoll` turns a person into 11 physics bodies when they are shot; `engine.audio.gunshot()`. Press **G** in the world demo to try all of it together.
+- **Characters you can pose and dress.** `RigAnimator` (crossfades and masked layers: aim over a walk), `solveTwoBone` (arm and leg IK to a world point), `recolor` / `dressPerson` (change clothes at runtime, no rebuild), `socket` and `useSockets` (hands, back, hips, and named points on guns and vehicles).
+- **A better modeller.** `LowPoly.limb` (a tapered limb with a bulge and rounded caps), `LowPoly.cloth` (loose double-sided cloth with folds, a seeded ragged hem, a slit and layers in their own colours), `box({ bevel })`; `inspect --parts` labels every part on the contact sheet; and a worked example traced from a reference sheet, `lowPolyMarksman()`, with the method written down.
+- **More lights.** Up to 32 point and spot lights (`scene.maxLights`, default 16); the nearest to the camera win.
+- **Playing the game from outside.** `idev shot --script` sends real key and mouse input and takes screenshots in between; `engine.step` and `engine.seed` make a run repeatable; `npm run docs:check` fails when the docs name something that is not in the code.
 
 ## New in 0.7
 
@@ -246,7 +254,7 @@ More: [`examples/`](examples) (`crowd.ts`, `ragdoll.ts` use only the public API)
 | **Post-processing** | PBR tone mapping, bloom, SSAO, FXAA, plus optional depth of field and temporal anti-aliasing (`renderer.dof`, `renderer.taa`) |
 | **Navigation** | `FlowField`: pathfinding around walls, cliffs and buildings; a crowd of 100,000 follows it on the GPU at no per-soldier cost (`crowd.setFlowField(nav)`) |
 | **Game kit** | `engine.input` (keyboard, mouse, gamepad and on-screen touch behind named actions), `engine.clock` (timers, tweens), `engine.scenes`, `saveGame` / `loadGame`, sound files and music |
-| **UI, text and sound** | `engine.ui` (HUD text, bars, buttons, menus, labels that follow world points, floating numbers) and `engine.audio` (procedural explosions, impacts, splashes, vehicle engine: no audio files) |
+| **UI, text and sound** | `engine.ui` (HUD text, bars, buttons, menus, labels that follow world points, floating numbers) and `engine.audio` (procedural explosions, impacts, splashes, vehicle engine; your own sound files and music load with `audio.load` / `playMusic`) |
 | **Effects** | `engine.effects.explosion / smoke / sparks / dust / splash / fire`: lit, fogged sprites on the same GPU frame |
 | **Terrain** | `engine.addTerrain()` / `Terrain`: procedural or heightmap hills, colored by slope and height, editable (`raise`, `flatten`), queryable (`heightAt`, `normalAt`); crowds, GPU ragdolls, voxel solids, debris, grains and rigid chunks collide with it; walled-box water and vehicles still use a flat floor |
 | **Rendering** | PBR, sun shadows, SSAO, aerial fog, procedural terrain and masonry, skinned soft meshes that tear; **your own meshes** (`Mesh`, `InstancedMesh`, `Group`, `Material` with texture / normal maps / transparency, point lights, a movable sun, `Raycaster` picking) and **glTF import with skinning, morph targets and animation** (`loadGLTF`, `AnimationMixer`) in the same world |
@@ -279,8 +287,9 @@ subsystem, with the measurements and the mistakes already made.
 - KTX2 / Basis compressed textures (meshopt-compressed files from `gltfpack -cc` load fine; Draco needs your own decoder: `loadGLTF(..., { draco })`).
 - Exact convex-hull colliders (any mesh can already be approximated with boxes: `physics.addMesh(mesh, { shape: 'mesh' })`).
 - Color grading and motion blur (bloom, FXAA, SSAO, depth of field, TAA and tone mapping exist); mesh level of detail.
+- True terrain texture splatting: the ground is coloured by slope and height with one tiling detail map (painting colours works, blending real surface textures does not yet). 2D and sprites are out of scope.
 - A stable API: it is a preview until 1.0 (the main entry point is the supported surface; `idev-engine/advanced` has no promise).
-- Crowd ragdolls (GPU, thousands at once) are **passive**: they fall and lie down but do not balance or get up. The **active** balancing ragdoll is a CPU solver for one hero character.
+- Crowd ragdolls (GPU, thousands at once) are **passive**: they fall and lie down but do not balance or get up. The **active** balancing ragdoll is a CPU solver for one hero character. Individual people can fall as CPU ragdolls (`RigRagdoll`, 11 bodies in the rigid-body world).
 - Performance numbers come from **one GPU, an NVIDIA GeForce RTX 4070** (headless, +-10% run to run). **Help us test other hardware:** run `npm run gpu-report` (about a minute, needs Chrome or Edge) and paste the JSON into an issue; it records your GPU, the browser and four repeatable scenes. URL tuning knobs (`?ts=`, `?sub=`...) work only on the demo pages, never in the library.
 
 **Browsers:** any browser or shell with WebGPU (Chrome, Edge, Safari 26, Firefox, Electron). Firefox compiles shaders with a different compiler (Naga); every engine shader is checked against it (`node tools/naga-check.mjs`) but day-to-day testing is in Chrome and Edge, so please report Firefox problems as issues.

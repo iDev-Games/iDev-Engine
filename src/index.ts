@@ -38,14 +38,22 @@ export { Geometry, boxGeometry, planeGeometry, sphereGeometry, cylinderGeometry,
 export { Material, Texture, type MaterialOptions } from './render/material';
 export { proceduralMaterial, type SurfaceKind, type SurfaceOptions } from './render/proceduralMaterials';
 export { Object3D, Group, Mesh, InstancedMesh, PointLight, SpotLight, Scene, Skeleton } from './render/sceneMesh';
-export { meshesFromModel, type ModelMeshes, type ModelMeshesOptions } from './render/modelMeshes';
+export { meshesFromModel, meshesByKind, type ModelMeshes, type ModelMeshesOptions } from './render/modelMeshes';
 export { AnimationClip, AnimationMixer, AnimationAction, type AnimationTrack } from './render/animation';
 export { loadGLTF, type GltfOptions, type GltfResult } from './render/gltf';
 export { Raycaster, type RayHit } from './render/raycaster';
+export { WorldQuery, type WorldHit, type RaySource } from './world/query';
+export { Batch, type Box } from './world/buildings';
+export { blendPoses, eulerQuat, RigAnimator, solveTwoBone, type AnimLayer } from './render/rigAnim';
+export { recolor, dressPerson, socket, modelSockets, useSockets, PERSON_SOCKETS, type SocketTable } from './render/rigTools';
+export { RigRagdoll, PERSON_BONES, type RigBone, type RigRagdollOptions } from './render/rigRagdoll';
 export { meshCollider, type MeshColliderOptions, type MeshColliderResult } from './physics/meshCollider';
 export { CharacterController, type CharacterOptions } from './physics/character';
 export { Vehicle, type VehicleOptions } from './physics/vehicle';
 export { DayNight, type DayNightOptions, type SkyTarget } from './world/daynight';
+export { lowPolyRifle, RIFLE_JOINTS } from './modeling/lowpolyRifle';
+export { lowPolyInfectedArm, ARM_JOINTS } from './modeling/lowpolyArm';
+export { lowPolyMarksman, MARKSMAN_JOINTS, MARKSMAN_VIEW } from './modeling/lowpolyMarksman';
 export { lowPolyMannequin } from './modeling/lowpolyMannequin';
 export { lowPolyFigure, type LowPolyFigureOptions } from './modeling/lowpolyFigure';
 export { lowPolyPerson, personLook, scaleModel, type PersonOptions } from './modeling/person';
@@ -92,6 +100,8 @@ export { Ragdoll } from './demos/ragdoll';
 
 // ---- first person -----------------------------------------------------------------------------------
 export { FpsController } from './game/fps';
+export { Viewmodel, type ViewState } from './game/viewmodel';
+export { Decals, decalPixels, type DecalKind, type DecalOptions } from './render/surfaceDecals';
 
 // ================================================================================================
 //  EXPERIMENTAL (exported for convenience, still changing)

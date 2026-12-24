@@ -49,6 +49,9 @@ export class Inspector {
     return r;
   }
 
+  private whole!: ModelDef;
+  /** The untinted model while `tint` is on. */
+  private plain: ModelDef | null = null;
   /** Build (or rebuild) the subject. `hide` / `only` match part names OR joint names. */
   private last: { unit: string; clip?: string; phase?: number; hide?: string[]; only?: string[]; lod?: boolean } = { unit: 'legionary' };
   async setup(o: { unit: string; clip?: string; phase?: number; hide?: string[]; only?: string[]; lod?: boolean; def?: ModelDef }) {
@@ -67,6 +70,7 @@ export class Inspector {
         }),
       };
     }
+    this.whole = whole;
     this.def = def;
     this.built = buildModel(def);
     this.frameBuilt = hide.length || only.length ? buildModel(whole) : this.built;   // cameras frame the whole unit even when parts are isolated
@@ -206,6 +210,24 @@ export class Inspector {
   /** 0 = normal world, 1 = studio, 2 = key (flat backdrop, for silhouettes). */
   studio(mode: 0 | 1 | 2, color?: [number, number, number]) {
     this.fluid.studio = { mode, color: color ?? (mode === 2 ? [0.5, 0.5, 0.5] : [0.22, 0.23, 0.25]) };
+  }
+
+  /**
+   * The labelled part sheet: give every part its own flat colour (no pattern, no painted vertices; a mirrored pair shares one) and return the legend `[{ name, joint, color, mirrored }]`
+   * so the sheet can say which colour is which part. `tint(false)` restores the model. Keeps hide / only / clip / phase.
+   */
+  async tint(on = true): Promise<{ name: string; joint: string; color: string; mirrored: boolean }[]> {
+    if (!on) { if (this.plain) { const src = this.plain; this.plain = null; await this.setup({ ...this.last, def: src }); } return []; }
+    const src = this.plain ?? this.whole;
+    this.plain = src;
+    const hex = (h: number, s: number, l: number) => {
+      const a = s * Math.min(l, 1 - l), f = (n: number) => { const k = (n + h * 12) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+      return (f(0) << 16) | (f(8) << 8) | f(4);
+    };
+    const parts = src.parts.map((p, i) => ({ ...p, pattern: undefined, colors: undefined, color: hex((i * 0.381966) % 1, i % 2 ? 0.8 : 0.55, 0.38 + (i % 3) * 0.1) }));
+    await this.setup({ ...this.last, def: { ...src, parts } });
+    const shown = new Set(this.def.parts.map((p) => p.name));
+    return parts.filter((p) => shown.has(p.name)).map((p) => ({ name: p.name, joint: p.joint, color: '#' + p.color.toString(16).padStart(6, '0'), mirrored: p.mirrorTo !== undefined }));
   }
 
   parts(): { name: string; joint: string; shape: string; size: number[]; color: string }[] {

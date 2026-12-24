@@ -12,7 +12,7 @@ export class OrbitCamera {
   target: Vec3 = [64, 14, 64];
   fov = (50 * Math.PI) / 180;
   /** When set (vehicle chase / cockpit cameras) the orbit parameters are ignored; dragging then turns the head. */
-  override: { eye: Vec3; target: Vec3; fov?: number; near?: number } | null = null;
+  override: { eye: Vec3; target: Vec3; fov?: number; near?: number; /** Roll about the view direction in radians (positive tilts the head to the right: leaning round a corner). */ roll?: number } | null = null;
   /** false while something else (the first-person controller) owns the mouse. */
   inputEnabled = true;
   /** Near plane of the orbit camera (the model inspector uses a tiny one for close-ups) and the closest the wheel zooms. */
@@ -94,7 +94,12 @@ export class OrbitCamera {
   matrices(aspect: number) {
     const o = this.override;
     if (o) {
-      const { view, right, up, forward } = lookAt(o.eye, o.target, [0, 1, 0]);
+      let upv: Vec3 = [0, 1, 0];
+      if (o.roll) {                                                  // tilt the up vector towards the camera's right
+        const f: Vec3 = [o.target[0] - o.eye[0], o.target[1] - o.eye[1], o.target[2] - o.eye[2]], r: Vec3 = [-f[2], 0, f[0]], rl = Math.hypot(r[0], r[2]) || 1, c = Math.cos(o.roll), s = Math.sin(o.roll);
+        upv = [r[0] / rl * s, c, r[2] / rl * s];
+      }
+      const { view, right, up, forward } = lookAt(o.eye, o.target, upv);
       const proj = perspective(o.fov ?? this.fov, aspect, o.near ?? 0.3, 4000);
       return { viewProj: mul(proj, view), right, up, forward, eye: o.eye };
     }

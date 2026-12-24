@@ -82,6 +82,8 @@ export class FluidRenderer {
     prepare(viewProj: ArrayLike<number>, eye: [number, number, number]): void;
     draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
     drawTransparent(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
+    hasOverlay(): boolean;
+    drawOverlay(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
     drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer): void;
     renderLightShadows(encoder: GPUCommandEncoder): void;
   } | null = null;
@@ -553,6 +555,19 @@ export class FluidRenderer {
       this.meshPass?.draw(pass, this.camBuf, this.shadows);
       for (const sm of this.softMeshes) sm.drawGlass(pass, this.camBuf);
       this.meshPass?.drawTransparent(pass, this.camBuf, this.shadows);
+      pass.end();
+    }
+    // 1c. The overlay (first-person weapon): same camera, depth buffer cleared, so it never clips into the world.
+    if (this.meshPass?.hasOverlay()) {
+      const pass = encoder.beginRenderPass({
+        label: 'overlay',
+        colorAttachments: [
+          { view: t.sceneColor.createView(), loadOp: 'load', storeOp: 'store' },
+          { view: t.sceneDepth.createView(), loadOp: 'load', storeOp: 'store' },
+        ],
+        depthStencilAttachment: { view: t.zbuf.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+      });
+      this.meshPass.drawOverlay(pass, this.camBuf, this.shadows);
       pass.end();
     }
 

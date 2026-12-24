@@ -437,7 +437,9 @@ export class PhysicsWorld {
   update(dt: number) {
     this.acc += Math.min(dt, 0.1);
     let n = 0;
-    while (this.acc >= this.fixedDt && n < 4) { this.step(this.fixedDt); this.acc -= this.fixedDt; n++; }
+    // take the time first: a step can re-enter update (a contact callback that steps the engine), which must not leave the accumulator negative
+    while (this.acc >= this.fixedDt && n < 4) { this.acc -= this.fixedDt; this.step(this.fixedDt); n++; }
+    if (this.acc < 0) this.acc = 0;
     if (this.acc > this.fixedDt * 4) this.acc = 0;
   }
 

@@ -7,6 +7,7 @@
  *        [--ref reference.png [--refcrop x0,y0,x1,y1] [--refview q1]]   silhouette + width-profile comparison (crop = fractions of the image, to pick one figure of a turnaround)
  *        [--refs "view@x0,y0,x1,y1;view@..."]   several views of one reference sheet at once, plus a photo | render | blend picture per view (tools/refcompare.mjs)
  *        [--strip 8 [--clip walk]]   FILM STRIP: instead of several views, one view per row (the first --views entry, default right) at N evenly spaced phases of the clip
+ *        [--parts]   LABELLED PART SHEET: every part gets its own flat colour and the sheet gets a legend (swatch + part name, joint); the legend is also in the JSON (`out.legend`)
  *        [--cols 4] [--tile 420] [--out sheet.png] [--size 640x640]
  *
  * Outputs: the contact sheet (--out), `<out>.proportions.json` and, with --ref, `<out>.ref.png`. Prints one JSON object.
@@ -33,6 +34,8 @@ export async function runInspect({ opts, evalJs, send, sleep, out }) {
   const shoot = async () => (await send('Page.captureScreenshot', { format: 'png' })).data;
   if (!opts.fast) await sleep(1500);       // `fast` (live session): the caller already waited for rendered frames
   const tiles = [];
+  let legend = [];
+  if (opts.parts) { legend = await evalJs('__engine.inspect().tint(true)'); if (legend && legend.__error) { out.error = legend.__error; return; } out.legend = legend; await sleep(800); }
   const strip = Number(opts.strip || 0), clip = String(opts.clip || 'idle');
   // a film strip: the same view at N phases of the clip (a frozen pose each); otherwise one tile per view at the requested phase
   const jobs = strip > 0 ? (opts.views ? views : ['right']).flatMap((v) => Array.from({ length: strip }, (_, k) => ({ v, phase: k / strip }))) : views.map((v) => ({ v, phase: undefined }));
@@ -60,7 +63,7 @@ export async function runInspect({ opts, evalJs, send, sleep, out }) {
   const sheet = await evalJs(`(async()=>{
     const labels=${JSON.stringify(tiles.map((t) => t.label))}, cols=${cols}, T=${tile}, rows=Math.ceil(labels.length/cols), top=34;
     const im0=await new Promise(r=>{const x=new Image(); x.onload=()=>r(x); x.src=window.__imgs[0];}); const TH=Math.round(T*im0.height/im0.width);
-    const c=document.createElement('canvas'); c.width=cols*T; c.height=rows*TH+top; const g=c.getContext('2d');
+    const c=document.createElement('canvas'); const LG=${JSON.stringify(legend)}, rowH=18, perCol=Math.max(1,Math.floor((rows*TH-6)/rowH)), lcols=LG.length?Math.ceil(LG.length/perCol):0, LW=lcols*(210); c.width=cols*T+LW; c.height=Math.max(rows*TH, LG.length?Math.min(LG.length,perCol)*rowH+8:0)+top; const g=c.getContext('2d');
     g.fillStyle='#14161a'; g.fillRect(0,0,c.width,c.height);
     g.font='bold 18px system-ui'; g.fillStyle='#fff'; g.fillText(${JSON.stringify(title)}, 10, 23);
     for(let i=0;i<labels.length;i++){
@@ -71,6 +74,8 @@ export async function runInspect({ opts, evalJs, send, sleep, out }) {
       g.font='bold 15px system-ui'; g.fillStyle='rgba(0,0,0,.6)'; g.fillRect(x+4,y+4,g.measureText(labels[i]).width+12,22);
       g.fillStyle='#ffd66b'; g.fillText(labels[i], x+10, y+20);
     }
+    g.font='13px system-ui';
+    LG.forEach((p,i)=>{const lx=cols*T+Math.floor(i/perCol)*210+10, ly=top+6+(i%perCol)*rowH; g.fillStyle=p.color; g.fillRect(lx,ly+2,14,12); g.strokeStyle='#000'; g.strokeRect(lx+.5,ly+2.5,13,11); g.fillStyle='#e8e8e8'; g.fillText(p.name+(p.mirrored?' (L+R)':'')+'  '+p.joint, lx+20, ly+13);});
     return c.toDataURL('image/png').split(',')[1];
   })()`);
   if (typeof sheet !== 'string') { out.error = 'sheet composition failed: ' + JSON.stringify(sheet); return; }

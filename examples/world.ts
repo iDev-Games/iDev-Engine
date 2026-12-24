@@ -1,5 +1,5 @@
 import {
-  Ambience, Gearbox, SpotLight,
+  Ambience, Gearbox, SpotLight, WorldQuery, Decals, Viewmodel, RigRagdoll, lowPolyMarksman, MARKSMAN_VIEW,
   Building, buildBuilding, fenceModel, lakeGeometry, lampModel, signModel, wallModel, wellModel, boxGeometry, Animal, Npc, TOPICS, answer, compassWord, greeting, lowPolyBird, lowPolyDeer, lowPolyDuck, lowPolyRabbit, makePersona, poseBird, poseDeer, poseDuck, poseRabbit, poseVillager, villageName, type Pose, type PropModel, type PropSite, CarDamage, DayNight, Group, PointLight, Terrain, planBuilding, type BuildingSite, WorldGen, cylinderGeometry, DEFENDER_VEHICLE, Engine, FoliageField, FpsController, Geometry, Material, Mesh, Texture, Vehicle,
   barkTextures, carveRiver, fallenLog, flowerPatch, generateBush, generateRock, lilyPad, mushroomCluster, reedClump, flowPath, fbm, generateTree, planRoute, grassTuft, leafTexture, lowPolyDefender, lowPolyPerson, meshesFromModel, proceduralMaterial, TREE_SPECIES,
   type BarkKind, type FoliageVariant, type River,
@@ -534,7 +534,7 @@ async function main() {
   };
 
   // ---- villagers
-  interface LiveN { npc: Npc; rig: Rig; b: LiveB; village: string }
+  interface LiveN { npc: Npc; rig: Rig; b: LiveB; village: string; rag?: RigRagdoll }
   const liveN: LiveN[] = [];
   let talking: LiveN | null = null;
   const nearestSite = (x: number, z: number, skip = 0): [number, number] | null => { let best: [number, number] | null = null, bd = Infinity; for (const s of gen.sites()) { const d = Math.hypot(s[0] - x, s[1] - z); if (d >= skip && d < bd) { bd = d; best = s; } } return best; };
@@ -554,7 +554,7 @@ async function main() {
       liveN.push({ npc, rig, b: l, village });
     }
   };
-  const dropNpcs = (l: LiveB) => { for (let i = liveN.length - 1; i >= 0; i--) if (liveN[i].b === l) { if (talking === liveN[i]) closeDialogue(); engine.scene.remove(liveN[i].rig.group); liveN.splice(i, 1); } };
+  const dropNpcs = (l: LiveB) => { for (let i = liveN.length - 1; i >= 0; i--) if (liveN[i].b === l) { if (talking === liveN[i]) closeDialogue(); liveN[i].rag?.dispose(); engine.scene.remove(liveN[i].rig.group); liveN.splice(i, 1); } };
 
   // ---- the conversation panel (keys 1-7, Esc or the last topic to leave)
   const dlg = document.createElement('div');
@@ -592,7 +592,7 @@ async function main() {
     showTopics(n); dlg.style.display = 'block';
   };
   function closeDialogue() { if (talking) talking.npc.talk(false); talking = null; dlg.style.display = 'none'; }
-  const nearestNpc = (x: number, z: number, range: number): LiveN | null => { let best: LiveN | null = null, bd = range; for (const n of liveN) { if (n.npc.hidden) continue; const d = Math.hypot(n.npc.x - x, n.npc.z - z); if (d < bd) { bd = d; best = n; } } return best; };
+  const nearestNpc = (x: number, z: number, range: number): LiveN | null => { let best: LiveN | null = null, bd = range; for (const n of liveN) { if (n.npc.hidden || n.rag) continue; const d = Math.hypot(n.npc.x - x, n.npc.z - z); if (d < bd) { bd = d; best = n; } } return best; };
   dropNpcsHook = dropNpcs;
   const interactHint = ui.text('', { anchor: 'bottom', y: 96, size: 18, bold: true });
 
@@ -637,6 +637,7 @@ async function main() {
     const hour = clock.time;
     // villagers
     for (const n of liveN) {
+      if (n.rag) { n.rag.sync(); continue; }                                                     // shot: the ragdoll drives the rig now
       if (Math.hypot(n.npc.x - fx, n.npc.z - fz) > 260) { n.rig.group.visible = false; continue; }
       n.npc.update(dt, { ground: npcGround, water: waterDepth, collide: npcCollide, hour, weather: clock.weather, player: [fx, fz], door: (open) => { if (n.b.b.open[0] !== open) n.b.b.open[0] = open; } });
       const tk = talking === n;
@@ -687,6 +688,50 @@ async function main() {
   const fps = new FpsController(canvas, engine.camera, collide, { enabled: false });
   fps.input = engine.input;
   fps.ground = groundHere;
+
+  // ---------------------------------------------------------------------------------------------------------------- COMBAT: G takes out a rifle (walk mode), click fires, right mouse aims
+  // The engine's combat pieces working together: WorldQuery (one ray against terrain, walls, trees and people), Viewmodel (the gun in your hands, drawn in the overlay so it never clips a wall),
+  // Decals (holes and blood), Effects (flash, sparks, dust, blood), Sfx.gunshot and RigRagdoll (a villager you hit falls as 11 rigid bodies). Copy this block for hit reactions in a game.
+  const worldQ = new WorldQuery().addTerrain(terrain).addPhysics(physics).addBuildings(() => [...liveB.values()].map((l) => l.b))
+    .addCapsules(function* () { for (const n of liveN) if (!n.rag && !n.npc.hidden && n.rig.group.visible) yield { position: [n.npc.x, n.npc.y, n.npc.z] as [number, number, number], height: 3.7, radius: 0.5, object: n }; });
+  const decals = new Decals(engine.device, engine.scene, { max: 96 });
+  engine.effects.styles.blood = { color: 0x6a0707, opacity: 0.9 };
+  const rifle = meshesFromModel(lowPolyMarksman(), { materials: { steel: new Material({ color: 0x8a8e95, roughness: 0.4, metalness: 0.35 }), poly: new Material({ color: 0x6a6c70, roughness: 0.65 }), rubber: new Material({ color: 0x2a2a2b, roughness: 0.9 }), dark: new Material({ color: 0x151617, roughness: 0.9 }) }, fallback: 'poly' });
+  const vm = new Viewmodel(engine.scene, rifle.body);
+  vm.offset = [...MARKSMAN_VIEW.offset]; vm.aimOffset = [...MARKSMAN_VIEW.aimOffset]; vm.sprintOffset = [...MARKSMAN_VIEW.sprintOffset];
+  vm.visible = false;
+  let gunOn = false, gunCool = 0, shots = 0;
+  const killNpc = (n: LiveN, d: [number, number, number], at: [number, number, number]) => {
+    if (talking === n) closeDialogue();
+    const rag = new RigRagdoll(physics, n.rig.nodes, { velocity: [d[0] * 5, d[1] * 5 + 1.5, d[2] * 5], userData: n });
+    rag.impulse([d[0] * 40, d[1] * 40 + 10, d[2] * 40], 'spine', at);
+    n.rag = rag;
+    decals.add('blood', [n.npc.x, terrain.heightAt(n.npc.x, n.npc.z), n.npc.z], terrain.normalAt(n.npc.x, n.npc.z), { size: 2.4, life: 90 });
+    if (shots >= 0) engine.ui.toast?.(`${n.npc.persona.name} is down`);
+  };
+  const shoot = () => {
+    if (mode !== 'walk' || !gunOn || gunCool > 0 || talking) return;
+    gunCool = 0.16; shots++; vm.fire();
+    const r = fps.ray(), sp = vm.aiming ? 0.002 : 0.01;
+    const d: [number, number, number] = [r.dir[0] + (engine.random() - 0.5) * sp, r.dir[1] + (engine.random() - 0.5) * sp, r.dir[2] + (engine.random() - 0.5) * sp];
+    const dl = Math.hypot(d[0], d[1], d[2]); d[0] /= dl; d[1] /= dl; d[2] /= dl;
+    engine.audio.gunshot(r.origin);
+    engine.effects.burst({ position: [r.origin[0] + d[0] * 2.4, r.origin[1] + d[1] * 2.4 - 0.25, r.origin[2] + d[2] * 2.4], style: 'flash', count: 2, speed: [0, 0.4], life: [0.04, 0.07], size: [0.5, 0.9], radius: 0.05 });
+    const hit = worldQ.cast(r.origin, d, 500);
+    if (!hit) return;
+    if (hit.kind === 'character') {
+      engine.effects.burst({ position: hit.point, style: 'blood', count: 14, speed: [2, 7], direction: [hit.normal[0], hit.normal[1] + 0.2, hit.normal[2]], spread: 0.6, life: [0.3, 0.7], size: [0.25, 0.08], gravity: 19.6, drag: 0.3 });
+      killNpc(hit.object as LiveN, d, hit.point);
+      return;
+    }
+    decals.add('bullet', hit.point, hit.normal);
+    engine.effects.burst({ position: hit.point, style: hit.kind === 'terrain' ? 'dust' : 'spark', count: hit.kind === 'terrain' ? 6 : 8, direction: hit.normal, spread: 0.5, speed: [2, 8], life: [0.2, 0.6], size: hit.kind === 'terrain' ? [0.5, 1.2] : [0.25, 0.06], gravity: hit.kind === 'terrain' ? -0.5 : 19.6, drag: 0.4 });
+    if (hit.kind === 'body') (hit.object as { applyImpulse(v: [number, number, number], at?: [number, number, number]): void }).applyImpulse([d[0] * 30, d[1] * 30, d[2] * 30], hit.point);
+  };
+  fps.clicks.push(shoot);
+  canvas.addEventListener('mousedown', (e) => { if (e.button === 2 && gunOn) vm.aiming = true; });
+  window.addEventListener('mouseup', (e) => { if (e.button === 2) vm.aiming = false; });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   { const p = car.chassis.position; engine.camera.target = [p[0], p[1] + 2.2, p[2]]; engine.camera.distance = low ? 0.5 : 24; engine.camera.yaw = dir0 + Math.PI + 0.7; engine.camera.pitch = low ? 0.02 : 0.2; }
 
   // TREES ARE SOLID: static capsule bodies for the trunks within 50 cells of the car (made and dropped as it moves), circles for the walker
@@ -815,12 +860,13 @@ async function main() {
     if (e.key === ']') clock.targetWeather = Math.min(1, clock.targetWeather + 0.34);
     if (e.key === '\\') clock.dayLength = clock.dayLength > 0 ? 0 : 480;
     if (k === 'c' && mode === 'drive') { camView = (camView + 1) % 3; engine.ui.toast?.(['Camera: chase', 'Camera: low chase', 'Camera: bonnet'][camView]); }
+    if (k === 'g' && mode === 'walk') { gunOn = !gunOn; if (!gunOn) vm.aiming = false; engine.ui.toast?.(gunOn ? 'Rifle: click fires, right mouse aims, Q / E lean while aiming' : 'Rifle away'); }
     if (k === 'l') { lampsManual = lampsManual === null ? true : lampsManual ? false : null; engine.ui.toast?.(lampsManual === null ? 'Lights: auto' : lampsManual ? 'Lights: on' : 'Lights: off'); }
     if (k === 'f') {
       if (mode === 'walk') setMode('orbit');
       else { fps.x = mode === 'drive' ? car.chassis.position[0] + 3 : engine.camera.target[0]; fps.z = mode === 'drive' ? car.chassis.position[2] : engine.camera.target[2]; fps.yaw = engine.camera.yaw + Math.PI; fps.pitch = 0; setMode('walk'); }
     }
-    if (k === 'e') {
+    if (k === 'e' && !(mode === 'walk' && fps.canLean)) {                                          // while aiming E leans instead of using things
       if (mode === 'walk' && (() => { const n = nearestNpc(fps.x, fps.z, 8); if (!n) return false; let dd = 99; for (const l of liveB.values()) { if (!l.b.near(fps.x, fps.z, 10)) continue; const q = l.b.nearestDoor(fps.x, fps.z, 8); if (q && q.distance < dd) dd = q.distance; } if (Math.hypot(n.npc.x - fps.x, n.npc.z - fps.z) > dd) return false; openDialogue(n); return true; })()) { /* a villager to talk to */ }
       else if (mode === 'walk' && useDoor(fps.x, fps.z)) { /* a door was in reach */ }
       else if (mode === 'drive') {
@@ -936,6 +982,11 @@ async function main() {
   engine.onFrame((dt) => {
     if (mode !== 'drive') updateLamps(false);
     if (!talking) fps.update(dt);
+    gunCool = Math.max(0, gunCool - dt); decals.update(dt);
+    vm.visible = gunOn && mode === 'walk' && !talking;
+    fps.fov = 72 - 20 * vm.aimT;                                                                     // aiming zooms the view a little
+    fps.canLean = vm.visible && vm.aiming;                                                           // Q / E lean while aiming (E still opens doors otherwise)
+    if (vm.visible) { const sp = Math.hypot(fps.x - lastWalk[0], fps.z - lastWalk[1]) / Math.max(dt, 1e-3); vm.sprinting = sp > 11 && !vm.aiming; vm.update(dt, { eye: [fps.eyeX, fps.eyeY, fps.eyeZ], yaw: fps.yaw, pitch: fps.pitch, roll: fps.lean * fps.leanRoll, speed: sp, grounded: fps.grounded }); }
     {
       const p = mode === 'drive' ? car.chassis.position : mode === 'walk' ? [fps.x, fps.feetY, fps.z] as [number, number, number] : engine.camera.target, ins = mode === 'walk' && [...liveB.values()].some((l) => l.b.near(p[0], p[2], 3) && l.b.inside(p[0], p[2]));
       ambience.update(dt, { hour: clock.time, weather: clock.weather, listener: [p[0], p[1] + 1.5, p[2]], inside: ins, exposure: mode === 'drive' ? Math.min(0.5, Math.abs(car.speed) / 90) : 0 });
@@ -997,7 +1048,7 @@ async function main() {
 
   engine.start();
   (window as unknown as { __started: boolean }).__started = true;
-  (window as unknown as { __example: unknown }).__example = { engine, terrain, physics, gearbox, kinds, get mudCoat() { return mudCoat; }, get sites() { return gen.sites(); }, perf, gen, horizon, rocks, boulders, bushes, flowers, reeds, lilies, fallenLogs, mushrooms, outcrops, liveB, liveP, syncProps, collideProps, waterMeshes, liveN, liveA, openDialogue, closeDialogue, pickTopic, get talking() { return talking; }, dlg, nearestNpc, syncLife, debris, bodyOwner, pendingBreaks, useDoor, syncBuildings, clock, placeCar, grass, oaks, birches, spruces, farOaks, farSpruces, fps, car, roads, buildRoad, finishRoad, maskAt, chop, useTool, setMode, get mode() { return mode; }, falling, logs, stumps, get rivers() { return [...gen.rivers().map((r) => r.river), ...playerRivers]; }, addRiver, waterDepth, get damage() { return damage; }, get tool() { return tool; }, set tool(v: number) { tool = v; refreshHud(); } };
+  (window as unknown as { __example: unknown }).__example = { engine, terrain, physics, gearbox, kinds, get mudCoat() { return mudCoat; }, get sites() { return gen.sites(); }, perf, gen, horizon, rocks, boulders, bushes, flowers, reeds, lilies, fallenLogs, mushrooms, outcrops, liveB, liveP, syncProps, collideProps, waterMeshes, liveN, liveA, openDialogue, closeDialogue, pickTopic, get talking() { return talking; }, dlg, nearestNpc, syncLife, debris, bodyOwner, pendingBreaks, useDoor, syncBuildings, clock, placeCar, grass, oaks, birches, spruces, farOaks, farSpruces, fps, car, roads, buildRoad, finishRoad, maskAt, chop, useTool, setMode, get mode() { return mode; }, falling, logs, stumps, get rivers() { return [...gen.rivers().map((r) => r.river), ...playerRivers]; }, addRiver, waterDepth, get damage() { return damage; }, get tool() { return tool; }, set tool(v: number) { tool = v; refreshHud(); }, combat: { fps, shoot, killNpc, worldQ, decals, vm, liveN, setGun: (v: boolean) => { gunOn = v; }, get shots() { return shots; } } };
 }
 
 main().catch((e) => {

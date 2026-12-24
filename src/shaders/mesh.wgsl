@@ -1,7 +1,7 @@
 // General-purpose lit mesh: any triangle geometry with a PBR material, drawn into the same opaque scene pass as crowds, soft meshes and
 // the voxel world (so depth, sun shadows, SSAO and fog all just work). Instances come from a storage buffer holding TWO mat4 per
 // instance: [model, normal matrix]; the mesh's own world transform (scene graph) is applied on top from the uniform.
-// Point lights (up to 8) light meshes only; the sun, sky and ambient are the world's.
+// Point lights (up to 32, `Scene.maxLights`) light meshes only; the sun, sky and ambient are the world's.
 // Two fragment entry points: fs (opaque, writes depth) and fsBlend (alpha blended, drawn after everything opaque, no depth write).
 struct MeshU {
   world: mat4x4<f32>,
@@ -30,7 +30,7 @@ fn windOffset(origin: vec3<f32>, local: vec3<f32>, world: vec3<f32>) -> vec3<f32
   return vec3<f32>(wave * 0.85 * s, -abs(wave) * 0.12 * s, wave * 0.4 * s + 0.3 * s * sin(t * 2.3 + world.x * 0.9));
 }
 struct LightItem { pos: vec4<f32>, col: vec4<f32>, dir: vec4<f32>, sh: vec4<f32> };   // sh: x = first shadow layer (-1 = no shadow), y = 1 for a point light (6 cube faces), z = depth bias   // xyz position, w range | rgb colour * intensity, w cos(inner) | xyz spot direction, w cos(outer) (-2 = point light)
-struct Lights { n: vec4<u32>, items: array<LightItem, 8> };
+struct Lights { n: vec4<u32>, items: array<LightItem, 32> };
 
 @group(0) @binding(1) var<storage, read> mats: array<mat4x4<f32>>;
 @group(0) @binding(2) var<uniform> mu: MeshU;

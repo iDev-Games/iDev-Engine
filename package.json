@@ -1,6 +1,6 @@
 {
   "name": "idev-engine",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "The WebGPU game engine for worlds that break, flow and move: GPU physics (destruction, water, sand, armies of a hundred thousand, ragdolls, reshapeable terrain), a full 3D renderer, rigid bodies and a character controller. No asset files, built to be driven by AI coding assistants. TypeScript, MIT.",
   "license": "MIT",
   "author": "iDev Games",
@@ -75,6 +75,7 @@
     "build:lib": "vite build -c vite.lib.config.ts && tsc -p tsconfig.lib.json",
     "build:all": "npm run build && npm run build:lib",
     "preview": "vite preview",
+    "docs:check": "node tools/docs-check.mjs",
     "smoke": "node tools/smoke.mjs",
     "site:sync": "node tools/site-sync.mjs",
     "prepublishOnly": "npm run build:lib && node tools/smoke.mjs --lib",

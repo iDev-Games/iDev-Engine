@@ -1,5 +1,5 @@
 import { buildModel, type ModelDef, type Vec3 } from '../modeling/model';
-import { Geometry, geometryFromModelJoint } from './geometry';
+import { Geometry, geometryFromModel, geometryFromModelJoint } from './geometry';
 import type { Material } from './material';
 import { Mesh, Skeleton } from './sceneMesh';
 
@@ -41,6 +41,20 @@ export interface ModelMeshes {
   parts: Record<string, Mesh>;
   /** With `nested`: every joint's mesh by name (the root is `body`). */
   nodes?: Record<string, Mesh>;
+}
+
+/**
+ * A static model as one Mesh per material kind, with NO joints (a prop, a weapon, an item): `geometryFromModel` merges every part into one geometry and so one material; this splits by
+ * the first word of the part name (`glass.pane`, `metal.barrel`; unlisted names use `fallback`, default 'paint'), colours stay vertex colours. Add them all to a `Group`, or to a `socket`.
+ */
+export function meshesByKind(def: ModelDef, materials: Record<string, Material>, fallback = 'paint'): Mesh[] {
+  const kindOf = (name: string) => { const k = name.split('.')[0]; return k in materials ? k : fallback; };
+  const out: Mesh[] = [];
+  for (const kind of new Set(def.parts.map((p) => kindOf(p.name)))) {
+    const g = geometryFromModel({ ...def, parts: def.parts.filter((p) => kindOf(p.name) === kind) });
+    const m = new Mesh(g, materials[kind]); m.name = kind; out.push(m);
+  }
+  return out;
 }
 
 export function meshesFromModel(def: ModelDef, o: ModelMeshesOptions): ModelMeshes {

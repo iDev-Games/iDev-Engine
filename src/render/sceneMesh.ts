@@ -196,7 +196,7 @@ export class InstancedMesh extends Mesh {
   }
 }
 
-/** A light that shines in all directions and lights MESHES only (the sun, sky and ambient are the world's). Up to 8 point + spot lights are used. @experimental */
+/** A light that shines in all directions and lights MESHES only (the sun, sky and ambient are the world's). Up to `scene.maxLights` (default 16, at most 32) point + spot lights are used per frame, the nearest to the camera when there are more. @experimental */
 export class PointLight extends Object3D {
   /** Cast shadows from meshes (`castShadow` meshes only). At most 16 shadow layers per frame are available: a spot light uses 1, a point light 6; the first lights in scene order win. */
   castShadow = false;
@@ -232,12 +232,17 @@ export class SpotLight extends PointLight {
   }
 }
 
+/** Light slots in the mesh shader's uniform (also the cap of `Scene.maxLights`). */
+export const MAX_LIGHT_SLOTS = 32;
+
 /**
  * The root of everything the general mesh renderer draws. `engine.scene` is one. `add` takes meshes, groups and lights; `meshes` and
  * `lights` list every descendant (visible or not). @experimental
  */
 export class Scene {
   readonly roots: Object3D[] = [];
+  /** How many point / spot lights are used per frame (1 to 32, default 16). Beyond it the lights outside the view are dropped and the nearest to the camera win. Every extra light costs a little in every lit pixel it reaches. */
+  maxLights = 16;
   /** Add objects. Passing something that already has a parent adds the TOP of its hierarchy instead (so `scene.add(...gltf.meshes)` keeps the model together). */
   add(...objects: Object3D[]): this {
     for (const o of objects) { let top = o; while (top.parent) top = top.parent; if (!this.roots.includes(top)) this.roots.push(top); }
@@ -248,15 +253,23 @@ export class Scene {
     return this;
   }
   clear(): this { this.roots.length = 0; return this; }
+  /**
+   * The OVERLAY: objects drawn after everything else with the depth buffer cleared, so they can never poke into a wall: a first-person weapon and hands (see `Viewmodel`). They use the
+   * normal camera, so place them in WORLD space in front of it (nearer than the camera's near plane, 0.25 cells in first person, they vanish). They do not cast shadows or take part in picking.
+   */
+  readonly overlay: Object3D[] = [];
+  addOverlay(...objects: Object3D[]): this { for (const o of objects) { let top = o; while (top.parent) top = top.parent; if (!this.overlay.includes(top)) this.overlay.push(top); } return this; }
+  removeOverlay(...objects: Object3D[]): this { for (const o of objects) { let top = o; while (top.parent) top = top.parent; const i = this.overlay.indexOf(top); if (i >= 0) this.overlay.splice(i, 1); } return this; }
+  get overlayMeshes(): Mesh[] { const out: Mesh[] = []; for (const r of this.overlay) r.traverse((o) => { if (o instanceof Mesh) out.push(o); }); return out; }
   /** Every Mesh in the scene, descendants included. */
   get meshes(): Mesh[] { const out: Mesh[] = []; for (const r of this.roots) r.traverse((o) => { if (o instanceof Mesh) out.push(o); }); return out; }
   /** Every PointLight in the scene, descendants included. */
   get lights(): PointLight[] { const out: PointLight[] = []; for (const r of this.roots) r.traverse((o) => { if (o instanceof PointLight) out.push(o); }); return out; }
   /** Refresh every world matrix. */
-  update(): void { for (const r of this.roots) r.updateWorldMatrix(); }
+  update(): void { for (const r of this.roots) r.updateWorldMatrix(); for (const r of this.overlay) r.updateWorldMatrix(); }
 }
 
-interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; skin?: GPUBuffer; morph?: GPUBuffer }
+interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; version: number; skin?: GPUBuffer; morph?: GPUBuffer }
 interface MeshGpu {
   inst: GPUBuffer; cap: number; uni: GPUBuffer; last: Float32Array; joints?: GPUBuffer; jointCap: number; jointFrame?: number;
   bg: Map<GPURenderPipeline, { key: unknown[]; group: GPUBindGroup }>;
@@ -285,11 +298,13 @@ export class MeshPass {
   private sampler: GPUSampler;
   private uniData = new Float32Array(72);
   private morphDummy!: GPUBuffer;
-  private lightData = new ArrayBuffer(16 + 8 * 64);
+  private lightData = new ArrayBuffer(16 + MAX_LIGHT_SLOTS * 64);
   private opaque: Mesh[] = [];
   private blended: Mesh[] = [];
   private casters: Mesh[] = [];
   private lights: PointLight[] = [];
+  private vmOpaque: Mesh[] = [];
+  private vmBlended: Mesh[] = [];
   private prepared = false;
   /** Meshes skipped by frustum culling in the last frame (for tests and stats). */
   culled = 0;
@@ -297,7 +312,7 @@ export class MeshPass {
   drawn = 0;
 
   constructor(private device: GPUDevice, readonly scene: Scene) {
-    this.lightBuf = device.createBuffer({ size: 16 + 8 * 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshLights' });
+    this.lightBuf = device.createBuffer({ size: 16 + MAX_LIGHT_SLOTS * 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshLights' });
     this.white = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: this.white }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1]);
     this.whiteView = this.white.createView();
@@ -358,13 +373,14 @@ export class MeshPass {
 
   private geo(g: Geometry): GeoGpu {
     let r = this.geos.get(g);
+    if (r && r.version !== g.version) { this.device.queue.writeBuffer(r.vb, 0, g.interleave()); r.version = g.version; }
     if (!r) {
       const vdata = g.interleave();
       const vb = this.device.createBuffer({ size: Math.max(16, vdata.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, label: 'meshVB' });
       this.device.queue.writeBuffer(vb, 0, vdata);
       const ib = this.device.createBuffer({ size: Math.max(16, g.indices.byteLength), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, label: 'meshIB' });
       this.device.queue.writeBuffer(ib, 0, g.indices as unknown as GPUAllowSharedBufferSource);
-      r = { vb, ib, indexCount: g.indexCount };
+      r = { vb, ib, indexCount: g.indexCount, version: g.version };
       if (g.isSkinned) {
         const sd = g.skinBuffer();
         r.skin = this.device.createBuffer({ size: Math.max(16, sd.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, label: 'meshSkinVB' });
@@ -423,7 +439,8 @@ export class MeshPass {
       else this.opaque.push(m);
     }
     this.blended.sort((a, b) => dist.get(b)! - dist.get(a)!);
-    this.lights = this.scene.lights.filter((l) => l.worldVisible).slice(0, 8);
+    this.pickOverlay();
+    this.lights = this.pickLights(planes, eye);
     // which lights get shadow layers this frame (a spot light 1, a point light 6; 16 layers in total)
     this.shadowPlan = [];
     let layers = 0;
@@ -437,6 +454,20 @@ export class MeshPass {
     this.shadowLayers = layers;
     this.drawn = this.opaque.length + this.blended.length;
     this.prepared = true;
+  }
+
+  /** The lights for this frame: when there are more than `scene.maxLights`, drop those outside the view and keep the ones nearest the eye (by distance to their reach). */
+  private pickLights(planes?: Float32Array, eye?: V3): PointLight[] {
+    const all = this.scene.lights.filter((l) => l.worldVisible), max = Math.min(MAX_LIGHT_SLOTS, Math.max(1, Math.floor(this.scene.maxLights)));
+    if (all.length <= max) return all;
+    const score = new Map<PointLight, number>();
+    for (const l of all) {
+      const p = l.getWorldPosition();
+      let out = false;
+      if (planes) for (let k = 0; k < 6 && !out; k++) if (planes[k * 4] * p[0] + planes[k * 4 + 1] * p[1] + planes[k * 4 + 2] * p[2] + planes[k * 4 + 3] < -l.range) out = true;
+      score.set(l, out ? 1e9 : eye ? Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]) - l.range : 0);
+    }
+    return all.filter((l) => score.get(l)! < 1e9).sort((a, b) => score.get(a)! - score.get(b)!).slice(0, max);
   }
 
   /** Per-mesh GPU state: the instance matrices (uploaded when they change) and the material / transform uniform. */
@@ -566,6 +597,19 @@ export class MeshPass {
     this.ensurePrepared();
     this.pipelines();
     this.drawList(pass, this.opaque, this.pDraw!, this.pDrawS!, camBuf, shadows);
+  }
+
+  private pickOverlay() {
+    const vm = this.scene.overlayMeshes.filter((m) => m.worldVisible);
+    this.vmOpaque = vm.filter((m) => !m.material.isTransparent); this.vmBlended = vm.filter((m) => m.material.isTransparent);
+  }
+  /** True when the overlay has something to draw this frame (the renderer then runs the overlay pass). */
+  hasOverlay(): boolean { return this.vmOpaque.length + this.vmBlended.length > 0; }
+  /** Draw the overlay (first-person weapon): call in its own pass whose depth buffer was just cleared. */
+  drawOverlay(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap) {
+    this.pipelines();
+    this.drawList(pass, this.vmOpaque, this.pDraw!, this.pDrawS!, camBuf, shadows);
+    this.drawList(pass, this.vmBlended, this.pBlend!, this.pBlendS!, camBuf, shadows);
   }
 
   /** Draw the transparent meshes (far to near, blended, no depth write). Call after every opaque draw of the scene pass. */
@@ -706,6 +750,7 @@ export class MeshPass {
     this.opaque = all.filter((m) => !m.material.isTransparent);
     this.blended = all.filter((m) => m.material.isTransparent);
     this.casters = this.opaque.filter((m) => m.castShadow);
-    this.lights = this.scene.lights.filter((l) => l.worldVisible).slice(0, 8);
+    this.pickOverlay();
+    this.lights = this.pickLights();
   }
 }

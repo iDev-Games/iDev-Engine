@@ -48,6 +48,10 @@ export class Geometry {
   readonly indexCount: number;
 
   private disposers: (() => void)[] = [];
+  /** Bumped by `touch()`: the renderer copies the vertex data to the GPU again when it changes. */
+  version = 0;
+  /** Call after changing `colors` (or `positions` / `normals` / `uvs`) in place so the next frame draws the new values. */
+  touch() { this.version++; }
   /** Called by the renderer to register how to free its GPU copy. */
   onDispose(cb: () => void) { this.disposers.push(cb); }
   /** Free the GPU buffers of this geometry (replace a mesh's geometry, then dispose the old one, or they stay allocated). */

@@ -23,6 +23,7 @@
  *   --browser <path>     browser executable (auto-detected on Windows/macOS/Linux)
  *   --hide-hud           press H before capturing
  *   --pre "<js>"         JS to run once the app is ready, before waiting/capturing
+ *   --script "<steps>"  real key and mouse input with timing, screenshots and checks ("wait 3000; hold W 2000; shot a.png"; `@file` reads a file); see tools/script.mjs
  */
 import { spawn } from 'node:child_process';
 import { existsSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -33,6 +34,7 @@ import { createRequire } from 'node:module';
 import { runInspect, inspectQuery } from './inspect.mjs';
 import { fitScript, writeFitResult } from './fit.mjs';
 import { runTimelapse, runTour, runBudget } from './views.mjs';
+import { runScript } from './script.mjs';
 
 const require = createRequire(import.meta.url);
 const WebSocket = require('ws');
@@ -153,8 +155,10 @@ async function main() {
   }
   if (opts['hide-hud']) await evalJs("window.dispatchEvent(new KeyboardEvent('keydown',{key:'h'}))");
   if (opts.pre) await evalJs(opts.pre);
+  const scriptOut = {};
+  if (opts.script && typeof opts.script === 'string' && !['docs', 'inspect', 'fit', 'bench'].includes(cmd)) await runScript({ text: opts.script, send, evalJs, sleep, out: scriptOut });
 
-  const out = { command: cmd, ready, query };
+  const out = { command: cmd, ready, query, ...scriptOut };
   if (cmd === 'docs') {
     // Generated documentation: ask the running engine to describe itself and write the result to docs/.
     const md = await evalJs('window.__engine.describeModels()');

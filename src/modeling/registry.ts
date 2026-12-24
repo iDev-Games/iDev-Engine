@@ -8,6 +8,9 @@ import { lowPolyMannequin } from './lowpolyMannequin';
 import { lowPolyFigure } from './lowpolyFigure';
 import { lowPolyPerson } from './person';
 import { lowPolyTree } from './lowpolyTree';
+import { lowPolyRifle } from './lowpolyRifle';
+import { lowPolyInfectedArm } from './lowpolyArm';
+import { lowPolyMarksman } from './lowpolyMarksman';
 import { ARCHER_CLIPS, FOOTMAN_CLIPS, LEGIONARY_CLIPS, LEGIONARY_CLOTH, RIFLEMAN_CLIPS, withCloth } from '../animation/clips';
 
 /**
@@ -32,7 +35,7 @@ export interface UnitSpec {
 
 /** The mannequin stands relaxed: arms hanging, no weapon pose (the footman's idle raises the right arm); the other clips are the shared ones. */
 const MANNEQUIN_CLIPS: ClipDef[] = [{ name: 'idle', freq: 0.2, joints: { spine: { rx: [0, 0.01, 0] }, head: { ry: [0, 0.03, 0] } } }, ...FOOTMAN_CLIPS.slice(1)];
-const PERSON_LP = lowPolyPerson({ seed: 3 }), FIGURE_LP = lowPolyFigure(), MANNEQUIN_LP = lowPolyMannequin(), DEFENDER_LP = lowPolyDefender(), LEGIONARY_LP = lowPolyLegionary(), BRAWLER_LP = lowPolyBrawler(), HATCHBACK_LP = lowPolyHatchback(), TREE_LP = lowPolyTree();
+const PERSON_LP = lowPolyPerson({ seed: 3 }), FIGURE_LP = lowPolyFigure(), MANNEQUIN_LP = lowPolyMannequin(), DEFENDER_LP = lowPolyDefender(), LEGIONARY_LP = lowPolyLegionary(), BRAWLER_LP = lowPolyBrawler(), HATCHBACK_LP = lowPolyHatchback(), TREE_LP = lowPolyTree(), RIFLE_LP = lowPolyRifle(), ARM_LP = lowPolyInfectedArm(), MARKSMAN_LP = lowPolyMarksman();
 
 /** The first four units are the siege armies (the battle demo builds one crowd for each of them); later ones are extra models. */
 export const UNITS: UnitSpec[] = [
@@ -145,6 +148,33 @@ export const EXTRA_MODELS: UnitSpec[] = [
     model: TREE_LP,
     hot: { module: '/src/modeling/lowpolyTree.ts', make: 'lowPolyTree' },
     lowModel: TREE_LP,
+    clips: [],
+  },
+  {
+    id: 'lowpoly-infected-arm',
+    era: 'modern',
+    role: 'A worked example of LowPoly.limb, cloth and box({ bevel }): a right arm of an infected in a torn jacket over a dirty undershirt. Clip `flex` bends the elbow so the seams can be checked posed.',
+    model: ARM_LP,
+    hot: { module: '/src/modeling/lowpolyArm.ts', make: 'lowPolyInfectedArm' },
+    lowModel: ARM_LP,
+    clips: [{ name: 'idle', freq: 0.2, joints: {} }, { name: 'flex', freq: 0.2, joints: { armR_u: { rx: [-0.5] }, armR_l: { rx: [-1.6] } } }],
+  },
+  {
+    id: 'lowpoly-marksman',
+    era: 'modern',
+    role: 'A modern bolt-action chassis rifle (M-LOK handguard, rail, muzzle brake, adjustable stock) traced from a reference sheet (tools/fixtures/marksman-ref.png). Origin at the grip, joints muzzle / bolt / mag / handguard / sight. A static prop.',
+    model: MARKSMAN_LP,
+    hot: { module: '/src/modeling/lowpolyMarksman.ts', make: 'lowPolyMarksman' },
+    lowModel: MARKSMAN_LP,
+    clips: [],
+  },
+  {
+    id: 'lowpoly-rifle',
+    era: 'modern',
+    role: 'A worked example of a small held model: a bolt-action rifle, origin at the grip, joints muzzle / bolt / mag / handguard / sight, material kinds from part-name prefixes. A static prop; copy lowPolyRifle() to make a gun.',
+    model: RIFLE_LP,
+    hot: { module: '/src/modeling/lowpolyRifle.ts', make: 'lowPolyRifle' },
+    lowModel: RIFLE_LP,
     clips: [],
   },
 ];

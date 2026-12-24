@@ -8,6 +8,7 @@ import { GpuTimer } from './core/timer';
 import { Budget, type BudgetStatus } from './core/budget';
 import { MeshPass, Scene } from './render/sceneMesh';
 import { Raycaster, type RayHit } from './render/raycaster';
+import { rng } from './foliage/noise';
 import { Terrain, type TerrainOptions } from './render/terrain';
 import { PhysicsWorld } from './physics/bodies';
 import { WaterField } from './physics/waterField';
@@ -345,10 +346,32 @@ export class Engine {
 
   private frame = (now: number) => {
     if (!this.running || this.disposed) return;
-    this.frames++;
     this.budget.update((now - this.last) / 1000, this.time);
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
+    this.runFrame(dt, true);
+    this.raf = requestAnimationFrame(this.frame);
+  };
+
+  /**
+   * Advance the engine by exactly `dt` seconds, `count` times, without the animation-frame loop: physics, crowds, clock, scenes, mixers and
+   * your `onFrame` callbacks all run with that `dt` (deterministic: same inputs and `seed`, same result), and the scene is drawn once at the
+   * end. For tests and tools: call `engine.stop()` first (or never `start()`), then `engine.step(1 / 60, 120)` plays two seconds.
+   * Particle fluids and GPU crowds use their own fixed tick (`world.settings`), which `step` feeds with the same `dt`. @experimental
+   */
+  step(dt = 1 / 60, count = 1) {
+    if (this.disposed || this.lostInfo) return;
+    for (let i = 0; i < count; i++) this.runFrame(dt, i === count - 1);
+  }
+
+  private seeded: (() => number) | null = null;
+  /** The engine's random numbers, 0..1 (`Math.random` until you call `seed`). Use it in game code so a run can be replayed. */
+  random = (): number => (this.seeded ? this.seeded() : Math.random());
+  /** Make `engine.random()` a repeatable stream: the same seed always gives the same numbers. */
+  seed(n: number) { this.seeded = rng(n); }
+
+  private runFrame(dt: number, render: boolean) {
+    this.frames++;
     const dpr = Math.min(window.devicePixelRatio || 1, 2) * this.renderScale;
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
@@ -381,11 +404,12 @@ export class Engine {
     this.scenes.update(dt);
     for (const m of this.mixers) m.update(dt);
     for (const l of this.listeners) l(dt, this.time);
-    this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.world.settings.material !== 'water' });
-    this.timer.encodeResolve(encoder);
+    if (render) {
+      this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.world.settings.material !== 'water' });
+      this.timer.encodeResolve(encoder);
+    }
     this.device.queue.submit([encoder.finish()]);
-    void this.timer.afterSubmit();
+    if (render) void this.timer.afterSubmit();
     if (this.frames === 1) hideLoading();
-    this.raf = requestAnimationFrame(this.frame);
-  };
+  }
 }
