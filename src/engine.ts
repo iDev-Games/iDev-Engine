@@ -174,7 +174,8 @@ export class Engine {
     if (this.terrain) this.scene.remove(this.terrain);
     this.terrainOff?.();
     const t = Terrain.generate(opts);
-    if (opts.detail !== false) t.addDetail(this.device);
+    if (opts.splat) t.addSplat(this.device);
+    else if (opts.detail !== false) t.addDetail(this.device);
     this.terrain = t;
     this.scene.add(t);
     this.useTerrain(t);

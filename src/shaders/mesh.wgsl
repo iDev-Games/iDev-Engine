@@ -15,6 +15,8 @@ struct MeshU {
   morph: vec4<f32>,       // x = number of targets, y = vertex count
   wind: vec4<f32>,        // x = strength (cells at the sway height), y = gusts per cell, z = speed (rad/s), w = sway height (local y)
   windT: vec4<f32>,       // x = time (s), y = 1 to keep the vertex normal on back faces (leaf cards, grass blades), z = water flow speed (0 = not water), w = water ripple strength
+  splat: vec4<f32>,       // x = 1 for TERRAIN SPLATTING (the base-colour / normal textures are the 2 x 2 ground atlas of render/splatTextures.ts, the UVs carry the rock and dirt weights, the vertex alpha the sand weight), y = cells per tile, z = strength of the large-scale layer
+  weather: vec4<f32>,     // WEATHERING (Material.weather): x = strength (0 = off), y = cells per stain, z = height of the dirt splash at the foot of the object (cells, 0 = none), w = moss on upward faces
 };
 
 /// Wind: a vertex moves with the square of its height, in broad rolling gusts that differ with where the instance stands.
@@ -104,6 +106,7 @@ struct VSOut {
   @location(6) @interpolate(flat) r0: vec3<f32>,      // the normal matrix (object normal -> world normal), per instance
   @location(7) @interpolate(flat) r1: vec3<f32>,
   @location(8) @interpolate(flat) r2: vec3<f32>,
+  @location(9) vsand: f32,                            // terrain splatting: the sand weight (the vertex alpha is 1 - weight, so ordinary meshes read 0)
 };
 
 @vertex
@@ -121,6 +124,7 @@ fn vs(@location(0) p0: vec3<f32>, @location(1) n0: vec3<f32>, @location(2) uv: v
   o.normal = normalize((nm * vec4<f32>(n, 0.0)).xyz);
   o.uv = uv;
   o.vcol = pow(col.rgb, vec3<f32>(2.2));
+  o.vsand = 1.0 - col.a;
   o.lpos = p; o.lnrm = n;
   o.r0 = nm[0].xyz; o.r1 = nm[1].xyz; o.r2 = nm[2].xyz;
   return o;
@@ -141,6 +145,7 @@ fn vsSkin(@location(0) p0: vec3<f32>, @location(1) n0: vec3<f32>, @location(2) u
   o.normal = normalize((sk * vec4<f32>(n, 0.0)).xyz);
   o.uv = uv;
   o.vcol = pow(col.rgb, vec3<f32>(2.2));
+  o.vsand = 0.0;
   o.lpos = p; o.lnrm = n;
   o.r0 = sk[0].xyz; o.r1 = sk[1].xyz; o.r2 = sk[2].xyz;
   return o;
@@ -195,6 +200,34 @@ fn perturbNormal(n: vec3<f32>, wp: vec3<f32>, uv: vec2<f32>, tn: vec3<f32>) -> v
   return normalize(T * invmax * tn.x + B * invmax * tn.y + n * tn.z);
 }
 
+fn wxHash(p: vec3<f32>) -> f32 { return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453); }
+fn wxNoise(p: vec3<f32>) -> f32 {
+  let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
+  let a = mix(mix(wxHash(i), wxHash(i + vec3<f32>(1.0, 0.0, 0.0)), u.x), mix(wxHash(i + vec3<f32>(0.0, 1.0, 0.0)), wxHash(i + vec3<f32>(1.0, 1.0, 0.0)), u.x), u.y);
+  let b = mix(mix(wxHash(i + vec3<f32>(0.0, 0.0, 1.0)), wxHash(i + vec3<f32>(1.0, 0.0, 1.0)), u.x), mix(wxHash(i + vec3<f32>(0.0, 1.0, 1.0)), wxHash(i + vec3<f32>(1.0, 1.0, 1.0)), u.x), u.y);
+  return mix(a, b, u.z);
+}
+/// Weathering of a building, a fence, a wall: a tint of its own per object, broad stains, rain streaks down the walls, a dirty splash at the foot and moss on the faces that look up.
+fn weathered(albedo: vec3<f32>, wp: vec3<f32>, lp: vec3<f32>, ng: vec3<f32>) -> vec3<f32> {
+  let k = mu.weather.x;
+  let sc = 1.0 / max(mu.weather.y, 0.5);
+  let own = wxHash(floor(mu.world[3].xyz * 0.5));                               // where the object stands: its own tone
+  var a = albedo * (1.0 + (own - 0.5) * 0.22 * k);
+  let broad = wxNoise(wp * sc) * 0.6 + wxNoise(wp * sc * 2.7 + vec3<f32>(11.0)) * 0.4;
+  a = a * (1.0 + (broad - 0.5) * 0.95 * k) * mix(vec3<f32>(1.0), vec3<f32>(1.05, 1.0, 0.93), clamp(broad * 2.0 - 0.6, 0.0, 1.0) * k);
+  let vertical = 1.0 - smoothstep(0.35, 0.8, abs(ng.y));
+  let streak = wxNoise(vec3<f32>(wp.x * 1.4 + wp.z * 1.2, wp.y * 0.07, wp.z * 1.1 - wp.x * 0.9));       // stretched along y: runs down the wall
+  a = a * (1.0 - 0.3 * k * smoothstep(0.55, 0.85, streak) * vertical);
+  if (mu.weather.z > 0.0) {
+    let band = mu.weather.z * (0.55 + 0.9 * wxNoise(vec3<f32>(wp.x * 1.7, 3.0, wp.z * 1.7)));
+    let splash = 1.0 - smoothstep(0.0, band, lp.y);
+    a = mix(a, a * vec3<f32>(0.5, 0.42, 0.33), splash * k * 1.1 * vertical);
+  }
+  let up = smoothstep(0.55, 0.8, ng.y);
+  a = mix(a, a * vec3<f32>(0.6, 0.84, 0.42), mu.weather.w * up * smoothstep(0.45, 0.75, wxNoise(wp * sc * 1.9 + vec3<f32>(5.0))));
+  return a;
+}
+
 struct Shaded { rgb: vec3<f32>, alpha: f32, keep: bool };
 
 fn shade(in: VSOut, front: bool) -> Shaded {
@@ -207,6 +240,7 @@ fn shade(in: VSOut, front: bool) -> Shaded {
   var atex = vec4<f32>(0.0);
   var triN = vec3<f32>(0.0);     // the triplanar normal, when used (replaces the UV normal map)
   var useTriN = false;
+  var nuv = in.uv;              // the coordinates the normal map is read with (the splat path replaces the UVs, which carry weights)
   if (mu.extra.y > 0.0) {
     let objSpace = mu.extra.z < 0.5;
     let nn = normalize(select(in.normal, in.lnrm, objSpace));          // object space: the texture is attached to the object and moves, spins and scales with it
@@ -233,6 +267,54 @@ fn shade(in: VSOut, front: bool) -> Shaded {
       if (objSpace) { triN = normalize(in.r0 * triN.x + in.r1 * triN.y + in.r2 * triN.z); }     // back to world space
       useTriN = true;
     }
+  } else if (mu.splat.x > 0.5) {
+    // TERRAIN SPLATTING. Four ground layers (grass, dirt, rock, sand) live in a 2 x 2 atlas with a wrapped gutter round every tile. The weights come from the mesh (uv = rock, dirt;
+    // vsand = sand; grass is the rest), then a HEIGHT BLEND (each layer's height is in the atlas alpha) makes the transitions follow the texture's own structure, not a smooth fade.
+    let tileCells = max(mu.splat.y, 0.5);
+    let sp = in.worldPos.xz / tileCells;
+    nuv = sp;
+    let wr = clamp(in.uv.x, 0.0, 1.0);
+    let wd = clamp(in.uv.y, 0.0, 1.0) * (1.0 - wr);
+    let ws = clamp(in.vsand, 0.0, 1.0) * (1.0 - wr) * (1.0 - wd);
+    let wg = max(1.0 - wr - wd - ws, 0.0);
+    let dpx = dpdx(sp); let dpy = dpdy(sp);
+    let texels = max(max(length(dpx), length(dpy)) * 256.0, 1.0);      // atlas texels of one tile covered by a screen pixel
+    let lodF = log2(texels);
+    let lod = clamp(lodF, 0.0, 3.0);                                    // no further: the gutter is 16 texels, higher mips would read the neighbour tile
+    let fade = smoothstep(0.6, 3.0, lodF);                             // starts early: beyond the capped mip level the texture would only alias                              // far away the detail fades to its average (the terrain's own colour)
+    let f = fract(sp);
+    let inner = (vec2<f32>(16.0) + f * 256.0) / 288.0;
+    let uvG = inner * 0.5;
+    let uvD = uvG + vec2<f32>(0.5, 0.0);
+    let uvR = uvG + vec2<f32>(0.0, 0.5);
+    let uvS = uvG + vec2<f32>(0.5, 0.5);
+    let tg = textureSampleLevel(baseTex, baseSamp, uvG, lod);
+    let td = textureSampleLevel(baseTex, baseSamp, uvD, lod);
+    let tr = textureSampleLevel(baseTex, baseSamp, uvR, lod);
+    let ts = textureSampleLevel(baseTex, baseSamp, uvS, lod);
+    let w4 = vec4<f32>(wg, wd, wr, ws);
+    let hb = w4 + (vec4<f32>(tg.a, td.a, tr.a, ts.a) - 0.5) * 0.5 * smoothstep(vec4<f32>(0.0), vec4<f32>(0.3), w4);
+    let m = max(max(hb.x, hb.y), max(hb.z, hb.w)) - 0.22;
+    var wb = max(hb - vec4<f32>(m), vec4<f32>(0.0));
+    wb = wb / max(wb.x + wb.y + wb.z + wb.w, 1e-4);
+    // MACRO layer: the same four layers again, about 9 times larger and turned, with no height blend and its own (much later) fade: the fine detail is gone beyond a few dozen cells,
+    // this is what keeps the far ground from going flat. Strength mu.splat.z (0 = off).
+    let cr = cos(0.52); let sr = sin(0.52);
+    let spM = vec2<f32>(sp.x * cr - sp.y * sr, sp.x * sr + sp.y * cr) / 9.3;
+    let texelsM = max(max(length(dpx), length(dpy)) / 9.3 * 256.0, 1.0);
+    let lodM = clamp(log2(texelsM), 0.0, 3.0);
+    let fadeM = smoothstep(2.4, 5.0, log2(texelsM));
+    let innerM = (vec2<f32>(16.0) + fract(spM) * 256.0) / 288.0;
+    let uvMG = innerM * 0.5;
+    let broad = textureSampleLevel(baseTex, baseSamp, uvMG, lodM).rgb * w4.x + textureSampleLevel(baseTex, baseSamp, uvMG + vec2<f32>(0.5, 0.0), lodM).rgb * w4.y
+              + textureSampleLevel(baseTex, baseSamp, uvMG + vec2<f32>(0.0, 0.5), lodM).rgb * w4.z + textureSampleLevel(baseTex, baseSamp, uvMG + vec2<f32>(0.5, 0.5), lodM).rgb * w4.w;
+    let macroMul = mix(vec3<f32>(1.0) + (broad / vec3<f32>(0.82) - vec3<f32>(1.0)) * mu.splat.z, vec3<f32>(1.0), fadeM);
+    texel = vec4<f32>(mix(tg.rgb * wb.x + td.rgb * wb.y + tr.rgb * wb.z + ts.rgb * wb.w, vec3<f32>(0.82), fade) * macroMul, 1.0);
+    let ng = textureSampleLevel(normalTex, baseSamp, uvG, lod);
+    let nd = textureSampleLevel(normalTex, baseSamp, uvD, lod);
+    let nr = textureSampleLevel(normalTex, baseSamp, uvR, lod);
+    let ns = textureSampleLevel(normalTex, baseSamp, uvS, lod);
+    ntex = mix(ng * wb.x + nd * wb.y + nr * wb.z + ns * wb.w, vec4<f32>(0.5, 0.5, 1.0, 1.0), fade);
   } else {
     texel = textureSample(baseTex, baseSamp, in.uv);
     ntex = textureSample(normalTex, baseSamp, in.uv);
@@ -245,6 +327,7 @@ fn shade(in: VSOut, front: bool) -> Shaded {
   var alpha = mu.color.a;
   if (mu.params.z > 0.5) { albedo *= texel.rgb; alpha *= texel.a; }
   if (mu.params.w > 0.5) { albedo *= in.vcol; }
+  if (mu.weather.x > 0.0) { albedo = weathered(albedo, in.worldPos, in.lpos, normalize(in.normal)); }
   var rough = mu.params.x;
   var metal = mu.params.y;
   if (mu.maps.y > 0.5) { rough *= mrtex.g; metal *= mrtex.b; }
@@ -258,7 +341,7 @@ fn shade(in: VSOut, front: bool) -> Shaded {
   } else if (mu.maps.x > 0.5) {
     var tn = ntex.xyz * 2.0 - 1.0;
     tn = vec3<f32>(tn.xy * mu.extra.x, tn.z);
-    n = perturbNormal(n, in.worldPos, in.uv, normalize(tn));
+    n = perturbNormal(n, in.worldPos, nuv, normalize(tn));
   }
   if (mu.windT.z > 0.0) {
     // WATER: small waves that travel along the ribbon's v axis, a normal tilted by them, foam towards the banks (u near 0 or 1)

@@ -1,6 +1,7 @@
 import { Geometry } from './geometry';
 import { Material, Texture } from './material';
 import { Group, Mesh } from './sceneMesh';
+import { splatAtlas, ALBEDO_MEAN } from './splatTextures';
 
 /**
  * Heightfield terrain: a grid of heights drawn as chunked meshes with the same lighting, shadows, fog and picking as every other mesh.
@@ -42,6 +43,8 @@ export interface TerrainOptions {
   detailTile?: number;
   /** `engine.addTerrain` only: add the generated grain + normal-map detail textures (default true). */
   detail?: boolean;
+  /** `engine.addTerrain` only: TERRAIN SPLATTING instead of the single detail map: grass, dirt, rock and sand layers (generated in code) blended per pixel by slope, altitude and paint. See `Terrain.addSplat`. Default false. */
+  splat?: boolean;
   /** STREAMING: the height of the world at (x, z) in cells. `Terrain.streaming` fills the grid from it and `scroll` / `follow` fill the strips that come into view. */
   sample?: (x: number, z: number) => number;
   /** Fixed [lowest, highest] height used for the altitude colouring (default: measured from the grid; a streamed terrain must set it so tiles do not change colour as they scroll). */
@@ -109,6 +112,8 @@ export class Terrain extends Group {
   private lodDistances: [number, number];
   private tile: number;
   private detail = false;
+  /** Terrain splatting is on: the vertex UVs carry the rock and dirt weights and the vertex alpha the sand weight (see `addSplat`). */
+  private splat = false;
   private range: [number, number] | null = null;
   private fixedRange: [number, number] | null = null;
   private tintFn: ((x: number, z: number) => [number, number] | null) | null = null;
@@ -492,6 +497,24 @@ export class Terrain extends Group {
     this.refresh();
   }
 
+  /**
+   * TERRAIN SPLATTING: replace the single tiling detail map by four ground layers (grass, dirt, rock, sand), generated in code, blended in the shader per pixel. The weights come from
+   * the same rules that colour the ground (steep = rock, worn patches and painted roads and mud = dirt, low ground = sand, the rest grass), the layer HEIGHTS make the borders follow the
+   * texture's own structure, each layer has its own normal map, and the terrain's colours still tint everything (so biomes, tints and paint keep working). `tile` is the cells per
+   * repeat of a layer (default 6); far away the detail fades to the average colour. Call it once, after creating the terrain (`engine.addTerrain({ splat: true })` does).
+   * Costs eight texture reads per terrain pixel. @experimental
+   */
+  addSplat(device: GPUDevice, o: { tile?: number; macro?: number; seed?: number } = {}) {
+    const a = splatAtlas(o.seed ?? 7);
+    this.material.map = Texture.fromPixels(device, a.size, a.size, a.albedo, { srgb: false });
+    this.material.normalMap = Texture.fromPixels(device, a.size, a.size, a.normal, { srgb: false });
+    this.material.normalScale = 1;
+    this.material.splat = { tile: o.tile ?? 6, macro: o.macro ?? 2.0 };
+    this.detail = true; this.splat = true;
+    for (let id = 0; id < this.chunks.length; id++) this.dirty.add(id);     // the vertex data changes (weights in the UVs and alpha, brighter colours)
+    this.refresh();
+  }
+
   private buildAll() {
     const nc = Math.ceil((this.resolution - 1) / this.chunkSize);
     for (let cz = 0; cz < nc; cz++) for (let cx = 0; cx < nc; cx++) {
@@ -545,7 +568,7 @@ export class Terrain extends Group {
     const cGrass = rgb(pal.grass), cGrass2 = rgb(pal.grass2), cDirt = rgb(pal.dirt), cRock = rgb(pal.rock), cSand = rgb(pal.sand), cSnow = rgb(pal.snow);
     const [hmin, hmax] = this.heightRange();
     const span = Math.max(hmax - hmin, 1e-3);
-    const boost = this.detail ? 1.13 : 1;                         // the albedo grain texture averages about 0.88
+    const boost = this.splat ? 1 / ALBEDO_MEAN : this.detail ? 1.13 : 1;   // the albedo grain texture averages about 0.88 (the splat layers average ALBEDO_MEAN)
     const gox = this.origin[0] / c, goz = this.origin[1] / c;
     let k = 0;
     for (let iz = iz0; iz <= iz1; iz += s) for (let ix = ix0; ix <= ix1; ix += s, k++) {
@@ -555,27 +578,38 @@ export class Terrain extends Group {
       const dx = (this.hAt(ix + s, iz) - this.hAt(ix - s, iz)) / (2 * c * s), dz = (this.hAt(ix, iz + s) - this.hAt(ix, iz - s)) / (2 * c * s);
       const nl = Math.hypot(dx, 1, dz);
       normals[k * 3] = -dx / nl; normals[k * 3 + 1] = 1 / nl; normals[k * 3 + 2] = -dz / nl;
-      uvs[k * 2] = wx / this.tile; uvs[k * 2 + 1] = wz / this.tile;
+      uvs[k * 2] = wx / this.tile; uvs[k * 2 + 1] = wz / this.tile;      // (with splatting these two are overwritten below by the rock and dirt weights)
       // colour by slope and altitude, broken up with noise
       const slope = 1 - 1 / nl;                             // 0 flat .. 1 vertical
       const alt = (hh - hmin) / span;
       const gx = ix + gox, gz = iz + goz;          // noise in WORLD sample units, so a scrolled window keeps its colours
       const n1 = valueNoise(gx * 0.09, gz * 0.09, this.colorSeed + 5), n2 = valueNoise(gx * 0.6, gz * 0.6, this.colorSeed + 9), n3 = valueNoise(gx * 0.031, gz * 0.031, this.colorSeed + 13);
       const mix = (a: number[], b: number[], t: number) => a.map((v, q) => v + (b[q] - v) * Math.min(Math.max(t, 0), 1));
+      let sandAlpha = 255;
       let col = mix(cGrass, cGrass2, n1 * 1.4 - 0.2);
-      col = mix(col, cDirt, (n3 - 0.52) * 4 * (1 - slope * 2));        // worn dirt patches
+      const dirtW = (n3 - 0.52) * 4 * (1 - slope * 2);
+      col = mix(col, cDirt, dirtW);        // worn dirt patches
       // low ground is sandy, except in the border band where the terrain melts into the grassy plain
       const edge = this.edgeBlend > 0 ? Math.min(Math.min(ix, iz, r - 1 - ix, r - 1 - iz) / (r - 1) / this.edgeBlend, 1) : 1;
-      col = mix(col, cSand, (0.12 - alt) * 14 * edge);
-      col = mix(col, cRock, (slope - 0.16) * 9 + (n2 - 0.5) * 0.6);    // steep faces
+      const sandW = (0.12 - alt) * 14 * edge;
+      col = mix(col, cSand, sandW);
+      const rockW = (slope - 0.16) * 9 + (n2 - 0.5) * 0.6;
+      col = mix(col, cRock, rockW);    // steep faces
       col = mix(col, cSnow, (alt - 0.78) * 12 * (1 - slope * 1.6));    // high, gentle ground
-      if (this.tintFn) { const tn = this.tintFn(wx, wz); if (tn) col = mix(col, rgb(tn[0]), tn[1]); }
+      let tintW = 0;
+      if (this.tintFn) { const tn = this.tintFn(wx, wz); if (tn) { col = mix(col, rgb(tn[0]), tn[1]); tintW = tn[1]; } }       // roads, bogs and mud come through the tint: they are dirt for the splat layers
+      let paintW = 0;
       if (this.paintMap) {                                   // painted ground wins over the automatic colouring AND the tint (wheel tracks show in a bog)
         const o = (iz * r + ix) * 4, pa = this.paintMap[o + 3] / 255;
-        if (pa > 0) col = mix(col, [this.paintMap[o], this.paintMap[o + 1], this.paintMap[o + 2]], pa);
+        if (pa > 0) { col = mix(col, [this.paintMap[o], this.paintMap[o + 1], this.paintMap[o + 2]], pa); paintW = pa; }
+      }
+      if (this.splat) {                                      // the layer weights for the shader: uv = rock, dirt; alpha = 1 - sand (so every other mesh, with alpha 1, reads sand 0)
+        const cl = (v: number) => Math.min(Math.max(v, 0), 1);
+        uvs[k * 2] = cl(rockW); uvs[k * 2 + 1] = cl(Math.max(cl(dirtW), paintW, tintW));
+        sandAlpha = 255 * (1 - cl(sandW));
       }
       const grain = (0.88 + 0.24 * n2) * boost;
-      colors[k * 4] = Math.min(255, col[0] * grain); colors[k * 4 + 1] = Math.min(255, col[1] * grain); colors[k * 4 + 2] = Math.min(255, col[2] * grain); colors[k * 4 + 3] = 255;
+      colors[k * 4] = Math.min(255, col[0] * grain); colors[k * 4 + 1] = Math.min(255, col[1] * grain); colors[k * 4 + 2] = Math.min(255, col[2] * grain); colors[k * 4 + 3] = sandAlpha;
     }
     const idx: number[] = [];
     for (let z = 0; z < h - 1; z++) for (let x = 0; x < w - 1; x++) {

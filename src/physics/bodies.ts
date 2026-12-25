@@ -83,6 +83,7 @@ const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const mul = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
 const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
 const norm = (a: V3): V3 => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const qconjq = (q: Q): Q => [-q[0], -q[1], -q[2], q[3]];
 const qmulq = (a: Q, b: Q): Q => [
   a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
   a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
@@ -1145,6 +1146,47 @@ export class BallJoint extends Joint {
   constructor(a: RigidBody, b: RigidBody | null, public anchorA: V3, public anchorB: V3) { super(a, b); }
   prepare() {}
   solve(h: number) { pointConstraint(this.a, this.B, this.anchorA, this.anchorB, h, 0.2); }
+}
+
+/**
+ * A ball joint with LIMITS, for the shoulders, hips and neck of a ragdoll: `swing` is the largest angle (radians) the bone may tilt away from its rest direction, `twist` how far it may
+ * turn about its own axis (the local y of body `a`, which is the axis of a capsule). The rest pose is the pose the joint was made in. The limits are soft rows in the same solver
+ * (they push back, they do not stop dead), and only act past the limit. Without them a ragdoll folds its limbs through the body and twists its skin like a wrung cloth.
+ */
+export class ConeJoint extends BallJoint {
+  private rest: Q;
+  private accSwing = 0;
+  private accTwist = 0;
+  constructor(a: RigidBody, b: RigidBody | null, anchorA: V3, anchorB: V3, public swing = 1.2, public twist = 0.8) {
+    super(a, b, anchorA, anchorB);
+    this.rest = qmulq(qconjq(this.B.quaternion), a.quaternion);          // the rotation of a in b's frame, now
+  }
+  prepare() { this.accSwing = 0; this.accTwist = 0; }
+  solve(h: number) {
+    super.solve(h);
+    const A = this.a, B = this.B;
+    let d = qmulq(qconjq(this.rest), qmulq(qconjq(B.quaternion), A.quaternion));      // the rotation away from the rest pose, in a's frame
+    if (d[3] < 0) d = [-d[0], -d[1], -d[2], -d[3]];
+    const base = qmulq(B.quaternion, this.rest);                                       // a's rest orientation in the world
+    const twistAng = 2 * Math.atan2(d[1], d[3]);                                       // about a's own axis (y)
+    const tl = Math.hypot(d[1], d[3]) || 1, tq: Q = [0, d[1] / tl, 0, d[3] / tl];
+    const s = qmulq(d, qconjq(tq)), sv = Math.hypot(s[0], s[1], s[2]), swingAng = 2 * Math.atan2(sv, s[3]);
+    if (swingAng > this.swing + 0.02 && sv > 1e-6) this.accSwing = this.row(qrotv(base, [s[0] / sv, s[1] / sv, s[2] / sv]), swingAng - this.swing - 0.02, h, this.accSwing);
+    if (Math.abs(twistAng) > this.twist + 0.02) {
+      const sign = twistAng > 0 ? 1 : -1;
+      this.accTwist = this.row(mul(qrotv(base, [0, 1, 0]), sign), Math.abs(twistAng) - this.twist - 0.02, h, this.accTwist);
+    }
+  }
+  /** Push the relative spin about `axis` back (never the other way) by `excess` radians; returns the accumulated impulse. */
+  private row(axis: V3, excess: number, h: number, acc: number): number {
+    const A = this.a, B = this.B, ia = A.invIw(axis), ib = B.invIw(axis), kk = dot(axis, ia) + dot(axis, ib);
+    if (kk < 1e-12) return acc;
+    const rel = dot(sub(A.angularVelocity, B.angularVelocity), axis);
+    const total = Math.min(0, acc + (-rel - 0.1 / h * excess) / kk), j = total - acc;
+    if (A.invMass > 0) A.angularVelocity = add(A.angularVelocity, mul(ia, j));
+    if (B.invMass > 0) B.angularVelocity = sub(B.angularVelocity, mul(ib, j));
+    return total;
+  }
 }
 
 /**

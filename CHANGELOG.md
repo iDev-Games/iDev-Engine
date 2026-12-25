@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.2
+
+- **Locks and keys:** `Inventory`, `Locks` (keys, lockpicking that takes time and can snap, force with noise, save and load) in `game/locks.ts`; in the world demo every shed is locked and its key lies nearby (E to pick up, E at the door).
+- **Weathering:** `Material.weather` (own tone per object, stains, rain streaks, a dirty foot, moss on roofs) for buildings, fences and walls; on in the world demo (`?wear=0` for the plain look).
+- **Ragdoll joint limits:** `ConeJoint` (a ball joint with swing and twist limits); `RigRagdoll` uses it for the spine, neck, hips and shoulders, so shot ragdolls no longer fold double or twist their skin into mush (a free ragdoll folded to 3 rad; limited, the spine stays under 0.7).
+- **Bring your own sounds:** a loaded sound named like a built-in replaces it (`audio.loadAll({ gunshot: 'shot.ogg', 'footstep:wood': 'wood.ogg', 'gunshot.2': ... })`), so a game written against the synthesised sounds plays real recordings with no code change; `method:kind` names and numbered variants; `overrideFor`, `unload`, `loadAll`.
+- **Terrain splatting:** `Terrain.addSplat(device)` / `engine.addTerrain({ splat: true })` (on in the world demo, `?splat=0` to compare): grass, dirt, rock and sand layers generated in code, blended per pixel with a height blend, each with its own normal map, tinted by the terrain's colours. Roads, bogs and painted ground are dirt, steep ground rock, low ground sand. No new texture bindings (one atlas in the existing slots).
+
 ## 0.7.1
 
 - **Leaning fix and low ready:** the weapon's hold point now rolls about the eye together with the camera when leaning, so the sights stay on the line (before, only the weapon turned about its grip and the rear and front sights drifted apart). The resting pose is lower and further back, at the waist.

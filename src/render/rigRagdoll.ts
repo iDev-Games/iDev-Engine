@@ -1,5 +1,5 @@
 import type { Object3D } from './sceneMesh';
-import { PhysicsWorld, RigidBody, BallJoint, HingeJoint } from '../physics/bodies';
+import { PhysicsWorld, RigidBody, BallJoint, ConeJoint, HingeJoint } from '../physics/bodies';
 import { qmul, qconj, qrot, qfromto, qnorm, type Q, type V3 } from '../physics/articulated';
 
 /**
@@ -28,6 +28,9 @@ export interface RigBone {
   radius: number;
   /** Mass share (relative). */
   weight: number;
+  /** Ball joints only: the largest tilt (radians) from the rest direction and the largest turn about the bone's own axis (`ConeJoint`); without them the joint is free. */
+  swing?: number;
+  twist?: number;
   /** A hinge instead of a ball joint to the parent bone: [min, max] radians of bend about the joint's local x (knees [0, 2.4], elbows [-2.4, 0]). */
   hinge?: [number, number];
 }
@@ -35,15 +38,15 @@ export interface RigBone {
 /** The bones of a `lowPolyPerson` / villager rig (a humanoid with 13 joints), parents first. */
 export const PERSON_BONES: RigBone[] = [
   { joint: 'pelvis', to: 'spine', radius: 0.26, weight: 12 },
-  { joint: 'spine', to: 'head', radius: 0.24, weight: 26 },
-  { joint: 'head', extend: 0.5, up: true, radius: 0.2, weight: 5 },
-  { joint: 'armL_u', to: 'armL_l', radius: 0.09, weight: 2.5 },
+  { joint: 'spine', to: 'head', radius: 0.24, weight: 26, swing: 0.55, twist: 0.35 },
+  { joint: 'head', extend: 0.5, up: true, radius: 0.2, weight: 5, swing: 0.85, twist: 0.7 },
+  { joint: 'armL_u', to: 'armL_l', radius: 0.09, weight: 2.5, swing: 2.2, twist: 0.8 },
   { joint: 'armL_l', to: 'offhand', radius: 0.08, weight: 1.5, hinge: [-2.4, 0] },
-  { joint: 'armR_u', to: 'armR_l', radius: 0.09, weight: 2.5 },
+  { joint: 'armR_u', to: 'armR_l', radius: 0.09, weight: 2.5, swing: 2.2, twist: 0.8 },
   { joint: 'armR_l', to: 'weapon', radius: 0.08, weight: 1.5, hinge: [-2.4, 0] },
-  { joint: 'legL_u', to: 'legL_l', radius: 0.13, weight: 8 },
+  { joint: 'legL_u', to: 'legL_l', radius: 0.13, weight: 8, swing: 1.5, twist: 0.45 },
   { joint: 'legL_l', extend: 0.8, radius: 0.11, weight: 4, hinge: [0, 2.4] },
-  { joint: 'legR_u', to: 'legR_l', radius: 0.13, weight: 8 },
+  { joint: 'legR_u', to: 'legR_l', radius: 0.13, weight: 8, swing: 1.5, twist: 0.45 },
   { joint: 'legR_l', extend: 0.8, radius: 0.11, weight: 4, hinge: [0, 2.4] },
 ];
 
@@ -139,7 +142,8 @@ export class RigRagdoll {
         const bend = 2 * Math.atan2(s.node.quaternion[0], s.node.quaternion[3]);
         const [lo, hi] = s.spec.hinge;
         world.addJoint(new HingeJoint(A, B, la, lb, qrot(qconj(A.quaternion), wx), qrot(qconj(B.quaternion), wx), [lo - bend, hi - bend]));
-      } else world.addJoint(new BallJoint(A, B, la, lb));
+      } else if (s.spec.swing !== undefined) world.addJoint(new ConeJoint(A, B, la, lb, s.spec.swing, s.spec.twist ?? 0.8));
+      else world.addJoint(new BallJoint(A, B, la, lb));
     }
     this.sync();
   }

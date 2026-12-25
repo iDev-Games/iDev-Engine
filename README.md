@@ -4,7 +4,7 @@
 
 > **The WebGPU game engine for worlds that break, flow and move.** Physics that runs on the GPU: castles collapse, water floods, sand piles up, a hundred thousand soldiers march and thousands of ragdolls tumble, while you reshape the terrain under them. A full 3D engine around it, **no asset files**, and documentation written for the AI coding assistants that will use it. `npm i idev-engine`
 
-> **Status: v0.7.1 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
+> **Status: v0.7.2 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
 
 <p align="center">
 <a href="https://idev-games.github.io/iDev-Engine/app.html?demo=battle"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/castle-readme.gif" width="49%" alt="A castle collapsing under a blast, rubble and soldiers thrown into ragdolls" /></a>
@@ -26,6 +26,14 @@
 </table>
 
 All demos: https://idev-games.github.io/iDev-Engine/examples.html (needs a WebGPU browser: Chrome, Edge, Safari 26 or Firefox).
+
+## New in 0.7.2
+
+- **Ground with texture.** Terrain splatting (`engine.addTerrain({ splat: true })`, on in the world demo): grass, dirt, rock and sand layers generated in code, blended per pixel by slope, altitude and paint, with their own normal maps, a height blend so the edges follow the stones, and a large-scale layer so the distance is not flat. Roads and mud are dirt, steep ground is rock.
+- **Weathered buildings.** `Material.weather`: an own tone per building, stains, rain streaks down the walls, a dirty foot, moss on roofs. Fences and walls too.
+- **Your own sounds.** A loaded sound named like a built-in (`gunshot`, `footstep:wood`, `explosion`, `chirp:caw`, numbered variants) replaces it everywhere with no change to game code: `await engine.audio.loadAll({ gunshot: 'shot.ogg', 'footstep:wood': 'wood.ogg' })`. The fast way (everything procedural) and the best way (your recordings) are the same game.
+- **Locks, keys and loot.** `Inventory` and `Locks`: keys that open their lock, lockpicking that takes time and can snap, force with noise, saves. In the world demo every shed is locked and its key lies nearby.
+- **Ragdolls that hold together.** `ConeJoint` (swing and twist limits) in the spine, neck, hips and shoulders: a shot ragdoll no longer folds double or twists its skin into mush.
 
 ## New in 0.7.1
 
@@ -140,7 +148,7 @@ from code with its own documentation.
 **What exists today (0.7):** everything above, plus an endless streamed world (`WorldGen`, `DayNight`, buildings, props, life), generated people (`lowPolyPerson`, `addFace`, `shell`, `hand`, `foot`, skinned rigs), procedural ambience (`Ambience`), plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
 metal-rough, emissive and AO maps, transparency, point and spot lights, a movable sun, image-based lighting (environments), shadows, SSAO, bloom, fog, `Raycaster` picking, glTF 2.0 import
 with skinning and animation, first-person and orbit cameras, a player-versus-rubble collider, procedural terrain you can reshape and paint, procedural models, rigid bodies with joints, motors and suspension, a drivable `Vehicle`, a character controller, floating in GPU water, effects (fire, smoke, sparks), a HUD and world labels (`engine.ui`) and procedural sound (`engine.audio`).
-**Not built yet:** color grading and motion blur, water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true texture splatting (terrain painting colors the vertices), music and loading your own sound files, in-game text input. If you need one of
+**Not built yet:** color grading and motion blur, water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true per-photo texture splatting (a generated four-layer splat exists: `Terrain.addSplat`, 0.7.2), in-game text input. If you need one of
 those today, say so to the user instead of faking it.
 
 ### Which class for which job
@@ -287,7 +295,7 @@ subsystem, with the measurements and the mistakes already made.
 - KTX2 / Basis compressed textures (meshopt-compressed files from `gltfpack -cc` load fine; Draco needs your own decoder: `loadGLTF(..., { draco })`).
 - Exact convex-hull colliders (any mesh can already be approximated with boxes: `physics.addMesh(mesh, { shape: 'mesh' })`).
 - Color grading and motion blur (bloom, FXAA, SSAO, depth of field, TAA and tone mapping exist); mesh level of detail.
-- True terrain texture splatting: the ground is coloured by slope and height with one tiling detail map (painting colours works, blending real surface textures does not yet). 2D and sprites are out of scope.
+- Terrain splatting uses four generated layers (grass, dirt, rock, sand): your own ground photos as layers, a snow layer and sand on hilly ground are not done. Models and textures cannot be replaced by your own files by name yet (sounds can). 2D and sprites are out of scope.
 - A stable API: it is a preview until 1.0 (the main entry point is the supported surface; `idev-engine/advanced` has no promise).
 - Crowd ragdolls (GPU, thousands at once) are **passive**: they fall and lie down but do not balance or get up. The **active** balancing ragdoll is a CPU solver for one hero character. Individual people can fall as CPU ragdolls (`RigRagdoll`, 11 bodies in the rigid-body world).
 - Performance numbers come from **one GPU, an NVIDIA GeForce RTX 4070** (headless, +-10% run to run). **Help us test other hardware:** run `npm run gpu-report` (about a minute, needs Chrome or Edge) and paste the JSON into an issue; it records your GPU, the browser and four repeatable scenes. URL tuning knobs (`?ts=`, `?sub=`...) work only on the demo pages, never in the library.

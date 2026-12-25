@@ -296,7 +296,7 @@ export class MeshPass {
   private white: GPUTexture;
   private whiteView: GPUTextureView;
   private sampler: GPUSampler;
-  private uniData = new Float32Array(72);
+  private uniData = new Float32Array(80);
   private morphDummy!: GPUBuffer;
   private lightData = new ArrayBuffer(16 + MAX_LIGHT_SLOTS * 64);
   private opaque: Mesh[] = [];
@@ -479,7 +479,7 @@ export class MeshPass {
       s = {
         inst: this.device.createBuffer({ size: n * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshInst' }),
         cap: n,
-        uni: s?.uni ?? this.device.createBuffer({ size: 288, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
+        uni: s?.uni ?? this.device.createBuffer({ size: 320, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
         last: new Float32Array(0), bg: new Map(), jointCap: 0, joints: s?.joints,
       };
       this.meshes.set(m, s);
@@ -519,6 +519,8 @@ export class MeshPass {
     u[60] = nt; u[61] = m.geometry.vertexCount; u[62] = 0; u[63] = 0;
     u[64] = mt.windStrength; u[65] = mt.windScale; u[66] = mt.windSpeed; u[67] = Math.max(1e-3, mt.windHeight);
     u[68] = performance.now() / 1000 % 3600; u[69] = mt.keepNormals ? 1 : 0; u[70] = mt.waterSpeed; u[71] = mt.waterRipple;
+    u[72] = mt.splat ? 1 : 0; u[73] = mt.splat?.tile ?? 6; u[74] = mt.splat?.macro ?? 0; u[75] = 0;
+    u[76] = mt.weather?.strength ?? 0; u[77] = mt.weather?.scale ?? 7; u[78] = mt.weather?.dirt ?? 0; u[79] = mt.weather?.moss ?? 0;
     this.device.queue.writeBuffer(s.uni, 0, u);
     return s;
   }

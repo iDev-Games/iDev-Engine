@@ -71,11 +71,13 @@ export { Sfx } from './audio/sfx';
 export { Ambience, type AmbienceState } from './audio/ambience';
 export { Input } from './input/input';
 export { FlowField } from './crowd/navigation';
+export { Inventory, Locks, Lock, LockPick, type LockOptions, type UseResult } from './game/locks';
 export { Clock, Scenes, saveGame, loadGame, listSaves, deleteSave, type GameScene, type Handle, type Ease } from './game/kit';
 export { UI, Widget, Bar, Label, makeTextMesh, type TextOptions, type Anchor } from './ui/ui';
 export { Effects, type EffectStyle, type BurstOptions, type Emitter } from './render/effects';
 export { Budget, type BudgetLevel, type BudgetStatus } from './core/budget';
-export { PhysicsWorld, RigidBody, BallJoint, HingeJoint, DistanceJoint, FixedJoint, type ShapeDef, type SimpleShape, type CompoundChild, type BodyOptions, type RayBodyHit, type GroundSurface } from './physics/bodies';
+export { PhysicsWorld, RigidBody, BallJoint, ConeJoint, HingeJoint, DistanceJoint, FixedJoint, type ShapeDef, type SimpleShape, type CompoundChild, type BodyOptions, type RayBodyHit, type GroundSurface } from './physics/bodies';
+export { splatAtlas, SPLAT_TILE, SPLAT_PAD, SPLAT_ATLAS, ALBEDO_MEAN } from './render/splatTextures';
 export { Terrain, type TerrainOptions, type TerrainPalette, type TerrainLayer } from './render/terrain';
 export { Environment, brightestDirection, parseHDR, gradientEquirect, type EquirectImage, type GradientOptions, type EnvironmentOptions } from './render/environment';
 

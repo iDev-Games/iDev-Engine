@@ -24,6 +24,7 @@ export class Sfx {
   private gesture = false;
 
   constructor() {
+    this.wrapOverridable();
     // every click and key press (not only the first) tries to start or resume the context: a context made while the tab had no activation stays suspended until a later gesture
     const unlock = () => { this.gesture = true; this.ensure(); };
     window.addEventListener('pointerdown', unlock);
@@ -93,6 +94,59 @@ export class Sfx {
   }
   /** Has a sound been loaded under this name? */
   has(name: string): boolean { return this.bank.has(name); }
+  /** Forget a loaded sound (the built-in synthesised one, if there is one, plays again). */
+  unload(name: string): boolean { return this.bank.delete(name); }
+  /** Load several sounds at once: `await audio.loadAll({ gunshot: 'a.ogg', 'footstep:grass': 'g.ogg', 'gunshot.2': b })`. */
+  async loadAll(files: Record<string, string | Blob | ArrayBuffer>): Promise<void> {
+    await Promise.all(Object.entries(files).map(([name, src]) => this.load(name, src)));
+  }
+
+  /**
+   * BRING YOUR OWN SOUNDS: a loaded sound named like a built-in one REPLACES it, so a game written against the synthesised sounds (`audio.gunshot(at)`, `audio.footstep('grass')`) plays
+   * your recordings with no change to its code. Names: the method (`gunshot`, `explosion`, `axeChop`, `treeFall`, `cannon`, `impact`, `splash`, `chirp`, `cricket`, `footstep`, `exhaustPop`,
+   * `click`, `win`, `lose`), optionally `method:kind` for the ones with a kind (`footstep:grass`, `footstep:wood`, `chirp:caw`), and `.1`, `.2`... for variants chosen at random
+   * (`gunshot.1`, `gunshot.2`; `footstep:grass.1`). A more specific name wins (`footstep:grass` over `footstep`). Looping sounds (engine, wind, rain, tyres, rumble) stay synthesised.
+   */
+  static readonly OVERRIDABLE = ['explosion', 'axeChop', 'treeFall', 'cannon', 'gunshot', 'impact', 'splash', 'chirp', 'cricket', 'footstep', 'exhaustPop', 'click', 'win', 'lose'] as const;
+  /** Which loaded sound would play for `method` (and `kind`), or null when the synthesised one plays. */
+  overrideFor(method: string, kind?: string): string | null {
+    const names = [...this.bank.keys()];
+    const group = (base: string) => names.filter((n) => n === base || (n.startsWith(base + '.') && /^\d+$/.test(n.slice(base.length + 1))));
+    for (const base of kind ? [`${method}:${kind}`, method] : [method]) {
+      const g = group(base);
+      if (g.length) return g[Math.floor(Math.random() * g.length)];
+    }
+    return null;
+  }
+  private wrapOverridable() {
+    // per method: which argument is the kind, where the position is, how loud and how late (all optional)
+    const spec: Record<string, (a: unknown[]) => { kind?: string; at?: V3; volume?: number; rate?: number; delay?: number }> = {
+      explosion: (a) => ({ at: a[0] as V3 }), axeChop: (a) => ({ at: a[0] as V3 }), cannon: (a) => ({ at: a[0] as V3 }), gunshot: (a) => ({ at: a[0] as V3 }),
+      treeFall: (a) => ({ delay: (a[0] as number | undefined) ?? 1.8, at: a[1] as V3 }),
+      impact: (a) => ({ at: a[2] as V3, volume: Math.min(1, ((a[0] as number) || 0) / 30), rate: 1.3 / Math.sqrt(Math.max(0.5, (a[1] as number | undefined) ?? 1)) }),
+      splash: (a) => ({ at: a[1] as V3, volume: Math.min(1, 0.4 + 0.3 * ((a[0] as number | undefined) ?? 1)) }),
+      chirp: (a) => ({ kind: (a[0] as string | undefined) ?? 'tweet', at: (a[1] as { at?: V3 } | undefined)?.at, volume: (a[1] as { volume?: number } | undefined)?.volume, rate: (a[1] as { pitch?: number } | undefined)?.pitch }),
+      cricket: (a) => ({ at: a[0] as V3, volume: (a[1] as number | undefined) ?? 1 }),
+      footstep: (a) => ({ kind: (a[0] as string | undefined) ?? 'grass', volume: Math.min(1, 0.35 + ((a[1] as number | undefined) ?? 0.6)), at: a[2] as V3 }),
+      exhaustPop: (a) => ({ at: a[0] as V3, volume: Math.min(1, 0.4 + 0.4 * ((a[1] as number | undefined) ?? 1)) }),
+      click: () => ({}), win: () => ({}), lose: () => ({}),
+    };
+    const self = this as unknown as Record<string, (...a: unknown[]) => unknown>;
+    for (const name of Sfx.OVERRIDABLE) {
+      const synth = self[name].bind(this) as (...a: unknown[]) => unknown, f = spec[name];
+      self[name] = (...args: unknown[]) => {
+        if (this.bank.size) {
+          const o = f(args), key = this.overrideFor(name, o.kind);
+          if (key) {
+            const play = () => this.play(key, { volume: o.volume, rate: (o.rate ?? 1) * (0.96 + Math.random() * 0.08), at: o.at });
+            if (o.delay) setTimeout(play, o.delay * 1000); else play();
+            return undefined;
+          }
+        }
+        return synth(...args);
+      };
+    }
+  }
 
   /** Play a loaded sound: `volume` 0..1 (default 1), `rate` playback speed (pitch, default 1), `at` a world position for 3D sound, `loop`. Returns the node (`.stop()`), or null before the first user gesture. */
   play(name: string, o: { volume?: number; rate?: number; at?: V3; loop?: boolean } = {}): AudioBufferSourceNode | null {

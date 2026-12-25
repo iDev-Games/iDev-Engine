@@ -57,6 +57,17 @@ export interface MaterialOptions {
    * stream), tilts the normal by `ripple` (default 1) and adds foam where u nears the edges. Use with `transparent: true`, a dark colour and a low roughness. See `carveRiver`. @experimental
    */
   water?: { speed?: number; ripple?: number };
+  /**
+   * TERRAIN SPLATTING (`Terrain.addSplat` sets it up): `map` and `normalMap` are the 2 x 2 ground atlas of `splatAtlas()` and the shader blends grass, dirt, rock and sand by weights the mesh
+   * carries (uv = rock, dirt; vertex alpha = 1 - sand). `tile` is how many cells one repeat of a layer covers (default 6); `macro` (default 2.0, 0 = off) is the strength of the large-scale layer (about 9 times bigger) that keeps far ground from going flat. @experimental
+   */
+  splat?: { tile?: number; macro?: number } | null;
+  /**
+   * WEATHERING for buildings, fences and walls (the base-colour texture stays underneath): `strength` 0..1.5 (0 = off) of an own tone per object, broad stains (`scale` cells across, default 7)
+   * and rain streaks down the walls; `dirt` = height in cells of a dirty splash at the foot of the object (0 = none; the object's origin must be on the ground, as a building's is);
+   * `moss` 0..1 on faces that look up (roofs, ledges). Needs the mesh normals. @experimental
+   */
+  weather?: { strength?: number; scale?: number; dirt?: number; moss?: number } | null;
 }
 
 /**
@@ -89,6 +100,10 @@ export class Material {
   windStrength: number; windScale: number; windSpeed: number; windHeight: number;
   keepNormals: boolean;
   waterSpeed: number; waterRipple: number;
+  /** Terrain splatting on (see `MaterialOptions.splat`). */
+  splat: { tile: number; macro: number } | null;
+  /** Weathering (see `MaterialOptions.weather`); assign `{ strength: 0.6, dirt: 1.2, moss: 0.3 }` to turn it on for an existing material. */
+  weather: { strength?: number; scale?: number; dirt?: number; moss?: number } | null;
   /** True when the mesh must be drawn in the blended pass. */
   get isTransparent(): boolean { return this.transparent || this.opacity < 1; }
   constructor(o: MaterialOptions = {}) {
@@ -112,6 +127,8 @@ export class Material {
     this.windStrength = o.wind?.strength ?? 0; this.windScale = o.wind?.scale ?? 0.2; this.windSpeed = o.wind?.speed ?? 1.6; this.windHeight = o.wind?.height ?? 1;
     this.keepNormals = o.keepNormals ?? false;
     this.waterSpeed = o.water ? (o.water.speed ?? 0.6) : 0; this.waterRipple = o.water?.ripple ?? 1;
+    this.splat = o.splat ? { tile: o.splat.tile ?? 6, macro: o.splat.macro ?? 2.0 } : null;
+    this.weather = o.weather ?? null;
   }
 }
 

@@ -1,5 +1,5 @@
 import {
-  Ambience, Gearbox, SpotLight, WorldQuery, Decals, Viewmodel, RigRagdoll, lowPolyMarksman, MARKSMAN_VIEW,
+  Ambience, Gearbox, SpotLight, WorldQuery, Decals, Viewmodel, RigRagdoll, lowPolyMarksman, MARKSMAN_VIEW, Inventory, Locks, torusGeometry,
   Building, buildBuilding, fenceModel, lakeGeometry, lampModel, signModel, wallModel, wellModel, boxGeometry, Animal, Npc, TOPICS, answer, compassWord, greeting, lowPolyBird, lowPolyDeer, lowPolyDuck, lowPolyRabbit, makePersona, poseBird, poseDeer, poseDuck, poseRabbit, poseVillager, villageName, type Pose, type PropModel, type PropSite, CarDamage, DayNight, Group, PointLight, Terrain, planBuilding, type BuildingSite, WorldGen, cylinderGeometry, DEFENDER_VEHICLE, Engine, FoliageField, FpsController, Geometry, Material, Mesh, Texture, Vehicle,
   barkTextures, carveRiver, fallenLog, flowerPatch, generateBush, generateRock, lilyPad, mushroomCluster, reedClump, flowPath, fbm, generateTree, planRoute, grassTuft, leafTexture, lowPolyDefender, lowPolyPerson, meshesFromModel, proceduralMaterial, TREE_SPECIES,
   type BarkKind, type FoliageVariant, type River,
@@ -23,7 +23,8 @@ async function main() {
   const gen = new WorldGen({ seed: Number(q.get('ts_seed') ?? 5), height: Number(q.get('th') ?? (hills ? 110 : 26)), scale: Number(q.get('ts') ?? (hills ? 5.5 : 1.6)), ridge: hills ? 0.05 : 0.12, start: [0, -30], routeCost: woods, riverChance: q.get('river') === '0' ? 0 : 0.85 });
   const terrain = Terrain.streaming(gen.height, { size: SIZE, resolution: 513, range: gen.range, seed: 5, palette, tint: gen.tint }, [0, -30]);
   engine.scene.add(terrain);
-  terrain.addDetail(engine.device);
+  if (new URLSearchParams(location.search).get('splat') === '0') terrain.addDetail(engine.device);   // ?splat=0: the old single detail map, to compare
+  else terrain.addSplat(engine.device);                                                                  // grass, dirt, rock and sand layers blended per pixel
   engine.useTerrain(terrain);
   // THE HORIZON: a second, coarse terrain (16 km across, one sample per 64 cells, the hills only: no roads or rivers) lies 2.5 cells under the real one and follows you too, so the land runs on to the fog instead of ending at the window
   // Under the real terrain's window it dips 40 cells instead (a river's trench is deeper than 2.5, and the horizon would cover it): `carveHorizon` re-samples it when the window scrolls.
@@ -272,11 +273,32 @@ async function main() {
   // gen.buildings() are sites (a village round each town); the ones within 520 cells get meshes, the ones within 130 get static boxes for the car, E opens the door
   // nearest to you, at night the lit ones glow and get a light per room (at most 6).
   const wallPaint = proceduralMaterial(d, 'plaster', { color: 0xffffff });
+  // WEATHERING for the houses: tones of their own, stains, rain streaks, a dirty foot, moss on the roofs (`?wear=0` turns it off to compare)
+  const weatherOn = new URLSearchParams(location.search).get('wear') !== '0';
   const bm = {
     wall: wallPaint, floor: proceduralMaterial(d, 'wood', { color: 0xffffff, tile: 7, bump: 1.1 }), roof: proceduralMaterial(d, 'brick', { color: 0xffffff }),
     trim: new Material({ color: 0xffffff, roughness: 0.6 }), door: proceduralMaterial(d, 'wood', { color: 0xffffff, tile: 5, bump: 1.2, roughness: 0.8 }), furniture: proceduralMaterial(d, 'wood', { color: 0xffffff, tile: 4, bump: 1.2 }), cloth: proceduralMaterial(d, 'cloth', { color: 0xffffff, tile: 3 }), books: proceduralMaterial(d, 'leather', { color: 0xffffff, tile: 7, bump: 0.28 }), metal: new Material({ color: 0xffffff, roughness: 0.4, metalness: 0.6 }),
     glassDark: new Material({ color: 0x1d2a33, roughness: 0.05, metalness: 0.3, opacity: 0.6, transparent: true }),
     glassLit: new Material({ color: 0x3a3022, roughness: 0.1, metalness: 0, opacity: 0.85, transparent: true, emissive: 0xffc77a, emissiveIntensity: 0 }),
+  };
+  if (weatherOn) {
+    bm.wall.weather = { strength: 0.9, scale: 7, dirt: 1.3 };
+    bm.roof.weather = { strength: 0.7, scale: 5, moss: 0.5 };
+    bm.trim.weather = { strength: 0.5, scale: 4, dirt: 1.0 };
+    bm.door.weather = { strength: 0.5, scale: 3, dirt: 0.8 };
+  }
+  // LOCKS AND KEYS (game/locks.ts): the sheds are locked (nobody lives in them); a key lies on the ground a few cells away. E picks it up, E at the door unlocks it with the key.
+  const inv = new Inventory(), locks = new Locks();
+  interface KeyPickup { lockId: string; key: string; mesh: Group; x: number; z: number }
+  const keyPickups: KeyPickup[] = [];
+  const keyMat = new Material({ color: 0xe0b84a, roughness: 0.28, metalness: 0.9 });
+  const makeKey = (lockId: string, key: string, x: number, z: number) => {
+    const g = new Group(), ring = new Mesh(torusGeometry(0.22, 0.07, 8, 14), keyMat), shaft = new Mesh(boxGeometry(0.1, 0.1, 0.62), keyMat), t1 = new Mesh(boxGeometry(0.1, 0.2, 0.1), keyMat), t2 = new Mesh(boxGeometry(0.1, 0.14, 0.1), keyMat);
+    ring.position = [0, 0, -0.5]; shaft.position = [0, 0, 0]; t1.position = [0, -0.1, 0.2]; t2.position = [0, -0.07, 0.04];
+    ring.setEuler(Math.PI / 2, 0, 0); g.add(ring, shaft, t1, t2); g.scale = [1.4, 1.4, 1.4];
+    for (const m of g.children) (m as Mesh).castShadow = true;
+    g.position = [x, terrain.heightAt(x, z) + 0.9, z]; engine.scene.add(g);
+    keyPickups.push({ lockId, key, mesh: g, x, z });
   };
   let dropNpcsHook: (l: LiveB) => void = () => {};
   interface LiveB { site: BuildingSite; b: Building; group: Group; doors: Mesh[]; items: { mesh: Mesh; body: ReturnType<typeof physics.addBody> }[]; bodies: ReturnType<typeof physics.addBody>[]; lights: PointLight[] }
@@ -294,6 +316,11 @@ async function main() {
     add(b.plan.lit ? 'glassLit' : 'glassDark', B.glass, false);
     const doors = b.model.doors.map((dm) => { const m = new Mesh(new Geometry(dm.geometry as never), bm.door); m.position = [...dm.pivot] as [number, number, number]; group.add(m); return m; });
     engine.scene.add(group);
+    if (site.kind === 'shed' && !locks.get(site.key)) {                       // a locked shed and its key on the ground, 8-11 cells from the door
+      const key = 'key:' + site.key;
+      locks.add(site.key, { key, difficulty: 2, strength: 3, name: 'the shed' });
+      if (!inv.has(key)) { const a = Math.sin(site.seed * 12.9898) * 43758.5453 % (Math.PI * 2), r = 8 + (Math.abs(Math.sin(site.seed * 78.233)) * 3); makeKey(site.key, key, site.x + Math.cos(a) * r, site.z + Math.sin(a) * r); }
+    }
     return { site, b, group, doors, items: [], bodies: [], lights: [] };
   };
   const dropBodies = (l: LiveB) => { for (const bd of l.bodies) physics.removeBody(bd); l.bodies.length = 0; };
@@ -308,7 +335,14 @@ async function main() {
     }
   };
   const dropItems = (l: LiveB) => { for (const i of l.items) { physics.removeBody(i.body); engine.scene.remove(i.mesh); i.mesh.geometry.dispose(); for (const c of i.mesh.children) (c as Mesh).geometry?.dispose(); } l.items.length = 0; };
-  const destroyBuilding = (l: LiveB) => { dropNpcsHook(l); dropBodies(l); dropItems(l); for (const li of l.lights) engine.scene.remove(li); engine.scene.remove(l.group); for (const c of l.group.children) (c as Mesh).geometry?.dispose(); };
+  const collectKey = (): boolean => {
+    for (let i = 0; i < keyPickups.length; i++) {
+      const k = keyPickups[i];
+      if (Math.hypot(k.x - fps.x, k.z - fps.z) < 3.6) { inv.add(k.key); engine.scene.remove(k.mesh); keyPickups.splice(i, 1); engine.ui.toast?.('Picked up a shed key'); engine.audio.click(); return true; }
+    }
+    return false;
+  };
+  const destroyBuilding = (l: LiveB) => { for (let i = keyPickups.length - 1; i >= 0; i--) if (keyPickups[i].lockId === l.site.key) { engine.scene.remove(keyPickups[i].mesh); keyPickups.splice(i, 1); } dropNpcsHook(l); dropBodies(l); dropItems(l); for (const li of l.lights) engine.scene.remove(li); engine.scene.remove(l.group); for (const c of l.group.children) (c as Mesh).geometry?.dispose(); };
   let nightNow = 0;
   const syncBuildings = (fx: number, fz: number) => {
     const sites = gen.buildings(), keys = new Set<string>();
@@ -344,6 +378,9 @@ async function main() {
     let best: { l: LiveB; index: number; distance: number } | null = null;
     for (const l of liveB.values()) { if (!l.b.near(x, z, 10)) continue; const n = l.b.nearestDoor(x, z, 8); if (n && (!best || n.distance < best.distance)) best = { l, ...n }; }
     if (!best) return false;
+    const r = locks.use(best.l.site.key, inv);                                // a locked door stays shut unless the player has its key
+    if (!r.opened) { engine.ui.toast?.(r.need ? `Locked: ${r.name} needs its key` : `Locked: ${r.name}`); engine.audio.click(); return true; }
+    if (r.reason === 'unlocked') engine.ui.toast?.(`Unlocked ${r.name} with the key`);
     best.l.b.toggleDoor(best.index);
     return true;
   };
@@ -380,6 +417,7 @@ async function main() {
   const debris: { body: PBody; node: Group | Mesh }[] = [];
   const lampLights: PointLight[] = [];
   const plankMat = new Material({ color: 0x8a6a48, roughness: 0.85 });
+  if (weatherOn) { propMat.wood.weather = { strength: 0.8, scale: 3 }; propMat.paint.weather = { strength: 0.9, scale: 3 }; plankMat.weather = { strength: 0.8, scale: 3 }; }   // fences and walls: stains and streaks (their origin is not on the ground, so no dirty foot)
   const gnd = (x: number, z: number) => terrain.heightAt(x, z);
   const sectionModels = (s: PropSite): PropModel[] => {
     if (s.kind === 'fence' || s.kind === 'wall') {
@@ -868,6 +906,7 @@ async function main() {
     }
     if (k === 'e' && !(mode === 'walk' && fps.canLean)) {                                          // while aiming E leans instead of using things
       if (mode === 'walk' && (() => { const n = nearestNpc(fps.x, fps.z, 8); if (!n) return false; let dd = 99; for (const l of liveB.values()) { if (!l.b.near(fps.x, fps.z, 10)) continue; const q = l.b.nearestDoor(fps.x, fps.z, 8); if (q && q.distance < dd) dd = q.distance; } if (Math.hypot(n.npc.x - fps.x, n.npc.z - fps.z) > dd) return false; openDialogue(n); return true; })()) { /* a villager to talk to */ }
+      else if (mode === 'walk' && collectKey()) { /* a key was in reach */ }
       else if (mode === 'walk' && useDoor(fps.x, fps.z)) { /* a door was in reach */ }
       else if (mode === 'drive') {
         const p = car.chassis.position;
@@ -983,6 +1022,7 @@ async function main() {
     if (mode !== 'drive') updateLamps(false);
     if (!talking) fps.update(dt);
     gunCool = Math.max(0, gunCool - dt); decals.update(dt);
+    { const tk = performance.now() / 1000; for (const k of keyPickups) { k.mesh.quaternion = yawQ(tk * 1.8 + k.x); k.mesh.position = [k.x, terrain.heightAt(k.x, k.z) + 0.95 + Math.sin(tk * 2.2 + k.z) * 0.12, k.z]; } }                  // keys turn and bob
     vm.visible = gunOn && mode === 'walk' && !talking;
     fps.fov = 72 - 20 * vm.aimT;                                                                     // aiming zooms the view a little
     fps.canLean = vm.visible && vm.aiming;                                                           // Q / E lean while aiming (E still opens doors otherwise)
@@ -1048,7 +1088,7 @@ async function main() {
 
   engine.start();
   (window as unknown as { __started: boolean }).__started = true;
-  (window as unknown as { __example: unknown }).__example = { engine, terrain, physics, gearbox, kinds, get mudCoat() { return mudCoat; }, get sites() { return gen.sites(); }, perf, gen, horizon, rocks, boulders, bushes, flowers, reeds, lilies, fallenLogs, mushrooms, outcrops, liveB, liveP, syncProps, collideProps, waterMeshes, liveN, liveA, openDialogue, closeDialogue, pickTopic, get talking() { return talking; }, dlg, nearestNpc, syncLife, debris, bodyOwner, pendingBreaks, useDoor, syncBuildings, clock, placeCar, grass, oaks, birches, spruces, farOaks, farSpruces, fps, car, roads, buildRoad, finishRoad, maskAt, chop, useTool, setMode, get mode() { return mode; }, falling, logs, stumps, get rivers() { return [...gen.rivers().map((r) => r.river), ...playerRivers]; }, addRiver, waterDepth, get damage() { return damage; }, get tool() { return tool; }, set tool(v: number) { tool = v; refreshHud(); }, combat: { fps, shoot, killNpc, worldQ, decals, vm, liveN, setGun: (v: boolean) => { gunOn = v; }, get shots() { return shots; } } };
+  (window as unknown as { __example: unknown }).__example = { engine, terrain, physics, gearbox, kinds, get mudCoat() { return mudCoat; }, get sites() { return gen.sites(); }, perf, gen, horizon, rocks, boulders, bushes, flowers, reeds, lilies, fallenLogs, mushrooms, outcrops, liveB, liveP, syncProps, collideProps, waterMeshes, liveN, liveA, openDialogue, closeDialogue, pickTopic, get talking() { return talking; }, dlg, nearestNpc, syncLife, debris, bodyOwner, pendingBreaks, useDoor, syncBuildings, clock, placeCar, grass, oaks, birches, spruces, farOaks, farSpruces, fps, car, roads, buildRoad, finishRoad, maskAt, chop, useTool, setMode, get mode() { return mode; }, falling, logs, stumps, get rivers() { return [...gen.rivers().map((r) => r.river), ...playerRivers]; }, addRiver, waterDepth, get damage() { return damage; }, get tool() { return tool; }, set tool(v: number) { tool = v; refreshHud(); }, locks: { locks, inv, keyPickups }, combat: { fps, shoot, killNpc, worldQ, decals, vm, liveN, setGun: (v: boolean) => { gunOn = v; }, get shots() { return shots; } } };
 }
 
 main().catch((e) => {
