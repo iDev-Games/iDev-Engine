@@ -25,6 +25,12 @@ export interface EngineOptions {
   grid?: [number, number, number];
   /** Particle capacity of the physics world (soldiers, crowds and ragdolls need none). Default 65 536. */
   maxParticles?: number;
+  /**
+   * `false` = a game with no particle fluid or sand (meshes, rigid bodies, crowds, terrain, effects): the GPU particle world is made as a tiny 16 x 8 x 16 stub with room for 64 particles instead of
+   * the default 128 x 64 x 128 and 65 536 (a few tens of MiB less GPU memory, no per-frame particle work). `engine.world` still exists because crowds and the renderer share it, but do not spawn particles into it.
+   * Default true. Overridden by an explicit `grid` / `maxParticles`.
+   */
+  particles?: boolean;
   /** Initial material of the physics world. Default 'solid'. */
   material?: Material;
   /** Fixed physics tick in seconds (default 1/60). */
@@ -247,13 +253,13 @@ export class Engine {
     const context = canvas.getContext('webgpu')!;
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device, format, alphaMode: 'opaque' });
-    const world = await ParticleWorld.create(device, opts.grid ?? [128, 64, 128], opts.maxParticles ?? 65_536, opts.material ?? 'solid');
+    const world = await ParticleWorld.create(device, opts.grid ?? (opts.particles === false ? [16, 8, 16] : [128, 64, 128]), opts.maxParticles ?? (opts.particles === false ? 64 : 65_536), opts.material ?? 'solid');
     const fluid = await FluidRenderer.create(device, context, format, world, opts.shadowSize ?? 4096);
     const camera = new OrbitCamera(canvas);
     const engine = new Engine(device, canvas, world, fluid, camera, opts.tick ?? 1 / 60);
     engineRef = engine;
     engine.adapterInfo = [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' ');
-    world.reset(1024);
+    if (opts.particles !== false) world.reset(1024);   // the stub world has no room for the starter castle
     world.clearParticles();
     return engine;
   }

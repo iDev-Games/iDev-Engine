@@ -108,6 +108,7 @@ struct VSOut {
   @location(7) @interpolate(flat) r1: vec3<f32>,
   @location(8) @interpolate(flat) r2: vec3<f32>,
   @location(9) vsand: f32,                            // terrain splatting: the sand weight (the vertex alpha is 1 - weight, so ordinary meshes read 0)
+  @location(11) @interpolate(flat) tint: vec3<f32>,   // per-instance colour (InstancedMesh.setColorAt): 1 + the instance normal matrix's unused last column xyz (0 = untinted)
   @location(10) @interpolate(flat) fade: vec2<f32>,   // LOD CROSS-FADE: keep the pixels whose noise lies in [x, y) (y = 0: no fade); read from the instance's normal matrix (its unused w column components)
 };
 
@@ -130,6 +131,7 @@ fn vs(@location(0) p0: vec3<f32>, @location(1) n0: vec3<f32>, @location(2) uv: v
   o.lpos = p; o.lnrm = n;
   o.r0 = nm[0].xyz; o.r1 = nm[1].xyz; o.r2 = nm[2].xyz;
   o.fade = vec2<f32>(nm[0].w, nm[1].w);
+  o.tint = vec3<f32>(1.0) + mats[inst * 2u + 1u][3].xyz;
   return o;
 }
 
@@ -151,6 +153,7 @@ fn vsSkin(@location(0) p0: vec3<f32>, @location(1) n0: vec3<f32>, @location(2) u
   o.vsand = 0.0;
   o.lpos = p; o.lnrm = n;
   o.r0 = sk[0].xyz; o.r1 = sk[1].xyz; o.r2 = sk[2].xyz;
+  o.tint = vec3<f32>(1.0);
   return o;
 }
 
@@ -330,6 +333,7 @@ fn shade(in: VSOut, front: bool) -> Shaded {
   var alpha = mu.color.a;
   if (mu.params.z > 0.5) { albedo *= texel.rgb; alpha *= texel.a; }
   if (mu.params.w > 0.5) { albedo *= in.vcol; }
+  albedo *= in.tint;
   if (mu.weather.x > 0.0) { albedo = weathered(albedo, in.worldPos, in.lpos, normalize(in.normal)); }
   var rough = mu.params.x;
   var metal = mu.params.y;

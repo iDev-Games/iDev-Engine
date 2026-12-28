@@ -6,7 +6,10 @@ Repository: https://github.com/iDev-Games/iDev-Engine  |  Site and live demos: h
 
 CDN URL (latest, minified): https://cdn.jsdelivr.net/npm/idev-engine/dist-lib/idev-engine.min.js
 CDN, no build: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.8/dist-lib/idev-engine.min.js'` (pin the version; `.min.js` is minified by jsDelivr on the fly; extras in .../dist-lib/advanced.min.js). Full page: cdn-example.html.
-Install: `npm i idev-engine` (ES module, no runtime dependencies; recent TypeScript has the WebGPU types built in; older versions need `@webgpu/types`, and installing it on a new one causes duplicate-identifier errors).
+START HERE: [docs/QUICKSTART.md](docs/QUICKSTART.md) (units and conventions, a first game with no particle world, `npx idev-engine` to look at your game, what to read next).
+Units in one line: **1 unit = 0.5 m, Y up, yaw 0 looks along +Z, angles in radians, quaternions `[x, y, z, w]`, colours are sRGB hex, time in seconds.**
+
+Install: `npm i idev-engine` (ES module; the library imports nothing at run time, the `idev-engine` command line tool uses the small `ws` package on Node older than 22; recent TypeScript has the WebGPU types built in; older versions need `@webgpu/types`, and installing it on a new one causes duplicate-identifier errors).
 
 ## Why iDev Engine
 
@@ -83,10 +86,10 @@ usually choosing the technology they know, not the one the browsers are moving t
 Everything is code (no binary assets, no export step, no editor), so an AI coding assistant can write, run and check a whole game with you, and it is just as fast working alone:
 
 - **Everything is code.** No binary assets, no export step: one language the assistant can write, diff and regenerate.
-- **It documents itself for machines.** [`llms.txt`](llms.txt) is the map, [`docs/AI_GUIDE.md`](docs/AI_GUIDE.md) is the manual (every
+- **It documents itself for machines.** [`llms.txt`](llms.txt) is the map, [`docs/QUICKSTART.md`](docs/QUICKSTART.md) is the short start and [`docs/guide/INDEX.md`](docs/guide/INDEX.md) the manual, one topic per file (`docs/AI_GUIDE.md` is the same text as one file, in the repository and on the website; every
   feature: how to use it, how to look at it, measured numbers, the mistakes already made), [`docs/MODELS.md`](docs/MODELS.md) is
   generated from the code, and every API is in the typed `index.ts`.
-- **It can see its own work.** `npm run ai -- shot|eval|bench|inspect` opens any page in a real GPU browser, prints JSON with
+- **It can see its own work.** `npx idev-engine shot|eval|perf <url | folder | page.html>` (in a clone of the repository `npm run ai -- shot|eval|bench|inspect`, with the model inspector and sound lab) opens any page in a real GPU browser, prints JSON with
   `errors` and `pageError`, and saves a screenshot the assistant looks at. A model inspector (`inspect --parts` labels every part; the guide has the full model loop) renders contact sheets and checks
   proportions against references, so an assistant can critique its own character.
 - **It reports its own health.** `engine.status()` is plain data (running, device lost, last GPU errors, sizes), errors name the
@@ -100,7 +103,7 @@ large armies or crowds, ragdolls, terrain you reshape, BeamNG-style vehicle dama
 a browser game that must look and run like a native one; or simply when you want a general 3D engine you can drive entirely
 from code with its own documentation.
 
-**What exists today (0.6):** everything above, plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
+**What exists today (0.8):** everything above, plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
 metal-rough, emissive and AO maps, transparency, point lights (up to `scene.maxLights`, default 16, at most 32), a movable sun, shadows, SSAO, fog, `Raycaster` picking, glTF 2.0 import
 with skinning and animation, first-person and orbit cameras, a player-versus-rubble collider, procedural terrain you can reshape and paint, procedural models, rigid bodies with joints, motors and suspension, a drivable `Vehicle`, a character controller, floating in GPU water, effects (fire, smoke, sparks), a HUD and world labels (`engine.ui`) and procedural sound (`engine.audio`).
 **Not built yet:** color grading and motion blur, water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true per-photo texture splatting (a generated four-layer splat exists: `Terrain.addSplat`, 0.7.2), in-game text input. If you need one of
@@ -111,6 +114,8 @@ those today, say so to the user instead of faking it.
 | You want | Use | Notes |
 |---|---|---|
 | Open a game, frame loop, camera | `Engine.create(canvas)`, `engine.onFrame`, `engine.start()` | `engine.status()` tells you if it is healthy |
+| A game with no particle physics | `Engine.create(canvas, { particles: false })` (tiny stub world, no particle work) | see docs/QUICKSTART.md |
+| An animal or a jointed model in one call | `spawnAnimal('deer', x, z, { scene })` + `actor.update(dt, env)`; `makeRig(def, { scene })` + `rig.place(...)`, `rig.pose(...)` | `examples/quickstart.html` |
 | Your own 3D objects | `Mesh`, `InstancedMesh`, `Group`, `Material`, `PointLight`, `engine.scene` | PBR, shadows, picking `engine.pickMesh()` |
 | Models from files | `loadGLTF` + `AnimationMixer` | skins and animation work |
 | Models from code | `buildModel`, `geometryFromModel`, `engine.addCrowd` | procedural parts, skeletons, clips |
@@ -148,7 +153,8 @@ engine.start();
 ```
 
 ## Docs
-- [AI guide](docs/AI_GUIDE.md): every subsystem - how to use it, how to look at it (headless GPU browser loop), measured numbers, gotchas. Start here.
+- [Quickstart](docs/QUICKSTART.md): units and conventions, a first game, `npx idev-engine`. Start here.
+- [Guide](docs/guide/INDEX.md): every subsystem, one topic per file - how to use it, how to look at it (headless GPU browser loop), measured numbers, gotchas (the repository and website also have it as one file, [AI guide](docs/AI_GUIDE.md)).
 - [Models](docs/MODELS.md): generated list of every unit, part, joint and animation clip.
 - [Documentation page](docs.html): install, quickstart, Engine API, crowds, ragdolls, procedural models.
 - [Examples](examples.html): live demos; [crowd.ts](docs/examples/crowd.ts.txt) and [ragdoll.ts](docs/examples/ragdoll.ts.txt) use only the public API.
@@ -156,8 +162,8 @@ engine.start();
 ## Destructible world recipe (tested in examples/tower.ts)
 `world.initEmptySolid(max); world.rigid.enabled = true;` (initEmptySolid turns chunk promotion off) then `world.addBody({x,y,z: Int32Array, count}, {asleep:true})` for bonded voxels, `await world.pick(origin, dir)` to aim, `world.explode(x,y,z,radius,impulse)` to cut bonds and blast, `await world.pushBrick(origin, dir, speed)` to free and fling the ONE brick you aim at (`world.knock(x,y,z,radius,[vx,vy,vz])` is the low-level version), `world.promoteChunks()` a few times a second (detached pieces become rigid bodies once they settle). Not a general engine: no scene graph, no per-object rigid bodies; `PlayerCollider` (`pc.collide` + `pc.ground` for FpsController, `pc.update(x,z)` per frame) stops one player at walls / tall rubble and lets them climb low rubble.
 
-## Meshes, materials, lights, scene graph, picking, animation, glTF (0.6, experimental)
-`engine.scene.add(new Mesh(boxGeometry(2,2,2), new Material({ color: 0xc0583a, roughness: 0.9 })))`; also sphere/plane/cylinder/torus geometry, `new Geometry({positions, normals?, uvs?, colors?, indices?})`, `geometryFromModel(def)`, `InstancedMesh(geo, mat, count).setTRSAt(i, p, q, s)`, `Texture.fromImage/fromPixels`, `new PointLight(pos, hex, intensity, range)` (meshes only, max 8), `await loadGLTF(engine.device, urlOrBytes, {position, scale})` -> `{root, meshes, animations, warnings}` then `engine.scene.add(result.root)`; skins and keyframe animations work: `const mixer = new AnimationMixer(); mixer.play(result.animations[0]); engine.mixers.push(mixer)`. Also `Group` (scene graph: `parent.add(child)`; `scene.add(x)` adds x's whole tree), `Material({opacity, normalMap, metalnessRoughnessMap, emissiveMap, aoMap})`, `engine.pickMesh(px, py)` / `engine.raycast(origin, dir)` (Raycaster), `engine.renderer.sun = {direction, intensity}`. Meshes share the world's sun, shadows, fog and SSAO. Also working: morph targets (glTF blend shapes and animation), point and spot light shadows (`PointLight`, `SpotLight`), image-based lighting (`engine.renderer.environment`, `Environment.gradient`), bloom, FXAA, SSAO, glTF with meshopt compression and KHR_mesh_quantization. **Not supported** (say so instead of faking it): KTX2/Basis glTF compression (Draco needs your own decoder: `loadGLTF(..., { draco })`), color grading, motion blur, mesh LOD, exact convex-hull colliders (`addMesh(mesh, { shape: 'mesh' })` approximates any mesh with boxes). The physics material type is exported as `PhysicsMaterial`.
+## Meshes, materials, lights, scene graph, picking, animation, glTF (experimental)
+`engine.scene.add(new Mesh(boxGeometry(2,2,2), new Material({ color: 0xc0583a, roughness: 0.9 })))`; also sphere/plane/cylinder/torus geometry, `new Geometry({positions, normals?, uvs?, colors?, indices?})`, `geometryFromModel(def)`, `InstancedMesh(geo, mat, count).setTRSAt(i, p, q, s)` (+ `.setColorAt(i, 0xff8800)`: a colour per instance, multiplies the material), `Texture.fromImage/fromPixels`, `new PointLight(pos, hex, intensity, range)` (meshes only: up to `scene.maxLights` per frame, default 16, at most 32, the nearest to the camera win), `await loadGLTF(engine.device, urlOrBytes, {position, scale})` -> `{root, meshes, animations, warnings}` then `engine.scene.add(result.root)`; skins and keyframe animations work: `const mixer = new AnimationMixer(); mixer.play(result.animations[0]); engine.mixers.push(mixer)`. Also `Group` (scene graph: `parent.add(child)`; `scene.add(x)` adds x's whole tree), `Material({opacity, normalMap, metalnessRoughnessMap, emissiveMap, aoMap})`, `engine.pickMesh(px, py)` / `engine.raycast(origin, dir)` (Raycaster), `engine.renderer.sun = {direction, intensity}`. Meshes share the world's sun, shadows, fog and SSAO. Also working: morph targets (glTF blend shapes and animation), point and spot light shadows (`PointLight`, `SpotLight`), image-based lighting (`engine.renderer.environment`, `Environment.gradient`), bloom, FXAA, SSAO, glTF with meshopt compression and KHR_mesh_quantization. **Not supported** (say so instead of faking it): KTX2/Basis glTF compression (Draco needs your own decoder: `loadGLTF(..., { draco })`), color grading, motion blur, mesh LOD, exact convex-hull colliders (`addMesh(mesh, { shape: 'mesh' })` approximates any mesh with boxes). The physics material type is exported as `PhysicsMaterial`.
 
 ## Rigid bodies: two separate systems (do not mix them up)
 1. **GPU rigid chunks** (`world.rigid`, `RigidChunks`): inside the particle world. When a destructible solid breaks, detached voxel clusters become rigid bodies on the GPU once they settle (`world.promoteChunks()`); vehicle wheels use the same system. Use it for debris and rubble of voxel bodies. You cannot add your own meshes to it.

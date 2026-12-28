@@ -71,6 +71,7 @@ export { lowPolyFigure, type LowPolyFigureOptions } from './modeling/lowpolyFigu
 export { lowPolyPerson, personLook, scaleModel, type PersonOptions } from './modeling/person';
 export { addFace, faceTexture, faceStyle, type FaceOptions } from './modeling/face';
 export { lowPolyVillager, lowPolyDeer, lowPolyRabbit, lowPolyBird, lowPolyDuck, DEER_JOINTS, RABBIT_JOINTS, BIRD_JOINTS, DUCK_JOINTS, type VillagerOptions } from './modeling/lowpolyLife';
+export { makeRig, spawnAnimal, type Rig, type MakeRigOptions, type SpawnAnimalOptions, type AnimalActor } from './world/rigs';
 export { makePersona, villageName, greeting, answer, compassWord, TOPICS, Npc, Animal, poseVillager, poseDeer, poseRabbit, poseBird, poseDuck, type Persona, type Job, type DialogueCtx, type NpcEnv, type AnimalEnv, type Species, type Pose, type Euler } from './world/life';
 export { fenceModel, wallModel, lampModel, signModel, wellModel, type PropModel, type PropKind } from './world/props';
 export { WorldGen, lakeGeometry, lakeRadius, type WorldGenOptions, type BuildingSite, type RuinSite, type LakeSite, type PropSite } from './world/worldgen';

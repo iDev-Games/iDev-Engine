@@ -48,6 +48,7 @@ export default defineConfig({
         materials: resolve(__dirname, 'examples/materials.html'),
         houses: resolve(__dirname, 'examples/houses.html'),
         physics: resolve(__dirname, 'examples/physics.html'),
+        quickstart: resolve(__dirname, 'examples/quickstart.html'),
       },
     },
   },

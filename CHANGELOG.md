@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.1
+
+From the first outside game built on the package (an AI coding session that had to write its own harness and grep a 389 KB guide):
+
+- `npx idev-engine shot|eval|perf|doctor <url | project folder | page.html>`: the headless GPU-browser loop now ships in the package (`bin/idev-engine.mjs`, plus `tools/script.mjs` for `--script`). Prints one JSON object with `errors` and saves a screenshot; starts and stops your Vite project for you. `ws` is now a dependency.
+- `docs/QUICKSTART.md` (shipped): units and conventions in one table, a first game with no particle world (`examples/quickstart.html`), a task table, gotchas. The shipped guide is `docs/guide/` (one short file per topic with an index, lines wrapped; built from `docs/AI_GUIDE.md` by `tools/guide-split.mjs` on `npm pack`), instead of one 389 KB file.
+- `llms.txt` no longer contradicts itself (it said 0.6, and light caps of 8 and 16/32: it is `scene.maxLights`, default 16, at most 32); `docs:check` now fails when the docs disagree about the light cap or carry an old version heading.
+- `Engine.create(canvas, { particles: false })`: a game without the GPU particle world (tiny stub world, no particle work).
+- `InstancedMesh.setColorAt(i, color)`: a colour per instance (multiplies the material; kept by `setMatrixAt` / `setTRSAt`).
+- `makeRig(def, options)` and `spawnAnimal(species, x, z, options)`: a jointed model with `place` / `pose`, and a living deer, rabbit, bird or duck, in one call each.
+- Smoke tests: "example: quickstart", "rigs:", "cli: idev-engine eval".
+
 ## 0.8.0
 
 - Gun feel and voices, from playing it: the rifle has a THUD (and a casing that drops with a dull fud; `gunshot(at, { close })`, `casing`), the bullet's crack, little reverb, reflections instead of one tin-can echo, and air that darkens far shots; the muzzle flash starts at the barrel (`Viewmodel.muzzle`, `muzzleWorld()`, `MARKSMAN_MUZZLE`); a speaker's new sentence cuts off their old one (`speak(..., { voice })`, `stopSpeaking`); the voice is less robotic (a 12 dB/octave glottal source, pitch that wanders, vowels that run into each other, uneven syllable lengths).

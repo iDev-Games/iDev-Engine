@@ -14,7 +14,7 @@ const corpus = ['src', 'tools', 'examples', 'package.json'].flatMap((d) => { con
 const words = new Set(corpus.match(/[A-Za-z_$][A-Za-z0-9_$]*/g));
 const flags = new Set(corpus.match(/--[a-z][a-z0-9-]*/g));
 
-const docs = ['docs/AI_GUIDE.md', 'llms.txt', 'README.md'].filter((f) => existsSync(join(root, f)));
+const docs = ['docs/AI_GUIDE.md', 'docs/QUICKSTART.md', 'llms.txt', 'README.md'].filter((f) => existsSync(join(root, f)));
 const missing = new Map(), skipped = new Set();
 for (const f of docs) {
   const text = readFileSync(join(root, f), 'utf8');
@@ -37,4 +37,24 @@ if (missing.size) {
   for (const [n, fs] of [...missing].sort()) console.log('  ' + n.padEnd(34) + [...fs].join(', '));
 } else console.log('docs-check: every code name in the docs exists in the code');
 if (process.argv.includes('--all')) console.log('\nskipped (' + skipped.size + '): ' + [...skipped].slice(0, 80).join(' | '));
-process.exitCode = missing.size ? 1 : 0;
+
+// ---- facts the docs state in several places must agree with each other and with the code (an AI reader trusts all of them)
+const problems = [];
+const sceneSrc = readFileSync(join(root, 'src', 'render', 'sceneMesh.ts'), 'utf8');
+const lightDefault = /maxLights = (\d+)/.exec(sceneSrc)?.[1], lightMax = /MAX_LIGHT_SLOTS = (\d+)/.exec(sceneSrc)?.[1];
+const ver = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version.split('.').slice(0, 2).join('.');
+for (const f of docs) {
+  const text = readFileSync(join(root, f), 'utf8');
+  for (const m of text.matchAll(/maxLights[^\n]{0,80}?default (\d+)(?:[^\n]{0,20}?at most (\d+))?/g)) {
+    if (m[1] !== lightDefault) problems.push(`${f}: scene.maxLights default is ${m[1]} here but ${lightDefault} in the code`);
+    if (m[2] && m[2] !== lightMax) problems.push(`${f}: light cap is ${m[2]} here but ${lightMax} in the code`);
+  }
+  if (/PointLight[^\n]{0,60}max 8\b/.test(text)) problems.push(`${f}: says point lights are capped at 8 (the cap is scene.maxLights, default ${lightDefault}, at most ${lightMax})`);
+  if (f === 'llms.txt') {
+    const w = /What exists today \((\d+\.\d+)\)/.exec(text)?.[1];
+    if (w && w !== ver) problems.push(`llms.txt: "What exists today (${w})" but the package is ${ver}.x`);
+    if (/\((0\.[0-7]),? experimental\)/.test(text)) problems.push('llms.txt: a section heading carries an old version number');
+  }
+}
+if (problems.length) { console.log('\nthe docs disagree with each other or the code:'); for (const p of problems) console.log('  ' + p); }
+process.exitCode = missing.size || problems.length ? 1 : 0;

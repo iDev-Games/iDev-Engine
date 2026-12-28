@@ -357,7 +357,7 @@ engine.start();</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.8.0 preview</h2>
+      <h2>Status: v0.8.1 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
         <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), color grading and motion blur, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), your own ground photos as splat layers and a snow layer (terrain splatting uses four generated layers), replacing models and textures by name (sounds can be replaced), and 2D or sprites.</li>
@@ -371,7 +371,7 @@ engine.start();</code></pre>
       <h2>Requirements and license</h2>
       <ul class="tick">
         <li>A browser with WebGPU and a GPU that supports it. It has only been tested on one development machine, so performance on other hardware is unmeasured.</li>
-        <li>TypeScript 5+ and Vite or any ES-module bundler; the package has no runtime dependencies.</li>
+        <li>TypeScript 5+ and Vite or any ES-module bundler; the library has no runtime dependencies (the optional <code>idev-engine</code> command uses <code>ws</code>).</li>
         <li>MIT licensed.</li>
       </ul>
       <p style="margin-top:22px"><a class="btn" href="docs.html">Read the docs</a></p>

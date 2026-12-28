@@ -1,6 +1,6 @@
 {
   "name": "idev-engine",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "The WebGPU game engine for worlds that break, flow and move: GPU physics (destruction, water, sand, armies of a hundred thousand, ragdolls, reshapeable terrain), a full 3D renderer, rigid bodies and a character controller. No asset files, built to be driven by AI coding assistants. TypeScript, MIT.",
   "license": "MIT",
   "author": "iDev Games",
@@ -31,7 +31,10 @@
   },
   "files": [
     "dist-lib",
-    "docs/AI_GUIDE.md",
+    "bin",
+    "tools/script.mjs",
+    "docs/QUICKSTART.md",
+    "docs/guide",
     "docs/MODELS.md",
     "llms.txt",
     "README.md",
@@ -82,14 +85,15 @@
     "ai": "node tools/idev.mjs",
     "live": "node tools/live.mjs",
     "test:meshopt": "node tools/meshopt-test.mjs",
-    "gpu-report": "node tools/gpu-report.mjs"
+    "gpu-report": "node tools/gpu-report.mjs",
+    "guide": "node tools/guide-split.mjs",
+    "prepack": "node tools/guide-split.mjs --check"
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.40",
     "meshoptimizer": "^1.3.0",
     "typescript": "^5.4.0",
-    "vite": "^5.4.0",
-    "ws": "^8.23.4"
+    "vite": "^5.4.0"
   },
   "peerDependencies": {
     "@webgpu/types": ">=0.1.40"
@@ -98,5 +102,11 @@
     "@webgpu/types": {
       "optional": true
     }
+  },
+  "bin": {
+    "idev-engine": "bin/idev-engine.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
   }
 }

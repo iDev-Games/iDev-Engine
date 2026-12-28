@@ -10,7 +10,8 @@ and `docs/AI_GUIDE.md` for how to use, run, look at and measure the engine.
 **After EVERY implementation that adds or changes engine behaviour, update the AI guide in the same piece of work.**
 A feature is not finished until an AI reading the docs could use it without reading the source.
 
-1. `docs/AI_GUIDE.md` - add/adjust: what the feature is, how to use it (API, URL parameters, keys, hooks), how to
+0. `docs/QUICKSTART.md` (short, shipped) only when a convention, a headline API or the `idev-engine` command changes; keep it short.
+1. `docs/AI_GUIDE.md` (the one source; `docs/guide/` is generated from it) - add/adjust: what the feature is, how to use it (API, URL parameters, keys, hooks), how to
    look at it (the exact `npm run ai -- ...` command), measured performance, and gotchas learned.
 2. **Models and animation:** any new/changed unit, part, joint or clip must be in `src/modeling/registry.ts`, then run
    `npm run ai -- docs` to regenerate `docs/MODELS.md` (generated, never edit by hand).
@@ -31,8 +32,8 @@ A feature is not finished until an AI reading the docs could use it without read
 - Models: always check them with `npm run ai -- inspect` (contact sheet + proportions) against a reference image.
 - Measure before optimising; benchmark runs vary +-10% and are invalid if the GPU is busy elsewhere.
 - Before saying something works: `npx tsc --noEmit`, `npm run build`, and `npm run smoke` (every demo/example, any error fails). After ANY shader edit also run `node tools/naga-check.mjs` (Firefox compiles WGSL with Naga, which rejects things Chrome's Tint accepts; needs cargo).
-- Release checklist: `npm run build:all`, `npm run smoke`, `npm pack --dry-run` (only dist-lib, AI_GUIDE, MODELS, llms.txt, README,
-  LICENSE, CHANGELOG ship; never docs/ENGINE_BRIEF.md), bump the version and CHANGELOG, `npm publish`.
+- Release checklist: `npm run build:all`, `npm run smoke`, `npm pack --dry-run` (only dist-lib, bin, tools/script.mjs, QUICKSTART, the generated docs/guide/, MODELS, llms.txt, README,
+  LICENSE, CHANGELOG ship; never docs/ENGINE_BRIEF.md or docs/AI_GUIDE.md: `prepack` builds docs/guide/ from it), bump the version and CHANGELOG, `npm publish`.
 
 ## Gotchas that cost time
 

@@ -203,6 +203,11 @@ const PAGES = [
     // a blast must turn the soldiers in its radius into ragdolls (GPU solver, spawn + step kernels), and they must come to rest
     assert: "(async()=>{const e=__example;await new Promise(s=>setTimeout(s,1500));e.legion.blast([64,0,-20],40);await new Promise(s=>setTimeout(s,2500));const st=await e.legion.ragdollStats();return st.allocated>50})()" },
   { name: 'example: ragdoll', page: 'examples/ragdoll.html', query: '' },
+  { name: 'example: quickstart (a game with no particle world: stub world, per-instance colours, a deer from spawnAnimal, walking picks cubes up)', page: 'examples/quickstart.html', query: '',
+    // particles:false makes a 16x8x16 stub with room for 64 particles; every cube has its own colour in the instance data and keeps it after setTRSAt; walking onto cube 0 counts it; the deer moves and its rig follows
+    assert: "(async()=>{const e=__example;await new Promise(s=>setTimeout(s,1200));const st=e.engine.status();let ok=st.world.capacity===64&&st.world.grid[0]===16&&st.gpuErrors.length===0;const c0=e.cubes.matrices[16+13],c1=e.cubes.matrices[32+16+13];ok=ok&&c0!==0&&c1!==0&&c0!==c1;const before=[e.cubes.matrices[16+13],e.cubes.matrices[16+14]];e.cubes.setTRSAt(0,[e.cubes.matrices[12],e.cubes.matrices[13],e.cubes.matrices[14]],[0,0,0,1],[1,1,1]);ok=ok&&e.cubes.matrices[16+13]===before[0]&&e.cubes.matrices[16+14]===before[1];e.fps.x=e.cubes.matrices[12];e.fps.z=e.cubes.matrices[14];await new Promise(s=>setTimeout(s,600));ok=ok&&e.pick()===1;const d0=[e.deer.animal.x,e.deer.animal.z];await new Promise(s=>setTimeout(s,3000));const d1=[e.deer.animal.x,e.deer.animal.z];ok=ok&&Math.hypot(d1[0]-d0[0],d1[1]-d0[1])>0.2&&Math.abs(e.deer.rig.group.position[0]-d1[0])<1e-6;return ok})()" },
+  { name: 'rigs: makeRig places and poses a jointed model, spawnAnimal builds every species, per-instance colour survives matrix updates and is untinted by default', page: 'examples/scene.html', query: '',
+    assert: "(async()=>{const I=await import('/src/index.ts');const e=__example.engine;let ok=true;const rig=I.makeRig(I.lowPolyDeer(),{scene:e.scene,scale:2});rig.place(5,1,7,Math.PI/2);ok=ok&&rig.group.position[0]===5&&Math.abs(rig.group.quaternion[1]-Math.sin(Math.PI/4))<1e-6&&e.scene.meshes.length>0;const q0=rig.nodes.head.quaternion.slice();rig.pose({head:[0.5,0,0]});ok=ok&&Math.abs(rig.nodes.head.quaternion[0]-Math.sin(0.25))<1e-6&&q0[0]===0;rig.remove();const env={ground:()=>0,water:()=>0,threats:[],hour:12};for(const sp of ['deer','rabbit','bird','duck']){const a=I.spawnAnimal(sp,10,10,{scene:e.scene,seed:4});for(let k=0;k<20;k++)a.update(0.1,env);ok=ok&&Number.isFinite(a.animal.x)&&Number.isFinite(a.rig.group.position[1]);a.remove()}const im=new I.InstancedMesh(I.boxGeometry(1,1,1),new I.Material(),2);ok=ok&&im.matrices[16+12]===0&&im.matrices[32+16+14]===0;im.setColorAt(1,0x336699);im.setMatrixAt(1,new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,3,0,0,1]));ok=ok&&im.matrices[32+16+14]!==0&&im.matrices[32+16+15]===1;im.setColorAt(0,[1,1,1]);ok=ok&&Math.abs(im.matrices[16+12])<1e-6;return ok})()" },
   { name: 'example: sculpt (signed-distance-field models with procedural materials)', page: 'examples/sculpt.html', query: '' },
   { name: 'drivable hatchback: the model becomes a mesh hierarchy (body, 4 centred wheels, a bonnet child at its hinge) and the Vehicle rig drives it: wheels on the ground, accelerates, steers, no roll', page: 'examples/world.html', query: '',
     // meshesFromModel(lowPolyHatchback) + Vehicle({ ...CAR_VEHICLE }): wheel meshes centred on their pivots (radius 0.645), body mesh spans z -4.2..4.2 around the chassis origin, bonnet child on the centre line near the cowl; headless drive: wheel clearance < 0.06 (helper bodies smaller than the wheel), speed > 15 after 2.5 s, full right steer moves the car to -X, up vector > 0.9
@@ -434,6 +439,15 @@ for (const p of (libOnly ? [] : PAGES)) {
   results.push({ name: p.name, ok, detail: ok ? 'ready, no errors' : (out.ready ? '' : 'not ready; ') + errs.join(' | ').slice(0, 300) });
   if (!ok) failed++;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${p.name}${ok ? (retried ? '   [passed on retry: harness flake]' : '') : '\n      ' + results[results.length - 1].detail}`);
+}
+// 3. the shipped command line tool (bin/idev-engine.mjs): opens a data: page, runs JS, no GPU needed
+if (!libOnly && !only) {
+  const r = spawnSync(process.execPath, [join(root, 'bin', 'idev-engine.mjs'), 'eval', 'data:text/html,<title>t</title><p>hi</p>', '1+41', '--wait', '100'], { encoding: 'utf8', cwd: root });
+  let out = {}; try { out = JSON.parse(r.stdout); } catch { /* shown below */ }
+  const ok = out.result === 42 && out.ready === true && Array.isArray(out.errors) && out.errors.length === 0;
+  results.push({ name: 'cli: idev-engine eval', ok, detail: ok ? 'ok' : (r.stdout + r.stderr).slice(0, 300) });
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  cli: idev-engine eval${ok ? '' : '\n      ' + results[results.length - 1].detail}`);
 }
 if (!only) for (const r of results.slice(0, 2)) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}  ${r.detail}`);
 console.log(`\n${results.length - failed}/${results.length} passed`);

@@ -191,12 +191,29 @@ export class InstancedMesh extends Mesh {
   override get instanceCount(): number { return this.gpu ? this.count : this.visibleCount < 0 ? this.count : Math.min(this.count, this.visibleCount); }
   setMatrixAt(i: number, m: ArrayLike<number>): void {
     for (let k = 0; k < 16; k++) this.matrices[i * 32 + k] = m[k];
-    normalMatrixOf(m, this.matrices, i * 32 + 16);
+    this.normalKeepColor(i, m);
     this.dirty = true;
   }
   setTRSAt(i: number, p: ArrayLike<number>, q: ArrayLike<number>, s: ArrayLike<number>): void {
     composeMatrix(p, q, s, this.matrices, i * 32);
-    normalMatrixOf(this.matrices.subarray(i * 32, i * 32 + 16), this.matrices, i * 32 + 16);
+    this.normalKeepColor(i, this.matrices.subarray(i * 32, i * 32 + 16));
+    this.dirty = true;
+  }
+  /** Rewrite instance i's normal matrix without losing the colour kept in its unused last column. */
+  private normalKeepColor(i: number, m: ArrayLike<number>): void {
+    const o = i * 32 + 16, a = this.matrices, r = a[o + 12], g = a[o + 13], b = a[o + 14];
+    normalMatrixOf(m, a, o);
+    a[o + 12] = r; a[o + 13] = g; a[o + 14] = b;
+  }
+  /**
+   * Tint instance `i`: the colour MULTIPLIES the material's colour (and texture and vertex colours), so give the material a white `color` for the colour to show as given.
+   * `color` is a hex number (0xff8800, sRGB like `Material.color`) or `[r, g, b]` in 0..1 sRGB. Instances never coloured stay untinted. Survives later `setMatrixAt` / `setTRSAt`. @experimental
+   */
+  setColorAt(i: number, color: number | ArrayLike<number>): void {
+    const c = typeof color === 'number' ? [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255] : [color[0], color[1], color[2]];
+    const lin = (v: number) => Math.pow(Math.max(0, v), 2.2), o = i * 32 + 16;
+    // stored as (tint - 1): 0 means "no tint", which is what instances written by the GPU placers have in this slot
+    this.matrices[o + 12] = lin(c[0]) - 1; this.matrices[o + 13] = lin(c[1]) - 1; this.matrices[o + 14] = lin(c[2]) - 1;
     this.dirty = true;
   }
 }
