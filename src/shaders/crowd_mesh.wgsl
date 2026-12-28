@@ -157,6 +157,13 @@ fn fs(in: VSOut) -> Out {
     let furrow = fbm3(vec3<f32>(in.lp.x * 6.5, in.lp.y * 0.55, in.lp.z * 6.5) + vec3<f32>(hsh * 5.0));
     albedo *= 0.45 + 1.0 * smoothstep(0.25, 0.75, furrow);
     rough = 0.96;
+  } else if (in.pattern == 11u) {        // skin: fine pores, soft mottling that blushes towards red, a satin (not plastic) sheen that fades with distance
+    let mott = fbm3(q * 9.0);
+    let pores = vnoise3(q * 170.0);
+    albedo *= (0.94 + 0.12 * mott) * (1.0 - 0.07 * dFine * pores);
+    albedo = mix(albedo, albedo * vec3<f32>(1.07, 0.91, 0.88), 0.45 * smoothstep(0.35, 0.75, mott));
+    n = normalize(n + 0.05 * dFine * vec3<f32>(vnoise3(q * 150.0 + 1.3) - 0.5, vnoise3(q * 150.0 + 7.1) - 0.5, vnoise3(q * 150.0 + 3.7) - 0.5));
+    rough = clamp(rough + 0.08 * dFine * (pores - 0.5), 0.55, 0.9);
   } else if (in.pattern == 5u) {         // painted wood: grain shows through the paint
     let grain = 0.5 + 0.5 * sin(q.y * 38.0 + fbm3(q * 3.0) * 9.0);
     albedo *= 0.78 + 0.34 * mix(0.5, grain, dMid);
@@ -166,7 +173,17 @@ fn fs(in: VSOut) -> Out {
   let vis = sunVisibility(in.worldPos, n);
   let ao = 0.55 + 0.45 * smoothstep(0.0, 2.4, in.worldPos.y);   // feet and lower body: occluded by the ground
   albedo = mix(albedo, vec3<f32>(0.10, 0.075, 0.05), 0.55 * (1.0 - smoothstep(0.0, 1.5, in.worldPos.y)) * (0.35 + 0.65 * hsh));   // mud splash on feet and shins
+  let dnx = dpdx(n); let dny = dpdy(n);
+  rough = sqrt(min(1.0, rough * rough + min(0.5 * (dot(dnx, dnx) + dot(dny, dny)), 0.18)));      // specular anti-aliasing
   var col = pbrLight(albedo, n, v, rough, metal, vis, ao);
+  if (in.pattern == 11u) {                  // skin: light wraps round the terminator in red and shows through where it is lit from behind
+    let L = normalize(cam.sun.xyz);
+    let ndl = dot(n, L);
+    let wrapped = clamp((ndl + 0.55) / 1.55, 0.0, 1.0);
+    let bleed = max(wrapped * wrapped - max(ndl, 0.0), 0.0);
+    let thru = pow(clamp(dot(v, -L) * 0.5 + 0.5, 0.0, 1.0), 5.0) * (1.0 - max(ndl, 0.0));
+    col += albedo * vec3<f32>(0.72, 0.34, 0.25) * (bleed * 0.55 + thru * 0.3) * cam.sunCol.xyz * cam.sun.w * vis * 0.7 * ao;
+  }
   if (in.pattern == 9u) {                  // leaves let sunlight through: glow when looking towards the sun
     let sunD = normalize(cam.sun.xyz);
     col += albedo * pow(max(dot(-v, sunD), 0.0), 2.5) * 0.55 * vis * vec3<f32>(1.0, 1.0, 0.55);
@@ -177,5 +194,16 @@ fn fs(in: VSOut) -> Out {
   o.color = vec4<f32>(col, 1.0);
   o.depth = dot(in.worldPos - cam.eye.xyz, cam.fwd.xyz);
   o.fd = c.z / c.w;
+  return o;
+}
+
+/// Wireframe overlay (line-list draw over the shaded mesh): one flat colour, nudged towards the camera so it wins the depth test against its own surface.
+@fragment
+fn fsWire(in: VSOut) -> Out {
+  let c = cam.viewProj * vec4<f32>(in.worldPos, 1.0);
+  var o: Out;
+  o.color = vec4<f32>(0.35, 1.0, 0.55, 1.0);
+  o.depth = dot(in.worldPos - cam.eye.xyz, cam.fwd.xyz);
+  o.fd = c.z / c.w - 0.00008;
   return o;
 }

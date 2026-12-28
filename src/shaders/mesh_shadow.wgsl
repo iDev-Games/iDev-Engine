@@ -11,7 +11,7 @@ struct MeshW {
 @group(0) @binding(4) var<storage, read> morphD: array<vec4<f32>>;          // blend-shape offsets (dummy when none)
 @group(0) @binding(5) var baseTex: texture_2d<f32>;                          // rigid meshes with an alpha cutoff: the shadow of a leaf card is the leaf, not the card
 @group(0) @binding(6) var baseSamp: sampler;
-struct ShadowVS { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+struct ShadowVS { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) fade: vec2<f32> };
 
 fn morphedPos(p: vec3<f32>, vid: u32) -> vec3<f32> {
   var pm = p;
@@ -45,11 +45,17 @@ fn vs(@location(0) p: vec3<f32>, @location(2) uv: vec2<f32>, @builtin(instance_i
   var o: ShadowVS;
   o.pos = light.vp * vec4<f32>(wp, 1.0);
   o.uv = uv;
+  let nmm = mats[inst * 2u + 1u];                      // LOD cross-fade, as in mesh.wgsl: the unused w components of the instance's normal matrix
+  o.fade = vec2<f32>(nmm[0].w, nmm[1].w);
   return o;
 }
 
 @fragment
 fn fsShadow(in: ShadowVS) {
+  if (in.fade.y > 0.0) {
+    // a shadow does not dither (the shadow map is not temporally averaged, so a dithered shadow shows as a hatched patch on the ground): the level that is more than half visible casts it whole
+    if (in.fade.y - in.fade.x < 0.5) { discard; }
+  }
   if (mw.emissive.w > 0.0 && mw.params.z > 0.5) {
     let a = textureSampleLevel(baseTex, baseSamp, in.uv, 1.0).a * mw.color.a;
     if (a < mw.emissive.w) { discard; }

@@ -121,6 +121,8 @@ export class Terrain extends Group {
   /** Edited chunks that scrolled out of the window (world chunk key -> heights and paint), restored when they come back. */
   private store = new Map<string, { h: Float32Array; p: Uint8Array | null }>();
   private edited = new Set<string>();
+  /** Where the last `scroll` spent its time (ms): `shift` (sampling and moving the heights), `mesh` (the chunk geometry that changed), `listeners` (your `onScroll` callbacks). */
+  scrollMs = { shift: 0, mesh: 0, listeners: 0 };
   private scrollListeners: (() => void)[] = [];
   /** Be told when `scroll` / `follow` moved the window (the engine re-uploads the heights). */
   onScroll(cb: () => void): () => void { this.scrollListeners.push(cb); return () => { this.scrollListeners = this.scrollListeners.filter((l) => l !== cb); }; }
@@ -367,12 +369,14 @@ export class Terrain extends Group {
    * Scroll a streaming window (see `Terrain.streaming`) by whole chunks: `dcx` / `dcz` chunks towards +X / +Z. Heights that stay in view are kept (and so are their meshes: only the
    * chunks that come into view are rebuilt), the new strips come from `sample` or from your stored edits. Fires `onScroll` listeners, not `onChange`.
    */
-  scroll(dcx: number, dcz: number) {
+  scroll(dcx: number, dcz: number, defer = false) {
     if (!this.sampler || (dcx === 0 && dcz === 0)) return;
+    this.drainRebuild(Infinity);                                   // chunk numbers change with a scroll: finish the ones still waiting first
     const cs = this.chunkSize, r = this.resolution, c = this.cell, nc = Math.ceil((r - 1) / cs), sample = this.sampler;
     if (Math.abs(dcx) >= nc || Math.abs(dcz) >= nc) throw new Error('Terrain.scroll: scroll by less than the window');
     const gcx0 = Math.round(this.origin[0] / (cs * c)), gcz0 = Math.round(this.origin[1] / (cs * c));
     this.filling = true;
+    const tq0 = performance.now();
     // 1. keep the edits of the chunks that leave
     for (let b = 0; b < nc; b++) for (let a = 0; a < nc; a++) {
       const na = a - dcx, nb = b - dcz;
@@ -388,6 +392,8 @@ export class Terrain extends Group {
       this.store.set(key, { h: hh, p: pp });
       this.edited.delete(key);
     }
+    const pre = this.pre && this.pre.sx === dcx && this.pre.sz === dcz && this.pre.ox === this.origin[0] && this.pre.oz === this.origin[1] ? this.pre.data : null;
+    this.pre = null;
     // 2. shift the samples
     const oldH = this.heights.slice(), oldP = this.paintMap ? this.paintMap.slice() : null, sx = dcx * cs, sz = dcz * cs;
     this.origin[0] += sx * c; this.origin[1] += sz * c;
@@ -395,7 +401,7 @@ export class Terrain extends Group {
     for (let iz = 0; iz < r; iz++) for (let ix = 0; ix < r; ix++) {
       const ox = ix + sx, oz = iz + sz, i = iz * r + ix;
       if (ox >= 0 && oz >= 0 && ox < r && oz < r) { this.heights[i] = oldH[oz * r + ox]; if (oldP && this.paintMap) this.paintMap.set(oldP.subarray((oz * r + ox) * 4, (oz * r + ox) * 4 + 4), i * 4); }
-      else this.heights[i] = sample(this.origin[0] + ix * c, this.origin[1] + iz * c);
+      else { const pv = pre ? pre[i] : NaN; this.heights[i] = pv === pv ? pv : sample(this.origin[0] + ix * c, this.origin[1] + iz * c); }
     }
     // 3. edits that come back
     const gcx1 = gcx0 + dcx, gcz1 = gcz0 + dcz;
@@ -434,15 +440,19 @@ export class Terrain extends Group {
     // 5. chunks next to the new ones saw clamped neighbours at the old edge: rebuild them too
     for (const id of [...dirty]) { const a = id % nc, b = Math.floor(id / nc); for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const x = a + dx, z = b + dz; if (x >= 0 && z >= 0 && x < nc && z < nc) dirty.add(z * nc + x); } }
     this.filling = false;
+    const tq1 = performance.now();
     for (const id of dirty) {
       const ch = chunks[id];
       for (let l = 0; l < 3; l++) { const g = this.lodGeo[id][l]; if (g && g !== ch.mesh.geometry) g.dispose(); this.lodGeo[id][l] = null; }
+      if (defer) { this.rebuildQueue.push(id); continue; }         // `follow` spreads the meshing over the next frames (~1 ms a chunk; all of them was 20 ms in one frame)
       const prev = ch.mesh.geometry;
       ch.mesh.geometry = this.geometryFor(id, this.lodLevel[id]);
       if (prev !== ch.mesh.geometry) prev.dispose();
     }
     this.range = null;
+    const tq2 = performance.now();
     for (const l of this.scrollListeners) l();
+    this.scrollMs = { shift: tq1 - tq0, mesh: tq2 - tq1, listeners: performance.now() - tq2 };
   }
 
   /**
@@ -452,11 +462,47 @@ export class Terrain extends Group {
   follow(x: number, z: number, slack = 1.5): boolean {
     if (!this.sampler) return false;
     const cs = this.chunkSize, span = cs * this.cell, cx = this.origin[0] + this.size / 2, cz = this.origin[1] + this.size / 2;
+    this.drainRebuild(1.5);
+    this.prefetch((x - cx) / span, (z - cz) / span, slack);
     const sx = Math.abs(x - cx) > slack * span ? Math.round((x - cx) / span) : 0, sz = Math.abs(z - cz) > slack * span ? Math.round((z - cz) / span) : 0;
     if (!sx && !sz) return false;
     const lim = Math.ceil((this.resolution - 1) / cs) - 1;
-    this.scroll(Math.max(-lim, Math.min(lim, sx)), Math.max(-lim, Math.min(lim, sz)));
+    this.scroll(Math.max(-lim, Math.min(lim, sx)), Math.max(-lim, Math.min(lim, sz)), true);
     return true;
+  }
+
+  private rebuildQueue: number[] = [];
+  /** Mesh the chunks a deferred scroll left waiting, for about `ms` milliseconds (at least one). */
+  private drainRebuild(ms: number): void {
+    if (!this.rebuildQueue.length) return;
+    const t0 = performance.now();
+    while (this.rebuildQueue.length) {
+      const id = this.rebuildQueue.shift()!, ch = this.chunks[id];
+      if (ch) { const prev = ch.mesh.geometry; ch.mesh.geometry = this.geometryFor(id, this.lodLevel[id]); if (prev !== ch.mesh.geometry) prev.dispose(); }
+      if (performance.now() - t0 > ms) break;
+    }
+  }
+  private pre: { sx: number; sz: number; ox: number; oz: number; data: Float32Array; k: number } | null = null;
+  /**
+   * Sample the strip the next one-chunk scroll will need, a little each frame (`follow` calls this), so the scroll itself finds the heights ready: the sampling was half of a
+   * 40-100 ms hitch every few hundred metres of flying. Starts when the point is within 0.45 chunk of triggering a scroll.
+   */
+  private prefetch(nx: number, nz: number, slack: number, ms = 1.2): void {
+    const ax = Math.abs(nx), az = Math.abs(nz), start = Math.max(0.3, Math.min(slack, 1.5) - 0.45);
+    if (Math.max(ax, az) < start) return;
+    const sx = ax >= az ? Math.sign(nx) : 0, sz = ax >= az ? 0 : Math.sign(nz);
+    const cs = this.chunkSize, r = this.resolution, c = this.cell, sample = this.sampler!;
+    if (!this.pre || this.pre.sx !== sx || this.pre.sz !== sz || this.pre.ox !== this.origin[0] || this.pre.oz !== this.origin[1]) this.pre = { sx, sz, ox: this.origin[0], oz: this.origin[1], data: new Float32Array(r * r).fill(NaN), k: 0 };
+    const p = this.pre, o0 = this.origin[0] + sx * cs * c, o1 = this.origin[1] + sz * cs * c, ox0 = sx > 0 ? r - cs : 0, oz0 = sz > 0 ? r - cs : 0;
+    const w = sx ? cs : r, h = sz ? cs : r, total = w * h;                // the strip: cs columns wide on the side it scrolls towards (or cs rows)
+    const t0 = performance.now();
+    while (p.k < total) {
+      for (let n = 0; n < 128 && p.k < total; n++, p.k++) {
+        const ix = (sx ? ox0 : 0) + (p.k % w), iz = (sz ? oz0 : 0) + Math.floor(p.k / w);
+        p.data[iz * r + ix] = sample(o0 + ix * c, o1 + iz * c);
+      }
+      if (performance.now() - t0 > ms) break;
+    }
   }
 
   /** The chunk meshes (for custom materials or hiding). */

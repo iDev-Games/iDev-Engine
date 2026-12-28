@@ -1,7 +1,7 @@
 import { Material, Texture } from './material';
 
 /** The surfaces the library can make (each is generated from noise: no image files). */
-export type SurfaceKind = 'cloth' | 'leather' | 'steel' | 'stone' | 'brick' | 'wood' | 'skin' | 'bark' | 'sand' | 'plaster' | 'gold' | 'rust' | 'rubber' | 'paint' | 'leaf';
+export type SurfaceKind = 'cloth' | 'leather' | 'steel' | 'stone' | 'brick' | 'wood' | 'skin' | 'bark' | 'sand' | 'plaster' | 'gold' | 'rust' | 'rubber' | 'paint' | 'leaf' | 'tiles' | 'planks' | 'limewash' | 'timber' | 'concrete';
 
 export interface SurfaceOptions {
   /** Base colour (sRGB hex), multiplied with the generated pattern. Default depends on the kind. */
@@ -41,6 +41,11 @@ const SPECS: Record<SurfaceKind, Spec> = {
   rubber: { color: 0x2a2a2c, tile: 0.4, bump: 1.4, rough: 0.9, metal: 0 },
   paint: { color: 0xb02a22, tile: 0.6, bump: 0.5, rough: 0.34, metal: 0.35 },
   leaf: { color: 0x3f7a2a, tile: 0.7, bump: 1.8, rough: 0.62, metal: 0 },
+  tiles: { color: 0xb5603f, tile: 3.0, bump: 2.6, rough: 0.8, metal: 0 },
+  planks: { color: 0x9a7048, tile: 4.0, bump: 2.2, rough: 0.62, metal: 0 },
+  concrete: { color: 0xb4b2ac, tile: 4.0, bump: 1.8, rough: 0.92, metal: 0 },
+  timber: { color: 0x8a5e34, tile: 3.0, bump: 1.6, rough: 0.74, metal: 0 },
+  limewash: { color: 0xe6dcc6, tile: 5.0, bump: 0.5, rough: 0.94, metal: 0 },
 };
 
 // ---- tileable noise: every lattice lookup wraps at `period`, so the texture repeats seamlessly
@@ -75,16 +80,26 @@ function worley(u: number, v: number, cells: number, seed: number): [number, num
   return [f1, f2];
 }
 
+function woodBoards(u: number, v: number, seed: number, boards: number): { h: number; shade: number; rough: number; metal: number } {                                     // four boards per tile: long streaky grain, faint rings, dark seams that sit lower than the faces
+      const bv = v * boards, id = Math.floor(bv), fv = bv - id, off = hash(id, 7, seed) * 5;
+      const seam = Math.min(fv, 1 - fv) < 0.035 ? 1 : 0;
+      const warp = fbm(u + off, fv * 0.5, 3, 3, seed + id) * 2.2;
+      const ring = 0.5 + 0.5 * Math.sin((fv * 5 + warp) * Math.PI * 2);
+      const streak = fbm(u * 1.5 + off, fv * 70, 2, 3, seed + 11 + id), pores = fbm(u * 40, fv * 160, 40, 2, seed + 5);
+      const tone = 0.78 + 0.22 * hash(id, 3, seed);                // each board a slightly different shade
+      return { h: seam ? 0.05 : 0.55 + 0.22 * streak + 0.1 * ring + 0.06 * pores, shade: seam ? 0.25 : tone * (0.7 + 0.28 * streak + 0.18 * ring * (0.5 + streak)), rough: 0.08 * (streak - 0.5) + 0.12 * seam, metal: 0 };
+    }
+
 /** The pattern of a kind: a height (0..1), a brightness multiplier for the albedo, a roughness offset and a metalness. */
 function pattern(kind: SurfaceKind, u: number, v: number, seed: number): { h: number; shade: number; rough: number; metal: number } {
   switch (kind) {
     case 'cloth': {                                    // plain weave: over-under threads in two directions
-      const N = 40, tx = u * N, ty = v * N;
+      const N = 64, tx = u * N, ty = v * N;
       const over = ((Math.floor(tx) + Math.floor(ty)) & 1) === 0;
       const warp = 0.5 + 0.5 * Math.sin((tx % 1) * Math.PI), weft = 0.5 + 0.5 * Math.sin((ty % 1) * Math.PI);
       const h = over ? warp * 0.75 + weft * 0.25 : weft * 0.75 + warp * 0.25;
       const fibre = fbm(u * 3, v * 120, 3, 2, seed) * 0.15 + fbm(u * 120, v * 3, 3, 2, seed + 5) * 0.15;
-      return { h: h * 0.9 + fibre, shade: 0.8 + 0.3 * h + 0.2 * (fbm(u, v, 6, 3, seed + 2) - 0.5), rough: 0, metal: 0 };
+      return { h: h * 0.55 + fibre * 0.6, shade: 0.82 + 0.2 * h + 0.2 * (fbm(u, v, 6, 3, seed + 2) - 0.5), rough: 0, metal: 0 };
     }
     case 'leather': {                                  // a pebbled grain: cells with darker creases between them
       const [f1, f2] = worley(u, v, 22, seed), edge = Math.min(1, (f2 - f1) * 2.2), n = fbm(u, v, 8, 3, seed + 3);
@@ -106,18 +121,11 @@ function pattern(kind: SurfaceKind, u: number, v: number, seed: number): { h: nu
       const n = fbm(u, v, 24, 4, seed + 2);
       return { h: mortar ? 0.15 : 0.7 + 0.2 * n, shade: mortar ? 0.8 : 0.75 + 0.4 * id + 0.25 * (n - 0.5), rough: mortar ? 0.08 : 0, metal: 0 };
     }
-    case 'wood': {                                     // four boards per tile: long streaky grain, faint rings, dark seams that sit lower than the faces
-      const boards = 4, bv = v * boards, id = Math.floor(bv), fv = bv - id, off = hash(id, 7, seed) * 5;
-      const seam = Math.min(fv, 1 - fv) < 0.035 ? 1 : 0;
-      const warp = fbm(u + off, fv * 0.5, 3, 3, seed + id) * 5;
-      const ring = 0.5 + 0.5 * Math.sin((fv * 5 + warp) * Math.PI * 2);
-      const streak = fbm(u * 1.5 + off, fv * 70, 2, 3, seed + 11 + id), pores = fbm(u * 40, fv * 160, 40, 2, seed + 5);
-      const tone = 0.78 + 0.22 * hash(id, 3, seed);                // each board a slightly different shade
-      return { h: seam ? 0.05 : 0.55 + 0.22 * streak + 0.1 * ring + 0.06 * pores, shade: seam ? 0.25 : tone * (0.7 + 0.28 * streak + 0.18 * ring * (0.5 + streak)), rough: 0.08 * (streak - 0.5) + 0.12 * seam, metal: 0 };
-    }
+    case 'wood': return woodBoards(u, v, seed, 4);
+    case 'timber': return woodBoards(v, u, seed, 12);          // vertical boards, 12 across a tile: doors, barn walls, shutters
     case 'skin': {                                     // fine pores and soft mottling
-      const [f1] = worley(u, v, 60, seed), pore = Math.max(0, 0.22 - f1) * 3, n = fbm(u, v, 5, 4, seed + 1);
-      return { h: 0.55 - pore + n * 0.12, shade: 0.9 + 0.2 * (n - 0.5) - pore * 0.3, rough: 0.06 * n, metal: 0 };
+      const [f1] = worley(u, v, 40, seed), pore = Math.max(0, 0.22 - f1) * 1.1, n = fbm(u, v, 5, 4, seed + 1);   // pores are faint (1.7 mm dark dots at 60 per tile were sub-pixel grain at conversation distance)
+      return { h: 0.55 - pore + n * 0.12, shade: 0.9 + 0.2 * (n - 0.5) - pore * 0.08, rough: 0.06 * n, metal: 0 };
     }
     case 'bark': {                                     // deep vertical ridges
       const n = fbm(u * 4, v * 1, 4, 5, seed) , r = fbm(u * 10, v * 2, 10, 3, seed + 2), ridge = 1 - Math.abs(2 * r - 1);
@@ -127,9 +135,34 @@ function pattern(kind: SurfaceKind, u: number, v: number, seed: number): { h: nu
       const ripple = 0.5 + 0.5 * Math.sin((v * 9 + fbm(u, v, 4, 3, seed) * 3) * Math.PI * 2), g = fbm(u * 6, v * 6, 60, 2, seed + 3);
       return { h: ripple * 0.35 + g * 0.35, shade: 0.85 + 0.25 * g + 0.1 * ripple, rough: 0, metal: 0 };
     }
-    case 'plaster': {
-      const n = fbm(u, v, 6, 5, seed), g = fbm(u, v, 70, 2, seed + 2);
-      return { h: n * 0.5 + g * 0.4, shade: 0.9 + 0.2 * (n - 0.5), rough: 0.04 * g, metal: 0 };
+    case 'plaster': {                                  // a rendered wall: soft cloudy mottling, long trowel sweeps, hairline cracks and a very fine grain (a coarse grain read as sand paper)
+      const n = fbm(u, v, 4, 5, seed), sweep = fbm(u * 2 + fbm(u, v, 3, 2, seed + 7) * 0.8, v * 6, 2, 3, seed + 3), [f1, f2] = worley(u, v, 3, seed + 9), crack = Math.max(0, 0.012 - (f2 - f1)) * 5, g = fbm(u, v, 90, 2, seed + 2);
+      return { h: n * 0.35 + sweep * 0.35 + g * 0.1 - crack * 0.5, shade: 0.9 + 0.22 * (n - 0.5) + 0.1 * (sweep - 0.5) - crack * 0.16, rough: 0.04 * (n - 0.5) + 0.03 * g, metal: 0 };
+    }
+    case 'concrete': {                                 // weathered board-formed concrete: faint horizontal form lines, pits, hairline cracks, long rain stains, dark mould patches
+      const n = fbm(u, v, 5, 5, seed), forms = Math.abs(((v * 6) % 1) - 0.5) > 0.47 ? 1 : 0, pit = Math.max(0, fbm(u, v, 60, 2, seed + 4) - 0.72) * 3, [f1, f2] = worley(u, v, 4, seed + 9), crack = Math.max(0, 0.014 - (f2 - f1)) * 9;
+      const stain = fbm(u * 6, v * 1.2, 6, 3, seed + 6), mould = Math.max(0, fbm(u, v, 3, 4, seed + 12) - 0.58) * 2.2;
+      return { h: n * 0.4 - forms * 0.12 - pit * 0.5 - crack * 0.6, shade: 0.86 + 0.25 * (n - 0.5) - 0.16 * stain * stain - 0.15 * mould - pit * 0.12 - crack * 0.2 - forms * 0.06, rough: 0.05 * (n - 0.5) + 0.04 * pit, metal: 0 };
+    }
+    case 'limewash': {                                 // an interior wall: brushed limewash, cloudy and uneven where the coats overlap, almost no relief
+      const cloud = fbm(u, v, 3, 5, seed), brush = fbm(u * 3 + fbm(u, v, 4, 2, seed + 5) * 1.2, v * 3 + fbm(u, v, 3, 2, seed + 8) * 0.8, 6, 3, seed + 1), g = fbm(u, v, 110, 2, seed + 2);
+      return { h: brush * 0.3 + cloud * 0.3 + g * 0.05, shade: 0.94 + 0.16 * (cloud - 0.5) + 0.05 * (brush - 0.5), rough: 0.03 * (brush - 0.5), metal: 0 };
+    }
+    case 'tiles': {                                    // clay roof tiles: rows that overlap, a thick lower edge and a thin top that disappears under the row above, grooves between tiles, every tile its own shade
+      const rows = 10, cols = 6, ry = v * rows, row = Math.floor(ry), fy = ry - row, rx = u * cols + (row & 1) * 0.5, col = Math.floor(rx), fx = rx - col;
+      const id = hash(col % cols, row, seed), id2 = hash(col % cols, row, seed + 5), n = fbm(u, v, 30, 4, seed + 2);
+      const groove = Math.min(fx, 1 - fx) < 0.05 ? 1 : 0, rise = 1 - fy * 0.7, lip = fy < 0.1 ? 1 - fy / 0.1 : 0;
+      const wear = Math.max(0, n - 0.55) * 1.2 + (id2 > 0.9 ? 0.25 : 0);                       // a few pale chipped or lichened tiles
+      return { h: groove ? 0.1 : 0.35 + 0.5 * rise + 0.1 * n, shade: (groove ? 0.35 : 0.68 + 0.38 * id + 0.2 * (n - 0.5)) * (1 - 0.15 * (1 - rise)) * (1 + wear * 0.25) + lip * 0.06, rough: (groove ? 0.1 : 0.12 * (id - 0.5)) + wear * 0.1, metal: 0 };
+    }
+    case 'planks': {                                   // floorboards: 12 across, butt joints staggered along the run, nail heads at the ends, worn pale in the middle of each board, dark grimy seams
+      const boards = 12, bv = v * boards, id = Math.floor(bv), fv = bv - id, per = 3, off = hash(id, 11, seed) * per, su = (u * per + off) % per, cut = Math.floor(u * per + off), fu = su - Math.floor(su);
+      const bid = hash(id, cut, seed), seamV = Math.min(fv, 1 - fv) < 0.045, seamU = Math.min(fu, 1 - fu) < 0.012 || fu > 0.988, seam = seamV || seamU;
+      const warp = fbm(u * 2 + bid * 7, fv * 0.6, 3, 3, seed + id) * 4, ring = 0.5 + 0.5 * Math.sin((fv * 3 + warp) * Math.PI * 2);
+      const streak = fbm(u * 3 + bid * 5, fv * 40, 3, 3, seed + 11 + id), wear = fbm(u * 2, v * 2, 4, 3, seed + 21);
+      const nail = (Math.abs(fv - 0.5) < 0.18 && (Math.abs(fu - 0.07) < 0.012 || Math.abs(fu - 0.93) < 0.012) && Math.abs(((fv - 0.5) * 7) % 1) < 0.25) ? 1 : 0;
+      const tone = 0.68 + 0.34 * bid;
+      return { h: seam ? 0.05 : 0.6 + 0.16 * streak + 0.08 * ring - 0.04 * (1 - Math.abs(fv - 0.5) * 2) * wear + (nail ? -0.08 : 0), shade: seam ? 0.2 : tone * (0.72 + 0.26 * streak + 0.14 * ring) * (0.88 + 0.25 * wear) * (nail ? 0.6 : 1), rough: seam ? 0.1 : 0.14 * (wear - 0.5) + 0.06 * (streak - 0.5), metal: 0 };
     }
     case 'gold': {
       const brush = fbm(u * 3, v * 160, 3, 2, seed), n = fbm(u, v, 8, 3, seed + 1);
@@ -204,6 +237,7 @@ export function proceduralMaterial(device: GPUDevice, kind: SurfaceKind, o: Surf
     triplanar: (o.triplanar ?? true) ? (o.tile ?? spec.tile) : 0,
     triplanarSpace: o.space ?? 'object',
     clearcoat: o.clearcoat ?? (kind === 'paint' ? 1 : 0),
+    subsurface: kind === 'skin' ? { strength: 0.7, color: 0xb8553f } : null,    // skin glows red at the edge of the light and where it is thin
   });
   perDevice.set(key, m);
   return m;

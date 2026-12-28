@@ -177,13 +177,18 @@ export class InstancedMesh extends Mesh {
   dirty = true;
   /** How many of the `count` instances are drawn (the first ones). Default all; a plant field draws only the ones it placed. */
   visibleCount = -1;
+  /**
+   * GPU-DRIVEN instances: a compute pass (`GpuInstancePlacer`) fills `buffer` (32 floats per instance, like `matrices`) and counts them into `args` (5 u32: index count, INSTANCE COUNT, 0, 0, 0), and the
+   * mesh is drawn with `drawIndexedIndirect`: the CPU never sees which instances are visible. `matrices` is unused then.
+   */
+  gpu: { buffer: GPUBuffer; args: GPUBuffer } | null = null;
   constructor(geometry: Geometry, material: Material, readonly count: number) {
     super(geometry, material);
     this.frustumCulled = false;
     this.matrices = new Float32Array(count * 32);
     for (let i = 0; i < count; i++) this.setTRSAt(i, [0, 0, 0], [0, 0, 0, 1], [1, 1, 1]);
   }
-  override get instanceCount(): number { return this.visibleCount < 0 ? this.count : Math.min(this.count, this.visibleCount); }
+  override get instanceCount(): number { return this.gpu ? this.count : this.visibleCount < 0 ? this.count : Math.min(this.count, this.visibleCount); }
   setMatrixAt(i: number, m: ArrayLike<number>): void {
     for (let k = 0; k < 16; k++) this.matrices[i * 32 + k] = m[k];
     normalMatrixOf(m, this.matrices, i * 32 + 16);
@@ -271,7 +276,7 @@ export class Scene {
 
 interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; version: number; skin?: GPUBuffer; morph?: GPUBuffer }
 interface MeshGpu {
-  inst: GPUBuffer; cap: number; uni: GPUBuffer; last: Float32Array; joints?: GPUBuffer; jointCap: number; jointFrame?: number;
+  inst: GPUBuffer; cap: number; uni: GPUBuffer; uSent?: Float32Array; last: Float32Array; joints?: GPUBuffer; jointCap: number; jointFrame?: number;
   bg: Map<GPURenderPipeline, { key: unknown[]; group: GPUBindGroup }>;
   bgShadow?: Map<GPUBuffer, { key: unknown[]; group: GPUBindGroup }>;
 }
@@ -296,7 +301,8 @@ export class MeshPass {
   private white: GPUTexture;
   private whiteView: GPUTextureView;
   private sampler: GPUSampler;
-  private uniData = new Float32Array(80);
+  private uniData = new Float32Array(84);
+  private skelBufs = new WeakMap<object, { buf: GPUBuffer; cap: number; frame: number }>();
   private morphDummy!: GPUBuffer;
   private lightData = new ArrayBuffer(16 + MAX_LIGHT_SLOTS * 64);
   private opaque: Mesh[] = [];
@@ -474,18 +480,23 @@ export class MeshPass {
   private state(m: Mesh): MeshGpu {
     const n = m instanceof InstancedMesh ? m.count : m.instanceCount;
     let s = this.meshes.get(m);
+    const ext = m instanceof InstancedMesh ? m.gpu : null;                  // a GPU-driven mesh: the instance buffer belongs to the placer
     if (!s || s.cap < n) {
-      s?.inst.destroy();
+      if (!s || !(s as MeshGpu & { ext?: boolean }).ext) s?.inst.destroy();
       s = {
-        inst: this.device.createBuffer({ size: n * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshInst' }),
+        inst: ext ? ext.buffer : this.device.createBuffer({ size: n * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshInst' }),
         cap: n,
-        uni: s?.uni ?? this.device.createBuffer({ size: 320, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
+        uni: s?.uni ?? this.device.createBuffer({ size: 336, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
         last: new Float32Array(0), bg: new Map(), jointCap: 0, joints: s?.joints,
       };
+      (s as MeshGpu & { ext?: boolean }).ext = !!ext;
       this.meshes.set(m, s);
     }
-    if (m instanceof InstancedMesh) {
-      if (m.dirty || s.last.length === 0) { this.device.queue.writeBuffer(s.inst, 0, m.matrices as unknown as GPUAllowSharedBufferSource); m.dirty = false; s.last = new Float32Array(1); }
+    if (ext && s.inst !== ext.buffer) { s.inst = ext.buffer; s.bg.clear(); s.bgShadow?.clear(); }
+    if (m instanceof InstancedMesh && ext) {
+      s.last = s.last.length ? s.last : new Float32Array(1);
+    } else if (m instanceof InstancedMesh) {
+      if (m.dirty || s.last.length === 0) { this.device.queue.writeBuffer(s.inst, 0, m.matrices as unknown as GPUAllowSharedBufferSource, 0, Math.max(1, m.instanceCount) * 32); m.dirty = false; s.last = new Float32Array(1); }      // only the instances in use are uploaded (a plant field fills the first `visibleCount` of a much larger capacity)
     } else if (s.last.length === 0) {                       // a single mesh: identity instance, uploaded once (its transform is the world matrix in the uniform)
       const id = new Float32Array(32);
       id[0] = id[5] = id[10] = id[15] = id[16] = id[21] = id[26] = id[31] = 1;
@@ -493,18 +504,21 @@ export class MeshPass {
       s.last = id;
     }
     if (m.skeleton) {
+      // ONE joint-matrix buffer per skeleton, uploaded once per frame: a villager's shirt, trousers, skin, hair and eyes are separate meshes on the same skeleton (they each uploaded their own copy)
       const nj = m.skeleton.joints.length;
-      if (!s.joints || s.jointCap < nj) {
-        s.joints?.destroy();
-        s.joints = this.device.createBuffer({ size: Math.max(64, nj * 64), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshJoints' });
-        s.jointCap = nj;
+      let sb = this.skelBufs.get(m.skeleton);
+      if (!sb || sb.cap < nj) {
+        sb?.buf.destroy();
+        sb = { buf: this.device.createBuffer({ size: Math.max(64, nj * 64), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshJoints' }), cap: nj, frame: -1 };
+        this.skelBufs.set(m.skeleton, sb);
       }
-      if (s.jointFrame !== this.frameNo) {
+      if (sb.frame !== this.frameNo) {
         let a = this.skinCache.get(m.skeleton);
         if (!a) { a = m.skeleton.computeMatrices(); this.skinCache.set(m.skeleton, a); }
-        this.device.queue.writeBuffer(s.joints, 0, a as unknown as GPUAllowSharedBufferSource);
-        s.jointFrame = this.frameNo;
+        this.device.queue.writeBuffer(sb.buf, 0, a as unknown as GPUAllowSharedBufferSource);
+        sb.frame = this.frameNo;
       }
+      s.joints = sb.buf; s.jointCap = nj;
     }
     const u = this.uniData, mt = m.material, c = hexToLinear(mt.color), e = hexToLinear(mt.emissive);
     u.set(m.worldMatrix, 0);
@@ -518,10 +532,14 @@ export class MeshPass {
     for (let i = 0; i < 8; i++) u[52 + i] = i < nt ? (m.morphWeights[i] ?? 0) : 0;
     u[60] = nt; u[61] = m.geometry.vertexCount; u[62] = 0; u[63] = 0;
     u[64] = mt.windStrength; u[65] = mt.windScale; u[66] = mt.windSpeed; u[67] = Math.max(1e-3, mt.windHeight);
-    u[68] = performance.now() / 1000 % 3600; u[69] = mt.keepNormals ? 1 : 0; u[70] = mt.waterSpeed; u[71] = mt.waterRipple;
+    u[68] = mt.windStrength > 0 || mt.waterSpeed > 0 ? performance.now() / 1000 % 3600 : 0;   // the clock only goes in where something moves with it: a static mesh's uniform then never changes and is not uploaded again u[69] = mt.keepNormals ? 1 : 0; u[70] = mt.waterSpeed; u[71] = mt.waterRipple;
     u[72] = mt.splat ? 1 : 0; u[73] = mt.splat?.tile ?? 6; u[74] = mt.splat?.macro ?? 0; u[75] = 0;
     u[76] = mt.weather?.strength ?? 0; u[77] = mt.weather?.scale ?? 7; u[78] = mt.weather?.dirt ?? 0; u[79] = mt.weather?.moss ?? 0;
-    this.device.queue.writeBuffer(s.uni, 0, u);
+    { const sc = hexToLinear(mt.subsurface.color); u[80] = sc[0]; u[81] = sc[1]; u[82] = sc[2]; u[83] = mt.subsurface.strength; }
+    const sent = s.uSent;
+    let same = !!sent;
+    if (sent) for (let i = 0; i < 84; i++) if (sent[i] !== u[i]) { same = false; break; }
+    if (!same) { this.device.queue.writeBuffer(s.uni, 0, u); s.uSent = new Float32Array(u.subarray(0, 84)); }
     return s;
   }
 
@@ -590,7 +608,7 @@ export class MeshPass {
       pass.setVertexBuffer(0, g.vb);
       if (skin) pass.setVertexBuffer(1, g.skin!);
       pass.setIndexBuffer(g.ib, 'uint32');
-      pass.drawIndexed(g.indexCount, m.instanceCount);
+      if (m instanceof InstancedMesh && m.gpu) pass.drawIndexedIndirect(m.gpu.args, 0); else pass.drawIndexed(g.indexCount, m.instanceCount);
     }
   }
 
@@ -740,7 +758,7 @@ export class MeshPass {
       pass.setVertexBuffer(0, g.vb);
       if (skin) pass.setVertexBuffer(1, g.skin!);
       pass.setIndexBuffer(g.ib, 'uint32');
-      pass.drawIndexed(g.indexCount, m.instanceCount);
+      if (m instanceof InstancedMesh && m.gpu) pass.drawIndexedIndirect(m.gpu.args, 0); else pass.drawIndexed(g.indexCount, m.instanceCount);
     }
   }
 

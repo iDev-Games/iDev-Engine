@@ -1,7 +1,7 @@
 import {
-  Ambience, Gearbox, SpotLight, WorldQuery, Decals, Viewmodel, RigRagdoll, lowPolyMarksman, MARKSMAN_VIEW, Inventory, Locks, torusGeometry,
-  Building, buildBuilding, fenceModel, lakeGeometry, lampModel, signModel, wallModel, wellModel, boxGeometry, Animal, Npc, TOPICS, answer, compassWord, greeting, lowPolyBird, lowPolyDeer, lowPolyDuck, lowPolyRabbit, makePersona, poseBird, poseDeer, poseDuck, poseRabbit, poseVillager, villageName, type Pose, type PropModel, type PropSite, CarDamage, DayNight, Group, PointLight, Terrain, planBuilding, type BuildingSite, WorldGen, cylinderGeometry, DEFENDER_VEHICLE, Engine, FoliageField, FpsController, Geometry, Material, Mesh, Texture, Vehicle,
-  barkTextures, carveRiver, fallenLog, flowerPatch, generateBush, generateRock, lilyPad, mushroomCluster, reedClump, flowPath, fbm, generateTree, planRoute, grassTuft, leafTexture, lowPolyDefender, lowPolyPerson, meshesFromModel, proceduralMaterial, TREE_SPECIES,
+  loadStep, loadLog, loadLongTasks, type ModelDef, Ambience, ImpostorAtlas, ViewmodelArms, type ArmHold, Gearbox, SpotLight, WorldQuery, Decals, Viewmodel, RigRagdoll, lowPolyMarksman, marksmanHigh, MARKSMAN_VIEW, MARKSMAN_MUZZLE, Inventory, Locks, torusGeometry,
+  Building, buildBuilding, fenceModel, lakeGeometry, lampModel, signModel, wallModel, wellModel, boxGeometry, Animal, Npc, TOPICS, answer, compassWord, greeting, lowPolyBird, lowPolyDeer, lowPolyDuck, lowPolyRabbit, makePersona, poseBird, poseDeer, poseDuck, poseRabbit, poseVillager, villageName, type Pose, type PropModel, type PropSite, CarDamage, DayNight, Group, PointLight, Terrain, planBuilding, buildingMaterials, buildRuin, Ruin, type BuildingSite, WorldGen, cylinderGeometry, DEFENDER_VEHICLE, CAR_VEHICLE, lowPolyHatchback, lowPolyCarLab, Engine, FoliageField, FpsController, Geometry, Material, Mesh, Texture, Vehicle,
+  barkTextures, carveRiver, fallenLog, flowerPatch, generateBush, generateRock, lilyPad, mushroomCluster, reedClump, flowPath, fbm, generateTree, planRoute, grassTuft, leafTexture, lowPolyDefender, fpsArm, lowPolyPerson, sculptPerson, PersonFace, PersonAnimator, meshesFromModel, proceduralMaterial, TREE_SPECIES,
   type BarkKind, type FoliageVariant, type River,
 } from '../src/index';
 
@@ -10,9 +10,27 @@ import {
 // (they fall as rigid bodies), and a car you can get into: walk, drive, dig, build, chop. Everything is generated in code.
 //   F  walk in first person (mouse look, WASD, Shift run, Space jump)      E  get in / out of the car (walk up to it)      T  next tool      1-4  sun
 //   tools: raise, dig, flatten, road (click waypoints, double-click or Enter builds it), route (click where to go: the road finds its own way), chop      WASD / arrows drive, Space brakes, R puts the car back on the road
+const carDetailOf = (n: number) => n;
 async function main() {
+  // SLOW MODELS ARE BUILT ON WORKERS, first thing: a first-person arm meshes a distance field (about 5 s each) and the Defender bakes its ambient occlusion (about 3 s); on the main thread each freezes the tab
+  // ("Page unresponsive"). By the time the load reaches them they are ready; with no worker support they are built in place as before.
+  const inWorker = <T,>(kind: 'arm' | 'defender', opts: unknown, fallback: () => T): Promise<T> => new Promise((res) => {
+    try {
+      const w = new Worker(new URL('./modelWorker.ts', import.meta.url), { type: 'module' });
+      w.onmessage = (e) => { w.terminate(); res(e.data.model as T); };
+      w.onerror = () => { w.terminate(); res(fallback()); };
+      w.postMessage({ kind, opts });
+    } catch { res(fallback()); }
+  });
+  const armsMode = new URLSearchParams(location.search).get('arms'), carMode = new URLSearchParams(location.search).get('car');
+  const armModels = armsMode === '0' ? Promise.resolve({} as { right?: ModelDef; left?: ModelDef })
+    : Promise.all((['right', 'left'] as const).map((side) => inWorker('arm', { side, bare: armsMode === 'bare' }, () => fpsArm({ side, bare: armsMode === 'bare' })))).then(([right, left]) => ({ right, left }));
+  const carCdetail = Number(new URLSearchParams(location.search).get('cardetail') ?? 1);
+  const defenderModel = carMode === 'lab' || carMode === 'hatchback' ? null : inWorker('defender', { aoRays: 10, levels: carDetailOf(carCdetail) }, () => lowPolyDefender({ aoRays: 10, levels: carDetailOf(carCdetail) }));
+  await loadStep('Starting WebGPU', 0);
   const canvas = document.getElementById('c') as HTMLCanvasElement;
   const engine = await Engine.create(canvas);
+  await loadStep('Shaping the land', 0.02);
   const physics = engine.enablePhysics();
   const q = new URLSearchParams(location.search);
   const hills = q.get('hills') !== '0';
@@ -23,9 +41,11 @@ async function main() {
   const gen = new WorldGen({ seed: Number(q.get('ts_seed') ?? 5), height: Number(q.get('th') ?? (hills ? 110 : 26)), scale: Number(q.get('ts') ?? (hills ? 5.5 : 1.6)), ridge: hills ? 0.05 : 0.12, start: [0, -30], routeCost: woods, riverChance: q.get('river') === '0' ? 0 : 0.85 });
   const terrain = Terrain.streaming(gen.height, { size: SIZE, resolution: 513, range: gen.range, seed: 5, palette, tint: gen.tint }, [0, -30]);
   engine.scene.add(terrain);
+  await loadStep('Painting the ground', 0.025);
   if (new URLSearchParams(location.search).get('splat') === '0') terrain.addDetail(engine.device);   // ?splat=0: the old single detail map, to compare
   else terrain.addSplat(engine.device);                                                                  // grass, dirt, rock and sand layers blended per pixel
   engine.useTerrain(terrain);
+  await loadStep('Reshaping the hills', 0.03);
   // THE HORIZON: a second, coarse terrain (16 km across, one sample per 64 cells, the hills only: no roads or rivers) lies 2.5 cells under the real one and follows you too, so the land runs on to the fog instead of ending at the window
   // Under the real terrain's window it dips 40 cells instead (a river's trench is deeper than 2.5, and the horizon would cover it): `carveHorizon` re-samples it when the window scrolls.
   const inNear = (x: number, z: number) => x > terrain.origin[0] + 96 && x < terrain.origin[0] + terrain.size - 96 && z > terrain.origin[1] + 96 && z < terrain.origin[1] + terrain.size - 96;
@@ -39,10 +59,12 @@ async function main() {
     }
     horizon.refresh();
   };
-  terrain.onScroll(carveHorizon);
+  let carvePending = false;
+  terrain.onScroll(() => { carvePending = true; });                // done a frame later (it is 7-45 ms: not on top of the scroll)
   const d = engine.device;
   const ui = engine.ui;
 
+  await loadStep('Laying out the roads', 0.04);
   // ---------------------------------------------------------------------------------------------------------------- roads: a mask that keeps plants off them
   const MC = 4, TS = 1024, TN = TS / MC, stamps = new Map<number, Uint8Array>();          // 255 = on the road or in the water (nothing grows), 128 = the verge (no trees, grass ok)
   const tileKey = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
@@ -57,7 +79,8 @@ async function main() {
   const stampAt = (x: number, z: number) => { const ti = Math.floor(x / TS), tj = Math.floor(z / TS), tile = stamps.get(tileKey(ti, tj)); return tile ? tile[Math.floor((z - tj * TS) / MC) * TN + Math.floor((x - ti * TS) / MC)] : 0; };
   const maskAt = (x: number, z: number) => Math.max(gen.mask(x, z), stampAt(x, z));
   const noGrass = (x: number, z: number) => (maskAt(x, z) === 255 ? 0 : 1);
-  const noTrees = (x: number, z: number) => (maskAt(x, z) >= 128 ? 0 : 1);
+  // trees far away must not make the generator build regions (about 100 ms each, in one frame): where the regions do not exist yet there is no road or river to avoid
+  const noTrees = (x: number, z: number) => ((gen.ready(x, z) ? maskAt(x, z) : stampAt(x, z)) >= 128 ? 0 : 1);
   /** Catmull-Rom through the waypoints, a sample every ~2.5 cells. */
   const spline = (pts: [number, number][]): [number, number][] => {
     const out: [number, number][] = [];
@@ -85,12 +108,13 @@ async function main() {
   };
   // the start site, where you begin and the first road leaves from
   const cx = 0, cz = -30;
-  const clear = (x: number, z: number) => Math.min(1, Math.max(0, (Math.hypot(x - cx, z - cz) - 110) / 50));
+  const clear = (x: number, z: number) => { const t = Math.min(1, Math.max(0, (Math.hypot(x - cx, z - cz) - 70) / 210)); return t * t * (3 - 2 * t); };   // a soft-edged clearing, not a wall
   const forest = (x: number, z: number, shift = 0) => Math.min(1, Math.max(0, (fbm((x + shift) * 0.011 + 3, (z + shift) * 0.011, 3, 9) - 0.46) * 9)) * clear(x, z) * noTrees(x, z);
   const road0: [number, number][] = gen.startRoad ?? [[cx, cz], [cx + 20, cz], [cx + 40, cz], [cx + 60, cz]];
   /** The window of the terrain now (x0, z0, x1, z1), inset by `m`. */
   const win = (m = 30): [number, number, number, number] => [terrain.origin[0] + m, terrain.origin[1] + m, terrain.origin[0] + terrain.size - m, terrain.origin[1] + terrain.size - m];
 
+  await loadStep('Planting grass', 0.1);
   // ---------------------------------------------------------------------------------------------------------------- grass
   const grassMat = new Material({ color: 0xb4c898, roughness: 0.8, keepNormals: true, wind: { strength: 0.55, scale: 0.16, speed: 1.7, height: 0.9 } });
   const tuftA = new Geometry(grassTuft({ seed: 1, blades: 11, height: 0.8, width: 0.085, spread: 0.32 }));
@@ -100,10 +124,11 @@ async function main() {
   const grassVariants: FoliageVariant[] = [[tuftA, farA], [tuftB, farB]].map(([near, far]) => ({ lods: [[{ geometry: near, material: grassMat, castShadow: false }], [{ geometry: far, material: grassMat, castShadow: false }]] }));
   const meadowMask = (x: number, z: number) => 1 - Math.min(1, Math.max(0, (fbm(x * 0.011 + 3, z * 0.011, 3, 9) - 0.56) * 7));
   const grass = new FoliageField(engine.scene, grassVariants, {
-    ground: terrain, cell: 3, radius: 170, perCell: 34, lodDistances: [36], minInterval: 75, buildMs: 4, plantHeight: 2, seed: 3, scale: [0.8, 1.35], tilt: 0.5, sink: 0.05, jitter: 0.3,
+    ground: terrain, cell: 3, radius: 170, perCell: 34, lodDistances: [36], gpu: q.get('gpu') !== '0' && q.get('gpugrass') !== '0' ? { device: d, renderer: engine.renderer } : undefined, minInterval: 75, buildMs: 4, plantHeight: 2, seed: 3, scale: [0.8, 1.35], tilt: 0.5, sink: 0.05, jitter: 0.3,
     density: (x, z) => (0.55 + 0.45 * meadowMask(x, z)) * noGrass(x, z),
   });
 
+  await loadStep('Growing the forest', 0.18);
   // ---------------------------------------------------------------------------------------------------------------- trees
   const barkMat = (kind: BarkKind, seed: number) => { const b = barkTextures(kind, seed); return new Material({ color: 0xffffff, map: Texture.fromPixels(d, b.width, b.height, b.albedo), normalMap: Texture.fromPixels(d, b.width, b.height, b.normal, { srgb: false }), normalScale: 1.5, roughness: 0.95 }); };
   const barks: Record<string, Material> = { oak: barkMat('oak', 1), birch: barkMat('birch', 2), spruce: barkMat('conifer', 3), pine: barkMat('conifer', 4) };
@@ -111,7 +136,7 @@ async function main() {
   const leafMat = (kind: 'leaf' | 'needle', seed: number) => new Material({ color: 0xffffff, map: sprig(kind, seed), alphaCutoff: 0.42, roughness: 1, keepNormals: true, wind: { strength: 0.7, scale: 0.1, speed: 1.4, height: 30 } });
   const mats = { leaf: leafMat('leaf', 1), needle: leafMat('needle', 2) };
   const variants = (species: string, seeds: number[]): FoliageVariant[] => seeds.map((seed) => ({
-    lods: ([0, 1, 2] as const).map((lod) => {
+    lods: (impFrom > 0 ? [0] as const : [0, 1, 2] as const).map((lod) => {
       const t = generateTree(species, seed, { lod });
       return [
         { geometry: new Geometry(t.trunk), material: barks[species], castShadow: lod === 0 },
@@ -120,19 +145,38 @@ async function main() {
     }),
   }));
   const low = q.get('view') === 'low';
-  const treeOpts = { ground: terrain, cell: 12, radius: 620, perCell: 3, tilt: 0, sink: 0.3, lodDistances: [72, 170], minInterval: 70, cellBudget: 80, minNormalY: 0.8, jitter: 0.12, plantHeight: 60 };
+  const impFrom = Number(q.get('imp') ?? 110);
+  const imp2 = Number(q.get('imp2') ?? 260);                                     // the second, cheaper impostor tier starts here (0 = one tier)                                   // impostors (octahedral billboards baked from each tree, seen from every side and from above) take over from this distance; ?imp=0 turns them off
+  const treeOpts = { impostor: impFrom > 0 ? { device: d, renderer: engine.renderer, from: impFrom, gpu: q.get('gpu') !== '0', frames: Number(q.get('impf') ?? 12), tile: Number(q.get('impt') ?? 160) } : undefined, ground: terrain, cell: 12, radius: Number(q.get('near') ?? 420), edgeFade: impFrom > 0 ? 0 : 0.2, perCell: 3, tilt: 0, sink: 0.3, lodDistances: impFrom > 0 ? [] : [64, 110], fadeWidth: 0.03, qualityRadius: false, minInterval: 70, cellBudget: 80, minNormalY: 0.8, jitter: 0.12, plantHeight: 60 };
   const stands = [
     { species: 'oak', seeds: [11, 23, 37, 41], seed: 21, scale: [0.85, 1.2] as [number, number], dens: (x: number, z: number) => forest(x, z) * 0.9 },
     { species: 'birch', seeds: [5, 9], seed: 22, scale: [0.85, 1.15] as [number, number], dens: (x: number, z: number) => forest(x, z) * 0.25 },
     { species: 'spruce', seeds: [3, 8], seed: 23, scale: [0.85, 1.2] as [number, number], dens: (x: number, z: number) => forest(x, z, 140) * 0.2 },
-  ].map((s) => { const v = variants(s.species, s.seeds); return { ...s, variants: v, field: new FoliageField(engine.scene, v, { ...treeOpts, seed: s.seed, scale: s.scale, density: s.dens }) }; });
+  ].map((s) => {
+    const v = variants(s.species, s.seeds);
+    // THE SECOND IMPOSTOR TIER: from ?imp2= m the near field reads small pictures (8 x 8 views of 64 px) - the same ones the far forest uses - because a tree seen small does not need big ones and the big atlases cost texture traffic
+    const t2 = impFrom > 0 && imp2 > 0 ? v.map((vv) => ImpostorAtlas.bake(d, vv.lods[0].map((p) => ({ geometry: p.geometry, material: p.material })), { frames: 8, tile: 64 })) : undefined;
+    const impostor = treeOpts.impostor && t2 ? { ...treeOpts.impostor, gpu: q.get('gpu') !== '0', tier2: { from: imp2, atlases: t2 } } : treeOpts.impostor;
+    return { ...s, variants: v, tier2: t2, field: new FoliageField(engine.scene, v, { ...treeOpts, impostor, seed: s.seed, scale: s.scale, density: s.dens }) };
+  });
   const [oaks, birches, spruces] = stands.map((s) => s.field);
   const blobMat = new Material({ color: 0xffffff, roughness: 1, keepNormals: true });
   const farVariants = (species: string, seeds: number[]): FoliageVariant[] => seeds.map((seed) => { const t = generateTree(species, seed, { lod: 3 }); return { lods: [[{ geometry: new Geometry(t.trunk), material: barks[species], castShadow: false }, { geometry: new Geometry(t.leaves), material: blobMat, castShadow: false }]] }; });
-  const farOpts = { ground: terrain, cell: 36, radius: 900, perCell: 6, tilt: 0, sink: 0.5, minNormalY: 0.72, jitter: 0.1, plantHeight: 70, innerRadius: 590, minInterval: 140, cellBudget: 60 };
+  const farOpts = { ground: terrain, cell: 36, radius: 900, perCell: 6, tilt: 0, sink: 0.5, minNormalY: 0.72, jitter: 0.1, plantHeight: 70, innerRadius: 590, minInterval: 140, cellBudget: 60, cellReady: (x: number, z: number) => gen.ready(x, z) };
   const farForest = (x: number, z: number) => (hills ? Math.min(1, Math.max(0, (fbm(x * 0.0035 + 11, z * 0.0035, 4, 17) - 0.42) * 8)) : forest(x, z)) * noTrees(x, z);
-  const farOaks = new FoliageField(engine.scene, farVariants('oak', [3, 5, 7, 9]), { ...farOpts, seed: 31, scale: [0.9, 1.3], density: (x, z) => farForest(x, z) * 0.7 });
-  const farSpruces = new FoliageField(engine.scene, farVariants('spruce', [2, 4]), { ...farOpts, seed: 32, scale: [0.9, 1.3], density: (x, z) => farForest(x + 500, z) * 0.25 });
+  // THE FAR FOREST: with impostors it is made of the SAME trees as the near forest (their baked pictures are shared), one quad each, out to farRadius cells (?far=); without them the old blob trees
+  const farRadius = Number(q.get('far') ?? 2600);
+  // SECOND IMPOSTOR TIER: the far forest is seen small, so its pictures are small (8 x 8 views of 64 px); the near field keeps the big ones (12 x 12 of 160 px)
+  const farAtlasCache = new Map<object, ImpostorAtlas[]>();
+  const farAtlases = (s: (typeof stands)[number]): ImpostorAtlas[] => { let a = farAtlasCache.get(s); if (!a) { a = s.tier2 ?? s.variants.map((v) => ImpostorAtlas.bake(d, v.lods[0].map((p) => ({ geometry: p.geometry, material: p.material })), { frames: 8, tile: 64 })); farAtlasCache.set(s, a); } return a; };
+  const farImpOpts = (s: (typeof stands)[number]) => ({ impostor: { device: d, renderer: engine.renderer, from: 1, only: true, gpu: q.get('gpu') !== '0', atlases: farAtlases(s), capacityShare: 0.25 } });
+  const farImp = (s: (typeof stands)[number], seed: number, dens: (x: number, z: number) => number) =>
+    new FoliageField(engine.scene, s.variants.map((v) => ({ lods: [], bake: v.lods[0] })), { ...farOpts, ...farImpOpts(s), radius: farRadius, innerRadius: Number(q.get('near') ?? 420) - 4, innerFade: 0, cell: 96, perCell: 192, minInterval: 300, cellBudget: 6, buildMs: 1.5, seed, scale: s.scale, density: dens });
+  const [oakS, birchS, spruceS] = stands;
+  const farOaks = impFrom > 0 ? farImp(oakS, 31, oakS.dens) : new FoliageField(engine.scene, farVariants('oak', [3, 5, 7, 9]), { ...farOpts, seed: 31, scale: [0.9, 1.3], density: (x, z) => farForest(x, z) * 0.7 });
+  const farBirches = impFrom > 0 ? farImp(birchS, 33, birchS.dens) : null;
+  const farSpruces = impFrom > 0 ? farImp(spruceS, 32, spruceS.dens) : new FoliageField(engine.scene, farVariants('spruce', [2, 4]), { ...farOpts, seed: 32, scale: [0.9, 1.3], density: (x, z) => farForest(x + 500, z) * 0.25 });
+  await loadStep('Scattering rocks, bushes and flowers', 0.4);
   // ---------------------------------------------------------------------------------------------------------------- SCENERY: rocks, boulders, bushes, wild flowers
   // all FoliageFields like the trees: cell-hashed, any ground, kept off roads, water and house pads by the same mask; boulders are solid.
   const rockMat = proceduralMaterial(d, 'stone', { color: 0xffffff });
@@ -167,7 +211,7 @@ async function main() {
   const outcropVariants = [21, 22, 23, 24, 25].map((seed): FoliageVariant => ({ lods: ([2, 1, 0] as const).map((det) => [{ geometry: new Geometry(generateRock(seed, { detail: det, stretch: [1, 2.3, 1] })), material: rockMat, castShadow: det === 2 }]) }));
   const outcrops = new FoliageField(engine.scene, outcropVariants, { ...scenery, cell: 36, radius: 480, perCell: 1, sink: 1.2, minNormalY: 0.25, lodDistances: [150, 300], plantHeight: 20, seed: 60, scale: [3.5, 8], minInterval: 120, cellBudget: 30,
     density: (x, z, _h, ny) => noTrees(x, z) * Math.min(1, Math.max(0, (0.95 - ny) * 12)) * 0.8 });
-  const fields = [grass, oaks, birches, spruces, farOaks, farSpruces, rocks, boulders, bushes, flowers, reeds, lilies, fallenLogs, mushrooms, outcrops];
+  const fields = [grass, oaks, birches, spruces, farOaks, ...(farBirches ? [farBirches] : []), farSpruces, rocks, boulders, bushes, flowers, reeds, lilies, fallenLogs, mushrooms, outcrops];
 
   // ?tree=oak|birch|spruce|pine: a single tree in front of the camera instead of the world (for looking at a species)
   const solo = q.get('tree');
@@ -183,6 +227,7 @@ async function main() {
     return;
   }
 
+  await loadStep('Building the 4x4', 0.5);
   // ---------------------------------------------------------------------------------------------------------------- the car
   const kinds: Record<string, Material> = {
     paint: proceduralMaterial(d, 'paint', { color: 0xffffff, roughness: 0.55, clearcoat: 1, bump: 0 }),
@@ -197,8 +242,10 @@ async function main() {
     plate: new Material({ color: 0xffffff, roughness: 0.5 }),
     decal: new Material({ color: 0xffffff, roughness: 0.45, metalness: 0.1 }),
   };
-  const model = lowPolyDefender();
-  const { origin, ...rig } = DEFENDER_VEHICLE;
+  // the car: the Defender (default), ?car=hatchback the Golf-style hatchback, ?car=lab the hatchback built with PolyMesh; ?cardetail=2 builds the Defender body with a second subdivision level (4x the body triangles)
+  const lab = q.get('car') === 'lab', hatch = q.get('car') === 'hatchback' || lab, defender = !hatch;
+  const model = defender ? await defenderModel! : lab ? lowPolyCarLab() : lowPolyHatchback(q.get('paint') ? { paint: parseInt(q.get('paint')!, 16) } : {});
+  const { origin, ...rig } = defender ? DEFENDER_VEHICLE : CAR_VEHICLE;
   const dir0 = Math.atan2(road0[3][0] - road0[0][0], road0[3][1] - road0[0][1]);
   let visual = meshesFromModel(model, { materials: kinds, origin });
   const makeCar = (x: number, z: number, heading: number) => {
@@ -209,9 +256,11 @@ async function main() {
   };
   // THE CAR'S LAMPS: two headlight cones and two tail lights that ride on the body (at most 8 lights are drawn and these are added first, so they always make it); the lenses glow with them
   const lampMat = kinds.lamp, tailMat = kinds.taillamp;
+  // where the lamps are on THIS car, relative to the body's origin (the chassis centre): the Defender's headlamps are at x 1.26, y 1.15, z 4.57 and its tail lamps at x 1.64, y 1.72, z -4.88
+  const LAMPS = defender ? { head: [1.26, 1.15, 4.57], tail: [1.64, 1.72, -4.88] } : { head: [1.12, 1.05, 4.8], tail: [1.0, 1.0, -4.9] };
   const makeLamps = (body: Mesh) => {
-    const spots = [1, -1].map((s) => { const l = new SpotLight([s * 1.12, 1.05, 4.8], [s * -0.03, -0.1, 1], 0.5, 0.55, 0xfff1d6, 260, 90); body.add(l); return l; });
-    const tails = [1, -1].map((s) => { const l = new PointLight([s * 1.0, 1.0, -4.9], 0xff2a1a, 6, 14); body.add(l); return l; });
+    const spots = [1, -1].map((s) => { const l = new SpotLight([s * LAMPS.head[0], LAMPS.head[1], LAMPS.head[2]], [s * -0.03, -0.1, 1], 0.5, 0.55, 0xfff1d6, 260, 90); body.add(l); return l; });
+    const tails = [1, -1].map((s) => { const l = new PointLight([s * LAMPS.tail[0], LAMPS.tail[1], LAMPS.tail[2]], 0xff2a1a, 6, 14); body.add(l); return l; });
     return { spots, tails };
   };
   let lamps: ReturnType<typeof makeLamps> | null = null;
@@ -220,13 +269,18 @@ async function main() {
   // CRASHES LEAVE MARKS: dents, scuffed paint, doors and the bonnet that hang open and come off (CarDamage listens to the physics contacts)
   let damage = new CarDamage(physics, engine.scene, car, visual);
 
+  await loadStep('Setting up the controls', 0.58);
   // ---------------------------------------------------------------------------------------------------------------- modes, tools, controls
   // DAY AND NIGHT: the sun crosses the sky, the light and sky change colour, the moon and stars come out; weather brings cloud, fog and rain (?time=18.5 ?weather=0.8 ?day=120 seconds per day, 0 = stopped)
+  if (q.get('fog') !== '0') engine.renderer.volumetricFog = { density: Number(q.get('fogd') ?? 0.0018), falloff: 0.02, shafts: 1.2, range: 200 };   // volumetric fog and sun shafts (?fog=0 turns them off, ?fogd= the density)
+  engine.renderer.taa = q.get('taa') !== '0';                                   // temporal anti-aliasing on (?taa=0 turns it off): it also calms the specular sparkle of fine bumps
   const clock = new DayNight(engine.renderer, { time: Number(q.get('time') ?? [9, 12, 17.7, 23][Number(q.get('sun') ?? 0)] ?? 9), weather: Number(q.get('weather') ?? 0), dayLength: Number(q.get('day') ?? 480) });
   engine.onFrame((dt) => clock.update(dt));
 
-  type Mode = 'orbit' | 'walk' | 'drive';
-  let mode: Mode = 'orbit';
+  type Mode = 'orbit' | 'walk' | 'drive' | 'drone';
+  // FIRST PERSON ONLY: you walk, drive the car and fly the drone. The free camera (orbit) is a tool for the AI loop and the tests: ?cam=free, or any automated browser (navigator.webdriver)
+  const toolCam = q.get('cam') === 'free' || (navigator.webdriver === true && q.get('cam') !== 'player');       // ?cam=player forces the player view in an automated browser
+  let mode: Mode = toolCam ? 'orbit' : 'walk';
   // RIVERS: water finds its way downhill (flowPath), carveRiver cuts the channel (the level only ever falls downstream) and returns a ribbon with flowing ripples.
   // Plants stay out of the water, roads that cross it become fords, and the car drags through it.
   const waterMat = new Material({ color: 0x1c4a52, roughness: 0.04, metalness: 0, opacity: 0.8, transparent: true, water: { speed: 0.7, ripple: 1 } });
@@ -261,32 +315,56 @@ async function main() {
   const hud = ui.text('', { anchor: 'top-left', x: 18, y: 16, size: 15, bold: true });
   const hint = ui.text('', { anchor: 'top-left', x: 18, y: 38, size: 13 });
   const marks: Mesh[] = [];
+  const isTouch = !toolCam && (q.get('touch') === '1' || (matchMedia('(pointer: coarse)').matches && (navigator.maxTouchPoints ?? 0) > 0));
+  if (isTouch) engine.input.touch = true;
+  const playHint = document.createElement('div');                                       // shown while the mouse is not captured: click to play
+  playHint.textContent = 'Click to play';
+  playHint.style.cssText = 'position:fixed;left:50%;top:58%;transform:translateX(-50%);padding:14px 30px;background:rgba(14,18,22,0.78);color:#e8eef2;font:600 20px system-ui,sans-serif;border:1px solid rgba(255,255,255,0.25);border-radius:8px;pointer-events:none;z-index:5;display:none';
+  document.body.appendChild(playHint);
+  // TOUCH ACTIONS: the engine's touch controls give a stick (walk, drive, fly), a look pad and A / B / FIRE; the rest of the demo is keys, so on a touch screen they become buttons
+  const touchBar = document.createElement('div');
+  touchBar.style.cssText = 'position:fixed;right:10px;top:64px;display:none;flex-direction:column;gap:8px;z-index:7;touch-action:none;user-select:none;-webkit-user-select:none';
+  const touchBtns: { el: HTMLElement; modes: Mode[] }[] = [];
+  const tbtn = (label: string, modes: Mode[], down: () => void, up?: () => void) => {
+    const el = document.createElement('div'); el.textContent = label;
+    el.style.cssText = 'min-width:62px;padding:11px 8px;text-align:center;background:rgba(14,18,22,0.62);color:#fff;font:700 13px system-ui,sans-serif;border:1px solid rgba(255,255,255,0.34);border-radius:10px;touch-action:none';
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.style.background = 'rgba(80,110,140,0.8)'; down(); });
+    const end = () => { el.style.background = 'rgba(14,18,22,0.62)'; up?.(); };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('pointerleave', end);
+    touchBar.appendChild(el); touchBtns.push({ el, modes });
+  };
+  const tap = (key: string) => () => { window.dispatchEvent(new KeyboardEvent('keydown', { key })); window.dispatchEvent(new KeyboardEvent('keyup', { key })); };
+  const updateTouchBar = () => { if (!isTouch) return; touchBar.style.display = 'flex'; for (const b of touchBtns) b.el.style.display = b.modes.includes(mode) ? 'block' : 'none'; };
+  if (isTouch) {
+    tbtn('USE', ['walk', 'drive'], tap('e'));                    // doors, keys, talk, get in and out of the car
+    tbtn('RIFLE', ['walk'], tap('g'));
+    tbtn('DRONE', ['walk'], tap('f'));
+    tbtn('LIGHTS', ['walk', 'drive'], tap('l'));
+    tbtn('LAND', ['drone'], tap('f'));
+    tbtn('UP', ['drone'], () => { droneUp = true; }, () => { droneUp = false; });
+    tbtn('DOWN', ['drone'], () => { droneDown = true; }, () => { droneDown = false; });
+    tbtn('GEAR +', ['drone'], tap('e'));
+    tbtn('GEAR -', ['drone'], tap('q'));
+    tbtn('BOOST', ['drone'], () => { droneBoost = true; }, () => { droneBoost = false; });
+    document.body.appendChild(touchBar);
+  }
   const refreshHud = () => {
     const t = TOOLS[tool];
     void t;
-    hud.set((mode === 'drive' ? 'Driving' : mode === 'walk' ? 'Walking' : 'Free camera') + '  |  ' + clock.clock + ' ' + clock.weatherName);
-    hint.set(mode === 'drive' ? 'WASD drive, Space brake, C camera, L lights, E get out, R put the car back' : 'F walk, E car (walk up to it), L lights, 1-4 time of day, [ ] weather');
+    hud.set((mode === 'drive' ? 'Driving' : mode === 'walk' ? 'Walking' : mode === 'drone' ? 'Drone' : 'Free camera') + '  |  ' + clock.clock + ' ' + clock.weatherName);
+    hint.set(mode === 'drive' ? 'WASD drive, Space brake, C camera, L lights, E get out, R put the car back' : mode === 'drone' ? 'WASD fly, Q / E gear down / up, Shift boost, mouse pitches and rolls (loops, flips, barrel rolls: a banked drone turns), left click up, right click down, F land' : toolCam ? 'F walk, E car (walk up to it), L lights, 1-4 time of day, [ ] weather' : 'WASD walk, mouse look, G rifle, F drone, E car and doors, L lights, 1-4 time of day, [ ] weather');
+    playHint.style.display = !toolCam && !isTouch && mode !== 'drive' && !document.pointerLockElement ? 'block' : 'none';
+    updateTouchBar();
   };
   refreshHud();
 
+  await loadStep('Raising the houses', 0.64);
   // ---------------------------------------------------------------------------------------------------------------- BUILDINGS you can walk into
   // gen.buildings() are sites (a village round each town); the ones within 520 cells get meshes, the ones within 130 get static boxes for the car, E opens the door
   // nearest to you, at night the lit ones glow and get a light per room (at most 6).
-  const wallPaint = proceduralMaterial(d, 'plaster', { color: 0xffffff });
   // WEATHERING for the houses: tones of their own, stains, rain streaks, a dirty foot, moss on the roofs (`?wear=0` turns it off to compare)
   const weatherOn = new URLSearchParams(location.search).get('wear') !== '0';
-  const bm = {
-    wall: wallPaint, floor: proceduralMaterial(d, 'wood', { color: 0xffffff, tile: 7, bump: 1.1 }), roof: proceduralMaterial(d, 'brick', { color: 0xffffff }),
-    trim: new Material({ color: 0xffffff, roughness: 0.6 }), door: proceduralMaterial(d, 'wood', { color: 0xffffff, tile: 5, bump: 1.2, roughness: 0.8 }), furniture: proceduralMaterial(d, 'wood', { color: 0xffffff, tile: 4, bump: 1.2 }), cloth: proceduralMaterial(d, 'cloth', { color: 0xffffff, tile: 3 }), books: proceduralMaterial(d, 'leather', { color: 0xffffff, tile: 7, bump: 0.28 }), metal: new Material({ color: 0xffffff, roughness: 0.4, metalness: 0.6 }),
-    glassDark: new Material({ color: 0x1d2a33, roughness: 0.05, metalness: 0.3, opacity: 0.6, transparent: true }),
-    glassLit: new Material({ color: 0x3a3022, roughness: 0.1, metalness: 0, opacity: 0.85, transparent: true, emissive: 0xffc77a, emissiveIntensity: 0 }),
-  };
-  if (weatherOn) {
-    bm.wall.weather = { strength: 0.9, scale: 7, dirt: 1.3 };
-    bm.roof.weather = { strength: 0.7, scale: 5, moss: 0.5 };
-    bm.trim.weather = { strength: 0.5, scale: 4, dirt: 1.0 };
-    bm.door.weather = { strength: 0.5, scale: 3, dirt: 0.8 };
-  }
+  const bm = buildingMaterials(d, { weather: weatherOn });
   // LOCKS AND KEYS (game/locks.ts): the sheds are locked (nobody lives in them); a key lies on the ground a few cells away. E picks it up, E at the door unlocks it with the key.
   const inv = new Inventory(), locks = new Locks();
   interface KeyPickup { lockId: string; key: string; mesh: Group; x: number; z: number }
@@ -301,7 +379,7 @@ async function main() {
     keyPickups.push({ lockId, key, mesh: g, x, z });
   };
   let dropNpcsHook: (l: LiveB) => void = () => {};
-  interface LiveB { site: BuildingSite; b: Building; group: Group; doors: Mesh[]; items: { mesh: Mesh; body: ReturnType<typeof physics.addBody> }[]; bodies: ReturnType<typeof physics.addBody>[]; lights: PointLight[] }
+  interface LiveB { site: BuildingSite; b: Building; group: Group; doors: Mesh[]; items: { mesh: Mesh; body: ReturnType<typeof physics.addBody> }[]; bodies: ReturnType<typeof physics.addBody>[]; lights: PointLight[]; lightMode?: string }
   const liveB = new Map<string, LiveB>();
   const yawQ = (a: number): [number, number, number, number] => [0, Math.sin(a / 2), 0, Math.cos(a / 2)];
   const makeBuilding = (site: BuildingSite): LiveB => {
@@ -312,7 +390,7 @@ async function main() {
     group.position = [site.x, by, site.z]; group.quaternion = yawQ(site.yaw);
     const add = (name: keyof typeof bm, g: { positions: number[] | Float32Array }, castShadow = true) => { if (!g.positions.length) return; const m = new Mesh(new Geometry(g as never), bm[name]); m.castShadow = castShadow; group.add(m); return m; };
     const B = b.model.batches;
-    for (const k of ['wall', 'floor', 'roof', 'trim', 'furniture', 'cloth', 'metal', 'books'] as const) add(k, B[k]);
+    for (const k of ['wall', 'boards', 'inner', 'floor', 'roof', 'trim', 'furniture', 'cloth', 'metal', 'books'] as const) add(k, B[k]);
     add(b.plan.lit ? 'glassLit' : 'glassDark', B.glass, false);
     const doors = b.model.doors.map((dm) => { const m = new Mesh(new Geometry(dm.geometry as never), bm.door); m.position = [...dm.pivot] as [number, number, number]; group.add(m); return m; });
     engine.scene.add(group);
@@ -342,6 +420,32 @@ async function main() {
     }
     return false;
   };
+  // ABANDONED BUILDINGS (gen.ruins(), world/ruins.ts): concrete frames to fly the drone through. Built when within 700 cells (one per call), solid for the walker, the drone and (near) the car.
+  interface LiveR { key: string; r: Ruin; group: Group; bodies: ReturnType<typeof physics.addBody>[] }
+  const liveR = new Map<string, LiveR>();
+  const ruinMat = { concrete: proceduralMaterial(d, 'concrete', { color: 0xffffff }), metal: proceduralMaterial(d, 'rust', { color: 0xffffff, tile: 2 }), brick: proceduralMaterial(d, 'brick', { color: 0xffffff, tile: 4 }), tags: new Material({ color: 0xffffff, roughness: 0.7 }) };
+  const syncRuins = (fx: number, fz: number) => {
+    const keys = new Set<string>(); let built = 0;
+    for (const s of gen.ruins()) {
+      keys.add(s.key);
+      const dist = Math.hypot(s.x - fx, s.z - fz);
+      let l = liveR.get(s.key);
+      if (!l && dist < 700 && built < 1) {
+        built++;
+        const model = buildRuin(s.seed), r = new Ruin(s.x, s.y, s.z, s.yaw, model), group = new Group();
+        group.position = [s.x, s.y, s.z]; group.quaternion = yawQ(s.yaw);
+        for (const [k, geo] of Object.entries(model.batches)) { const m = new Mesh(new Geometry(geo as never), ruinMat[k as keyof typeof ruinMat]); m.castShadow = k !== 'tags'; group.add(m); }
+        engine.scene.add(group); l = { key: s.key, r, group, bodies: [] }; liveR.set(s.key, l);
+      }
+      if (!l) continue;
+      if (dist < 150 && !l.bodies.length) for (const bx of l.r.model.solids) {                 // static boxes for the car: the ones it can reach
+        if (bx.y0 > 5) continue;
+        const [cx, cz] = l.r.toWorld((bx.x0 + bx.x1) / 2, (bx.z0 + bx.z1) / 2);
+        l.bodies.push(physics.addBody({ shape: { type: 'box', half: [(bx.x1 - bx.x0) / 2, (bx.y1 - bx.y0) / 2, (bx.z1 - bx.z0) / 2] }, mass: 0, position: [cx, l.r.y + (bx.y0 + bx.y1) / 2, cz], quaternion: yawQ(s.yaw), friction: 0.8 }));
+      } else if (dist > 200 && l.bodies.length) { for (const b of l.bodies) physics.removeBody(b); l.bodies.length = 0; }
+    }
+    for (const [k, l] of liveR) if (!keys.has(k) || Math.hypot(l.r.x - fx, l.r.z - fz) > 900) { for (const b of l.bodies) physics.removeBody(b); engine.scene.remove(l.group); for (const c of l.group.children) (c as Mesh).geometry?.dispose(); liveR.delete(k); }
+  };
   const destroyBuilding = (l: LiveB) => { for (let i = keyPickups.length - 1; i >= 0; i--) if (keyPickups[i].lockId === l.site.key) { engine.scene.remove(keyPickups[i].mesh); keyPickups.splice(i, 1); } dropNpcsHook(l); dropBodies(l); dropItems(l); for (const li of l.lights) engine.scene.remove(li); engine.scene.remove(l.group); for (const c of l.group.children) (c as Mesh).geometry?.dispose(); };
   let nightNow = 0;
   const syncBuildings = (fx: number, fz: number) => {
@@ -360,9 +464,13 @@ async function main() {
       } else if (dist > 170 && l.bodies.length) dropBodies(l);
       if (dist < 90 && !l.items.length && l.b.model.items.length) spawnItems(l); else if (dist > 130 && l.items.length) dropItems(l);
       // lamps: one per room, only on lit buildings near the player at night
-      const wantLights = nightNow > 0.5 && l.b.plan.lit && dist < 110;
-      if (wantLights && !l.lights.length && [...liveB.values()].reduce((n, o) => n + o.lights.length, 0) < 3) for (const lp of l.b.model.lights) { const [wx, wz] = l.b.toWorld(lp[0], lp[2]), li = new PointLight([wx, l.b.y + lp[1], wz], 0xffd49a, 26, 26); engine.scene.add(li); l.lights.push(li); }
-      else if (!wantLights && l.lights.length) { for (const li of l.lights) engine.scene.remove(li); l.lights.length = 0; }
+      // by day a weak warm FILL per room while you are near it: the renderer's ambient is a sky/ground hemisphere, so an interior would otherwise be cold with a brown ceiling
+      const mode = nightNow > 0.5 && l.b.plan.lit && dist < 110 ? 'night' : nightNow <= 0.5 && dist < 36 ? 'fill' : '';
+      if (mode !== l.lightMode) { for (const li of l.lights) engine.scene.remove(li); l.lights.length = 0; l.lightMode = ''; }
+      if (mode && !l.lights.length && [...liveB.values()].reduce((n, o) => n + o.lights.length, 0) < 3) {
+        l.lightMode = mode;
+        for (const lp of l.b.model.lights) { const [wx, wz] = l.b.toWorld(lp[0], lp[2]), li = new PointLight([wx, l.b.y + lp[1], wz], mode === 'night' ? 0xffd49a : 0xffe2b8, mode === 'night' ? 26 : 9, mode === 'night' ? 26 : 30); engine.scene.add(li); l.lights.push(li); }
+      }
     }
     for (const [k, l] of liveB) if (!keys.has(k) || Math.hypot(l.site.x - fx, l.site.z - fz) > 700) { destroyBuilding(l); liveB.delete(k); }
   };
@@ -385,6 +493,7 @@ async function main() {
     return true;
   };
   const collideBuildings = (x: number, z: number): [number, number] => {
+    for (const l of liveR.values()) if (l.r.near(x, z, 3)) [x, z] = l.r.collide(x, z, 0.9, fps.feetY);
     for (const l of liveB.values()) if (l.b.near(x, z, 3)) {
       [x, z] = l.b.collide(x, z, 0.9, fps.feetY);
       for (const it of l.items) {                                                            // a walker pushes loose things: they slide away, the walker is held back a little
@@ -401,13 +510,14 @@ async function main() {
   const groundHere = (x: number, z: number): number => { let h = terrain.heightAt(x, z); const wd = waterDepth(x, z); if (wd > 2.4) h += wd - 2.4;           // deep water: you float, head above it
      for (const l of liveB.values()) if (l.b.near(x, z, 2)) { const f = l.b.floorAt(x, z, fps.feetY); if (f !== null) h = f; } return h; };
 
+  await loadStep('Building fences, lamps and wells', 0.74);
   // ---------------------------------------------------------------------------------------------------------------- ROADSIDE and VILLAGE PROPS
   // fences and dry-stone walls along the road, lamp posts and signposts, wells (gen.props()). Meshes within 420 cells, static boxes for the car within 140, line and box
   // collision for the walker, the three nearest lamps light up at night. A fence or wall is built in SECTIONS of three segments; a car (anything of mass 10 or more) that hits a
   // fence, wall, lamp post or sign faster than 6 cells/s breaks it: a section turns into loose planks or stones, a post or sign falls over as a rigid body.
   const propMat: Record<string, Material> = {
-    wood: new Material({ color: 0xffffff, roughness: 0.85 }), stone: rockMat, metal: new Material({ color: 0xffffff, roughness: 0.5, metalness: 0.5 }),
-    glass: new Material({ color: 0x3a3022, roughness: 0.3, emissive: 0xffc77a, emissiveIntensity: 0 }), paint: new Material({ color: 0xffffff, roughness: 0.85, metalness: 0.15 }),
+    wood: proceduralMaterial(d, 'wood', { color: 0xffffff, tile: 3, bump: 0.8, roughness: 0.8 }), stone: rockMat, metal: proceduralMaterial(d, 'steel', { color: 0xffffff, tile: 2, roughness: 0.55 }),
+    glass: new Material({ color: 0x3a3022, roughness: 0.3, emissive: 0xffc77a, emissiveIntensity: 0 }), paint: proceduralMaterial(d, 'limewash', { color: 0xffffff, tile: 3 }),
   };
   type PBody = ReturnType<typeof physics.addBody>;
   interface Section { group: Group; model: PropModel; bodies: PBody[]; broken: boolean }
@@ -518,13 +628,14 @@ async function main() {
     lamps.forEach((l, i) => { const s = l.site, p: [number, number, number] = [s.x + Math.sin(s.yaw) * 1.9, l.sections[0].group.position[1] + 7.1, s.z + Math.cos(s.yaw) * 1.9]; if (!lampLights[i]) { lampLights[i] = new PointLight(p, 0xffd49a, 34, 30); engine.scene.add(lampLights[i]); } else lampLights[i].position = p; });
   };
   /** Push a walker's circle out of fences, walls, lamp posts, signs, wells (broken ones are gone). */
-  const collideProps = (x: number, z: number, r = 0.9): [number, number] => {
+  const collideProps = (x: number, z: number, r = 0.9, h = 0): [number, number] => {          // h = the height of the mover above the ground (a drone): a low wall does not stop it above its top
     for (const l of liveP.values()) {
       const s = l.site;
       for (const sec of l.sections) {
         if (sec.broken) continue;
         const m = sec.model;
         if (m.segs.length) {
+          if (h > 4.8) continue;                                                              // fences and stone walls are about 4 cells high
           for (const [x0, z0, x1, z1] of m.segs) {
             const dx = x1 - x0, dz = z1 - z0, len2 = dx * dx + dz * dz || 1, u = Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / len2)), cx = x0 + dx * u, cz = z0 + dz * u, d = Math.hypot(x - cx, z - cz), lim = m.thickness + r;
             if (d < lim && d > 1e-6) { x = cx + (x - cx) / d * lim; z = cz + (z - cz) / d * lim; }
@@ -534,11 +645,12 @@ async function main() {
             const cs = Math.cos(s.yaw), sn = Math.sin(s.yaw);
             let lx = (x - s.x) * cs - (z - s.z) * sn, lz = (x - s.x) * sn + (z - s.z) * cs;
             for (const b of m.solids) {
+              if (h > b.y1 + 0.5) continue;
               const px = Math.min(Math.max(lx, b.x0), b.x1), pz = Math.min(Math.max(lz, b.z0), b.z1), dd = Math.hypot(lx - px, lz - pz);
               if (dd < r && dd > 1e-6) { lx = px + (lx - px) / dd * r; lz = pz + (lz - pz) / dd * r; }
             }
             x = s.x + lx * cs + lz * sn; z = s.z - lx * sn + lz * cs;
-          } else if (m.radius > 0) { const d = Math.hypot(x - s.x, z - s.z), lim = m.radius + r; if (d < lim && d > 1e-6) { x = s.x + (x - s.x) / d * lim; z = s.z + (z - s.z) / d * lim; } }
+          } else if (m.radius > 0 && h < 8) { const d = Math.hypot(x - s.x, z - s.z), lim = m.radius + r; if (d < lim && d > 1e-6) { x = s.x + (x - s.x) / d * lim; z = s.z + (z - s.z) / d * lim; } }
         }
       }
     }
@@ -546,6 +658,7 @@ async function main() {
   };
   const runBreaks = () => { while (pendingBreaks.length) { const p = pendingBreaks.shift()!; breakSection(p.l, p.s, p.pt, p.vel); } };
 
+  await loadStep('Waking the villagers', 0.82);
   // ---------------------------------------------------------------------------------------------------------------- LIFE: villagers you can talk to, wild animals
   // Each house has one or two villagers (a seeded name, job and temper; src/world/life.ts): by day they wander near home, in the evening or the rain they walk to their door, open it and
   // go in, in the morning they come out. E near one starts a conversation (keys 1-7 pick a topic). Deer graze in herds and bolt when you or a fast car come near, rabbits hop,
@@ -555,14 +668,15 @@ async function main() {
     const cx = Math.cos(x / 2), sx = Math.sin(x / 2), cy = Math.cos(y / 2), sy = Math.sin(y / 2), cz = Math.cos(z / 2), sz = Math.sin(z / 2);
     return [sx * cy * cz + cx * sy * sz, cx * sy * cz - sx * cy * sz, cx * cy * sz + sx * sy * cz, cx * cy * cz - sx * sy * sz];
   };
-  interface Rig { group: Group; nodes: Record<string, Mesh>; root: string; base: Record<string, [number, number, number]> }
-  const makeRig = (def: Parameters<typeof meshesFromModel>[0], root: string, scale = 1, skinned = false): Rig => {
-    const vis = meshesFromModel(def, { materials: { paint: lifeMat }, nested: true, skinned, root }), group = new Group();
+  interface Rig { group: Group; nodes: Record<string, Mesh>; root: string; base: Record<string, [number, number, number]>; skin?: Mesh[]; tiers?: Mesh[][]; tier?: number; nearOn?: boolean }
+  const makeRig = (def: Parameters<typeof meshesFromModel>[0], root: string, scale = 1, skinned = false, materials: Record<string, Material> = { paint: lifeMat }): Rig => {
+    const vis = meshesFromModel(def, { materials, nested: true, skinned, root }), group = new Group();
     const nodes = vis.nodes!; group.add(vis.body); group.scale = [scale, scale, scale];
     for (const m of Object.values(nodes)) m.castShadow = true;
     engine.scene.add(group);
     const base: Rig['base'] = {}; for (const [k, m] of Object.entries(nodes)) base[k] = [m.position[0], m.position[1], m.position[2]];
-    return { group, nodes, root, base };
+    const skin = nodes[root].children.filter((c): c is Mesh => (c as Mesh).skeleton != null);
+    return { group, nodes, root, base, skin: skinned ? skin : undefined };
   };
   const placeRig = (rig: Rig, x: number, y: number, z: number, heading: number, visible = true) => { rig.group.position = [x, y, z]; rig.group.quaternion = yawQ(heading); rig.group.visible = visible; };
   const applyPose = (rig: Rig, pose: Pose) => {
@@ -572,12 +686,77 @@ async function main() {
   };
 
   // ---- villagers
-  interface LiveN { npc: Npc; rig: Rig; b: LiveB; village: string; rag?: RigRagdoll }
+  interface LiveN { npc: Npc; rig: Rig; b: LiveB; village: string; rag?: RigRagdoll; look?: VillagerLook; face?: PersonFace; anim?: PersonAnimator; cool?: number }
   const liveN: LiveN[] = [];
   let talking: LiveN | null = null;
   const nearestSite = (x: number, z: number, skip = 0): [number, number] | null => { let best: [number, number] | null = null, bd = Infinity; for (const s of gen.sites()) { const d = Math.hypot(s[0] - x, s[1] - z); if (d >= skip && d < bd) { bd = d; best = s; } } return best; };
   const npcGround = (x: number, z: number) => { let h = terrain.heightAt(x, z); for (const l of liveB.values()) if (l.b.near(x, z, 2)) { const f = l.b.floorAt(x, z, h + 0.6); if (f !== null) h = f; } return h; };
   const npcCollide = (x: number, z: number): [number, number] => { const gy = terrain.heightAt(x, z); for (const l of liveB.values()) if (l.b.near(x, z, 3)) [x, z] = l.b.collide(x, z, 0.9, gy); return collideProps(x, z, 0.8); };
+  // villagers are the sculpted person at low detail (one model per look, shared); `?people=old` keeps the box-built people
+  const oldPeople = q.get('people') === 'old', villagerModels = new Map<string, ReturnType<typeof sculptPerson>>();
+  type VillagerLook = { skin?: number; shirt?: number; trousers?: number; hair?: number | null; boots?: number; beard?: boolean };
+  const villagerModel = (lk: VillagerLook, lod: 'low' | 'medium' = 'low') => {
+    const key = lod + [lk.skin, lk.shirt, lk.trousers, lk.hair, lk.boots, lk.beard].join(',');
+    let m = villagerModels.get(key);
+    if (!m) { m = sculptPerson({ outfit: 'casual', lod, face: true, skin: lk.skin, shirt: lk.shirt, trousers: lk.trousers, hair: lk.hair, shoes: lk.boots, beard: lk.beard ? 'short' : 'stubble' }); villagerModels.set(key, m); }
+    return m;
+  };
+  // the sculpted people's materials by part-name kind (the first word of the part name): pored skin, woven cloth, leather shoes, matte hair, wet eyes; the vertex colours carry the tints
+  const peopleMats: Record<string, Material> = (() => {
+    const skin = proceduralMaterial(d, 'skin', { color: 0xffffff, tile: 0.4, bump: 0.25, roughness: 0.92 }), cloth = proceduralMaterial(d, 'cloth', { color: 0xffffff, tile: 0.55, bump: 0.6, roughness: 1 });
+    const wet = new Material({ color: 0xffffff, roughness: 0.15 });
+    return { paint: lifeMat, skin, face: skin, hand: skin, foot: skin, shirt: cloth, trousers: cloth, shorts: cloth, shoe: proceduralMaterial(d, 'leather', { color: 0xffffff, tile: 0.5, bump: 1.0, roughness: 0.75 }), hair: new Material({ color: 0xffffff, roughness: 0.88 }), eyeWhite: wet, eyeIris: wet, eyePupil: wet };
+  })();
+  // distance detail in two tiers: low (shared, built at spawn) and medium within 14 m or in conversation (the mid model is the detailed one: eyes, hands, folds). Medium is built in a Web Worker the first time
+  // somebody needs them (no hitch) and reuse the rig's skeleton: their skinned meshes are re-parented to the root and share the existing `Skeleton`. Hysteresis stops flicker at the edges.
+  const TIERS = [Infinity, 45], HYST = [0, 10], LODS = ['low', 'medium'] as const;
+  let personWorker: Worker | null = null; const wq = new Map<number, (m: ReturnType<typeof sculptPerson>) => void>(); let wid = 1;
+  const buildAsync = (opts: Parameters<typeof sculptPerson>[0]) => new Promise<ReturnType<typeof sculptPerson>>((res) => {
+    personWorker ??= (() => { const w = new Worker(new URL('./personWorker.ts', import.meta.url), { type: 'module' }); w.onmessage = (e) => { wq.get(e.data.id)?.(e.data.model); wq.delete(e.data.id); }; return w; })();
+    const id = wid++; wq.set(id, res); personWorker.postMessage({ id, opts });
+  });
+  const tierModels = new Map<string, ReturnType<typeof sculptPerson> | 'pending'>();
+  // ask the worker for a look's model at a tier (once); at spawn this runs for the medium model so it is ready long before you walk up to the villager
+  const requestTier = (lk: VillagerLook, want: number): ReturnType<typeof sculptPerson> | 'pending' => {
+    const key = LODS[want] + [lk.skin, lk.shirt, lk.trousers, lk.hair, lk.boots, lk.beard].join(','), have = tierModels.get(key);
+    if (have !== undefined) return have;
+    tierModels.set(key, 'pending');
+    void buildAsync({ outfit: 'casual', lod: LODS[want], ao: false, face: true, skin: lk.skin, shirt: lk.shirt, trousers: lk.trousers, hair: lk.hair, shoes: lk.boots, beard: lk.beard ? 'short' : 'stubble' }).then((m) => tierModels.set(key, m));
+    return 'pending';
+  };
+  const villagerLod = (n: LiveN, d: number) => {
+    const rig = n.rig; if (!n.look || !rig.skin) return;
+    const cur = rig.tier ?? 0;
+    const want = d < TIERS[1] + (cur >= 1 ? HYST[1] : 0) || talking === n ? 1 : 0;
+    if (want === cur) return;
+    rig.tiers ??= [rig.skin];
+    if (!rig.tiers[want]) {                                                                              // not built yet: ask the worker once, keep the current tier meanwhile
+      const have = requestTier(n.look, want);
+      if (have === 'pending') return;
+      const vis = meshesFromModel(have, { materials: peopleMats, nested: true, skinned: true, root: rig.root }), skel = rig.skin[0].skeleton;
+      const ms = vis.nodes![rig.root].children.filter((c): c is Mesh => (c as Mesh).skeleton != null);
+      for (const m of ms) { vis.nodes![rig.root].remove(m); m.skeleton = skel; m.castShadow = true; m.visible = false; rig.nodes[rig.root].add(m); }
+      rig.tiers[want] = ms;
+    }
+    rig.tier = want; rig.nearOn = want > 0;
+    rig.tiers.forEach((ms, t) => { for (const m of ms ?? []) m.visible = t === want; });
+  };
+  // a villager's low body is sculpted in the worker (about 250 ms each on the main thread: a house coming into range was a half-second hitch); the spawn is finished when the model arrives
+  const npcQueue: { lk: VillagerLook; b: LiveB; finish: () => void }[] = [];
+  let playerSpeed = 0;
+  const drainNpcs = () => {
+    for (let i = 0; i < npcQueue.length; i++) {
+      const w = npcQueue[i];
+      if (![...liveB.values()].includes(w.b)) { npcQueue.splice(i--, 1); continue; }                // the building went away meanwhile
+      if (playerSpeed > 40 || Math.hypot(w.b.site.x - lastPlayer[0], w.b.site.z - lastPlayer[1]) > 240) continue;     // fast (the drone) or far away: nobody sees them (hidden beyond 260 m) and a rig costs 60 ms to make, so they wait until you slow down or come near
+      const have = requestTier(w.lk, 0);
+      if (have === 'pending') continue;
+      npcQueue.splice(i, 1);
+      villagerModels.set('low' + [w.lk.skin, w.lk.shirt, w.lk.trousers, w.lk.hair, w.lk.boots, w.lk.beard].join(','), have);
+      w.finish();
+      return;                                                                                       // one per frame
+    }
+  };
   const spawnNpcs = (l: LiveB) => {
     if (l.b.plan.kind === 'shed') return;
     const count = l.b.plan.kind === 'barn' ? 1 : 1 + (Math.sin(l.site.seed * 12.9) > 0.2 ? 1 : 0), dm = l.b.model.doors[0];
@@ -588,8 +767,15 @@ async function main() {
       const night = clock.time >= 19.5 || clock.time < 6.5, a = persona.seed % 6.28, start: [number, number] = night ? inn : [out[0] + Math.cos(a) * (4 + i * 5), out[1] + Math.sin(a) * (4 + i * 5)];
       const npc = new Npc(persona, [l.site.x, l.site.z], out, inn, start);
       if (night) npc.state = 'inside';
-      const lk = persona.look, rig = makeRig(lowPolyPerson({ seed: persona.seed, skin: lk.skin, coat: lk.shirt, pants: lk.trousers, hair: lk.hair, boots: lk.boots, hat: lk.hat, hatColor: lk.hatColor, apron: lk.apron, beard: lk.beard }), 'pelvis', lk.scale ?? 1, true);
-      liveN.push({ npc, rig, b: l, village });
+      const lk = persona.look;
+      const finish = () => {
+      const rig = makeRig(oldPeople
+        ? lowPolyPerson({ seed: persona.seed, skin: lk.skin, coat: lk.shirt, pants: lk.trousers, hair: lk.hair, boots: lk.boots, hat: lk.hat, hatColor: lk.hatColor, apron: lk.apron, beard: lk.beard })
+        : villagerModel(lk), 'pelvis', lk.scale ?? 1, true, oldPeople ? undefined : peopleMats);
+      liveN.push({ npc, rig, b: l, village, look: oldPeople ? undefined : lk, face: oldPeople ? undefined : new PersonFace(persona.seed), anim: oldPeople ? undefined : new PersonAnimator(persona.seed) });
+      if (!oldPeople) requestTier(lk, 1);
+      };
+      if (oldPeople) finish(); else { requestTier(lk, 0); npcQueue.push({ lk, b: l, finish }); }
     }
   };
   const dropNpcs = (l: LiveB) => { for (let i = liveN.length - 1; i >= 0; i--) if (liveN[i].b === l) { if (talking === liveN[i]) closeDialogue(); liveN[i].rag?.dispose(); engine.scene.remove(liveN[i].rig.group); liveN.splice(i, 1); } };
@@ -611,6 +797,12 @@ async function main() {
       water: lk && lk.d < 400 ? { dir: compassWord(home[0], home[1], lk.l.x, lk.l.z), metres: Math.round(lk.d * 0.5 / 10) * 10, kind: lk.l.r > 50 ? 'a lake' : 'a pond' } : null,
     };
   };
+  // THE VOICE: a villager's mumble follows the same syllables as the lips (PersonFace.say returns its layout); the pitch comes from the person (age, a seed), the mood from their temper, and it is a 3D sound at their mouth
+  const speakLine = (n: LiveN, line: string) => {
+    const lay = n.face?.say(line); if (!lay) return;
+    const p = n.npc.persona, r = ((p.seed * 9301 + 49297) % 233280) / 233280, mood = p.temper === 'gruff' ? 'angry' : p.temper === 'cheerful' || p.temper === 'chatty' ? 'excited' : p.temper === 'shy' ? 'sad' : 'calm';
+    engine.audio.speak(lay, { voice: n, pitch: (p.age === 'old' ? 0.92 : p.age === 'young' ? 1.12 : 1) * (100 + r * 120), mood, at: [n.npc.x, n.npc.y + 1.6, n.npc.z], muffled: 0.4 });
+  };
   const showTopics = (n: LiveN) => {
     dlgTopics.innerHTML = '';
     TOPICS.forEach((tp, i) => { const b = document.createElement('div'); b.textContent = (i + 1) + '.  ' + tp.label; b.style.cssText = 'cursor:pointer;padding:2px 6px;border-radius:3px'; b.onmouseenter = () => { b.style.background = '#3a3220'; }; b.onmouseleave = () => { b.style.background = ''; }; b.onclick = () => pickTopic(i); dlgTopics.appendChild(b); });
@@ -619,17 +811,17 @@ async function main() {
   const pickTopic = (i: number) => {
     if (!talking) return;
     const tp = TOPICS[i]; if (!tp) return;
-    if (tp.id === 'bye') { dlgText.textContent = '"' + answer(talking.npc.persona, 'bye', dialogueCtx(talking)) + '"'; const n = talking; setTimeout(() => { if (talking === n) closeDialogue(); }, 1400); return; }
-    dlgText.textContent = '"' + answer(talking.npc.persona, tp.id, dialogueCtx(talking)) + '"';
+    if (tp.id === 'bye') { const line = answer(talking.npc.persona, 'bye', dialogueCtx(talking)); dlgText.textContent = '"' + line + '"'; speakLine(talking, line); const n = talking; setTimeout(() => { if (talking === n) closeDialogue(); }, 1400); return; }
+    { const line = answer(talking.npc.persona, tp.id, dialogueCtx(talking)); dlgText.textContent = '"' + line + '"'; speakLine(talking, line); }
   };
   const openDialogue = (n: LiveN) => {
     talking = n; n.npc.talk(true);
     const dx = n.npc.x - fps.x, dz = n.npc.z - fps.z; fps.yaw = Math.atan2(dx, dz); fps.pitch = 0.02; fps.update(0);
     dlgName.textContent = n.npc.persona.name + '  \u2014  ' + n.npc.persona.job;
-    dlgText.textContent = '"' + greeting(n.npc.persona, dialogueCtx(n)) + '"';
+    { const line = greeting(n.npc.persona, dialogueCtx(n)); dlgText.textContent = '"' + line + '"'; speakLine(n, line); }
     showTopics(n); dlg.style.display = 'block';
   };
-  function closeDialogue() { if (talking) talking.npc.talk(false); talking = null; dlg.style.display = 'none'; }
+  function closeDialogue() { engine.audio.stopSpeaking(); if (talking) talking.npc.talk(false); talking = null; dlg.style.display = 'none'; }
   const nearestNpc = (x: number, z: number, range: number): LiveN | null => { let best: LiveN | null = null, bd = range; for (const n of liveN) { if (n.npc.hidden || n.rag) continue; const d = Math.hypot(n.npc.x - x, n.npc.z - z); if (d < bd) { bd = d; best = n; } } return best; };
   dropNpcsHook = dropNpcs;
   const interactHint = ui.text('', { anchor: 'bottom', y: 96, size: 18, bold: true });
@@ -640,14 +832,18 @@ async function main() {
   const spawnedCells = new Set<string>();
   const ACELL = 200;
   const poseOf = (a: Animal): Pose => a.species === 'deer' ? poseDeer(a.cycle, a.speed01, a.state, clock.time * 5 + a.seed) : a.species === 'rabbit' ? poseRabbit(a.cycle, a.speed01, a.state, performance.now() / 1000 + a.seed) : a.species === 'bird' ? poseBird(a.cycle, a.speed01, a.state, performance.now() / 1000) : poseDuck(a.cycle, a.speed01, a.state, performance.now() / 1000 + a.seed);
-  const addAnimal = (a: Animal, cell: string) => {
+  const makeAnimal = (a: Animal, cell: string) => {
     const def = a.species === 'deer' ? lowPolyDeer({ antlers: a.seed % 3 === 0 }) : a.species === 'rabbit' ? lowPolyRabbit({ tone: [0x8a7258, 0x9a8a78, 0x6a5a48][a.seed % 3] }) : a.species === 'bird' ? lowPolyBird({ tone: [0x3a3630, 0x5a4a3a, 0x2a3040][a.seed % 3] }) : lowPolyDuck({ drake: a.seed % 2 === 0 });
     const rig = makeRig(def, 'body', a.species === 'deer' ? 0.95 + (a.seed % 5) * 0.03 : 1);
     liveA.push({ a, rig, cell });
   };
+  // making a rig takes about 3 ms (a herd would be one 30 ms hitch): animals are queued and built a few ms per frame
+  const rigQueue: { a: Animal; cell: string }[] = [];
+  const addAnimal = (a: Animal, cell: string) => { rigQueue.push({ a, cell }); };
+  const drainRigs = () => { const t0 = performance.now(); while (rigQueue.length && performance.now() - t0 < 3) { const r = rigQueue.shift()!; makeAnimal(r.a, r.cell); } };
   const spawnCell = (cx: number, cz: number) => {
     const key = cx + ',' + cz;
-    if (spawnedCells.has(key) || liveA.length > 110) return;
+    if (spawnedCells.has(key) || liveA.length + rigQueue.length > 110) return;
     spawnedCells.add(key);
     const h = (s: number, k = 0) => { const v = Math.sin((cx * 127.1 + cz * 311.7 + s * 74.7 + k * 19.19)) * 43758.5453; return v - Math.floor(v); };
     const ok = (x: number, z: number) => gen.mask(x, z) === 0 && waterDepth(x, z) <= 0 && terrain.normalAt(x, z)[1] > 0.85;
@@ -671,7 +867,9 @@ async function main() {
   };
   let lastPlayer: [number, number] = [0, 0];
   const updateLife = (dt: number, fx: number, fz: number) => {
-    const speedP = dt > 0 ? Math.hypot(fx - lastPlayer[0], fz - lastPlayer[1]) / dt : 0; lastPlayer = [fx, fz];
+    tm('life.rigs', drainRigs);
+    tm('life.npcs', drainNpcs);
+    const speedP = dt > 0 ? Math.hypot(fx - lastPlayer[0], fz - lastPlayer[1]) / dt : 0; lastPlayer = [fx, fz]; playerSpeed = speedP;
     const hour = clock.time;
     // villagers
     for (const n of liveN) {
@@ -680,14 +878,34 @@ async function main() {
       n.npc.update(dt, { ground: npcGround, water: waterDepth, collide: npcCollide, hour, weather: clock.weather, player: [fx, fz], door: (open) => { if (n.b.b.open[0] !== open) n.b.b.open[0] = open; } });
       const tk = talking === n;
       placeRig(n.rig, n.npc.x, n.npc.y, n.npc.z, n.npc.heading, !n.npc.hidden);
-      applyPose(n.rig, poseVillager(n.npc.cycle, n.npc.speed01, tk, performance.now() / 1000 + n.npc.persona.seed));
+      villagerLod(n, Math.hypot(n.npc.x - fx, n.npc.z - fz));
+      const tNow = performance.now() / 1000 + n.npc.persona.seed;
+      {                                                                                            // turn to a car or a runner that is close
+        const gd = Math.hypot(fx - n.npc.x, fz - n.npc.z);
+        n.cool = (n.cool ?? 0) - dt;
+        if (n.anim && n.cool <= 0 && !n.anim.reacting && !tk && n.npc.state !== 'inside') {
+          if (speedP > 9 && gd < 16) { n.npc.alert(fx, fz, 1.8); if (gd < 4) n.anim.trigger('flinch', 0.5); n.cool = 8; }
+        }
+      }
+      let f: ReturnType<PersonFace['update']> | null = null;
+      if (n.face && n.rig.tier) {                                                                  // the face is rigged on the medium model: look at the player when near or talking, blink, move the jaw to speech
+        const dx = fx - n.npc.x, dz = fz - n.npc.z, dist = Math.hypot(dx, dz);
+        let yaw = Math.atan2(dx, dz) - n.npc.heading; yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+        const near = tk || n.npc.alerted ? 1 : Math.max(0, 1 - dist / 9) * (Math.abs(yaw) < 2.0 ? 1 : 0);
+        f = n.face.update(dt, { lookYaw: yaw, lookPitch: tk ? 0.05 : 0, lookWeight: near, talking: tk && !n.face.speaking });
+      }
+      const pose = n.anim
+        ? n.anim.update(dt, { cycle: n.npc.cycle, speed01: n.npc.speed01, heading: n.npc.heading, talking: tk, speech: f ? Math.max(0, (f.jaw + 0.05) / 0.2) : 0 })
+        : poseVillager(n.npc.cycle, n.npc.speed01, tk, tNow);
+      if (f) { pose.head[0] += f.headPitch; pose.head[1] += f.headYaw; Object.assign(pose, f.pose); }
+      applyPose(n.rig, pose);
     }
     // animals
     const threats = [{ x: fx, z: fz, speed: speedP }, { x: car.chassis.position[0], z: car.chassis.position[2], speed: Math.abs(car.speed) }];
     const aenv = { ground: (x: number, z: number) => terrain.heightAt(x, z), water: waterDepth, threats, hour };
     for (const e of liveA) {
       const d = Math.hypot(e.a.x - fx, e.a.z - fz);
-      if (d > 300 && e.a.species !== 'bird') { e.rig.group.visible = false; continue; }
+      if (d > 220) { e.rig.group.visible = false; if (e.a.species === 'bird') e.a.update(dt, aenv); continue; }       // beyond 220 m an animal is a speck: not drawn (every rig mesh costs a uniform upload per frame); birds keep flying so the flock is where it should be
       e.a.update(dt, aenv);
       placeRig(e.rig, e.a.x, e.a.species === 'duck' ? e.a.alt : e.a.y, e.a.z, e.a.heading, true);
       applyPose(e.rig, poseOf(e.a));
@@ -696,11 +914,13 @@ async function main() {
   const syncLife = (fx: number, fz: number) => {
     const c0x = Math.floor(fx / ACELL), c0z = Math.floor(fz / ACELL);
     const t0 = performance.now();                                                                  // a time slice: cells that do not fit are made on the next call (16 frames on), not in one 300 ms hitch
-    for (let dz = -2; dz <= 2 && performance.now() - t0 < 6; dz++) for (let dx = -2; dx <= 2 && performance.now() - t0 < 6; dx++) spawnCell(c0x + dx, c0z + dz);
+    tm('sl.cells', () => { for (let dz = -2; dz <= 2 && performance.now() - t0 < 6; dz++) for (let dx = -2; dx <= 2 && performance.now() - t0 < 6; dx++) spawnCell(c0x + dx, c0z + dz); });
     for (let i = liveA.length - 1; i >= 0; i--) { const e = liveA[i]; if (Math.hypot(e.a.x - fx, e.a.z - fz) > 700) { engine.scene.remove(e.rig.group); liveA.splice(i, 1); } }
     for (const k of [...spawnedCells]) { const [x, z] = k.split(',').map(Number); if (Math.hypot((x + 0.5) * ACELL - fx, (z + 0.5) * ACELL - fz) > 900) spawnedCells.delete(k); }
     // villagers belong to the buildings that are live
+    tm('sl.villagers', () => {
     for (const l of liveB.values()) if (!liveN.some((n) => n.b === l) && !l.b.model.doors.length === false && !(l as unknown as { npcsDone?: boolean }).npcsDone) { (l as unknown as { npcsDone: boolean }).npcsDone = true; spawnNpcs(l); }
+    });
   };
 
   // standing trees are solid: circles round the trunks near the walker (pushed out of by the controller) and static capsule bodies near the car
@@ -726,7 +946,9 @@ async function main() {
   const fps = new FpsController(canvas, engine.camera, collide, { enabled: false });
   fps.input = engine.input;
   fps.ground = groundHere;
+  if (mode === 'walk') { const cp0 = car.chassis.position; fps.x = cp0[0] + 3.4; fps.z = cp0[2]; fps.yaw = 0; fps.pitch = 0; fps.enable(); }      // players start on their feet beside the car
 
+  await loadStep('Loading the rifle', 0.92);
   // ---------------------------------------------------------------------------------------------------------------- COMBAT: G takes out a rifle (walk mode), click fires, right mouse aims
   // The engine's combat pieces working together: WorldQuery (one ray against terrain, walls, trees and people), Viewmodel (the gun in your hands, drawn in the overlay so it never clips a wall),
   // Decals (holes and blood), Effects (flash, sparks, dust, blood), Sfx.gunshot and RigRagdoll (a villager you hit falls as 11 rigid bodies). Copy this block for hit reactions in a game.
@@ -734,9 +956,48 @@ async function main() {
     .addCapsules(function* () { for (const n of liveN) if (!n.rag && !n.npc.hidden && n.rig.group.visible) yield { position: [n.npc.x, n.npc.y, n.npc.z] as [number, number, number], height: 3.7, radius: 0.5, object: n }; });
   const decals = new Decals(engine.device, engine.scene, { max: 96 });
   engine.effects.styles.blood = { color: 0x6a0707, opacity: 0.9 };
-  const rifle = meshesFromModel(lowPolyMarksman(), { materials: { steel: new Material({ color: 0x8a8e95, roughness: 0.4, metalness: 0.35 }), poly: new Material({ color: 0x6a6c70, roughness: 0.65 }), rubber: new Material({ color: 0x2a2a2b, roughness: 0.9 }), dark: new Material({ color: 0x151617, roughness: 0.9 }) }, fallback: 'poly' });
+  await loadStep('Forging the rifle', 0.93);
+  // ?gun=hi: the high-poly rifle, with the engine's procedural steel (brushed grain) and rubber (moulded grain) giving the surfaces micro-detail; ?gunshow=1 puts one on display near the car to look at from any side
+  const hiGun = q.get('gun') !== 'lo';          // the high-poly rifle; ?gun=lo for the old one
+  const rifleModel = hiGun ? marksmanHigh({ aoRays: 10 }) : lowPolyMarksman();
+  const rifleMats = hiGun
+    ? { steel: proceduralMaterial(d, 'paint', { color: 0x8a8e95, tile: 14, roughness: 0.42, bump: 0.6, clearcoat: 0 }), poly: proceduralMaterial(d, 'rubber', { color: 0x8e9094, tile: 20, roughness: 0.62, bump: 1.1 }), rubber: proceduralMaterial(d, 'rubber', { color: 0x3a3a3c, tile: 16 }), dark: new Material({ color: 0x151617, roughness: 0.9 }) }
+    : { steel: new Material({ color: 0x8a8e95, roughness: 0.4, metalness: 0.35 }), poly: new Material({ color: 0x6a6c70, roughness: 0.65 }), rubber: new Material({ color: 0x2a2a2b, roughness: 0.9 }), dark: new Material({ color: 0x151617, roughness: 0.9 }) };
+  const rifle = meshesFromModel(rifleModel, { materials: rifleMats, fallback: 'poly' });
+  if (q.get('gunshow')) {
+    const show = meshesFromModel(rifleModel, { materials: rifleMats, fallback: 'poly' }), p0 = car.chassis.position;
+    show.body.position = [p0[0] + 3, terrain.heightAt(p0[0] + 3, p0[2]) + 4.5, p0[2]];
+    engine.scene.add(show.body);
+    (window as unknown as { __gunShow: unknown }).__gunShow = show.body;
+    (window as unknown as { __showArms: () => unknown }).__showArms = () => makeArms(show.body as Group);
+  }
   const vm = new Viewmodel(engine.scene, rifle.body);
-  vm.offset = [...MARKSMAN_VIEW.offset]; vm.aimOffset = [...MARKSMAN_VIEW.aimOffset]; vm.sprintOffset = [...MARKSMAN_VIEW.sprintOffset];
+  vm.muzzle = [...MARKSMAN_MUZZLE]; vm.offset = [...MARKSMAN_VIEW.offset]; vm.aimOffset = [...MARKSMAN_VIEW.aimOffset]; vm.sprintOffset = [...MARKSMAN_VIEW.sprintOffset];
+  await loadStep('Fitting the hands', 0.94);
+  const preArms = await armModels;
+  // THE HANDS ON THE RIFLE: `ViewmodelArms` puts two bare arms (`fpsArm`) in the viewmodel's group, so they follow the bob, sway and recoil of the weapon; ?arms=0 leaves them out, ?arms=bare gives bare arms (gloves and sleeves are the default)
+  const armsOn = q.get('arms') !== '0', armsBare = q.get('arms') === 'bare';          // gloved and sleeved by default (bare hands read as waxy up close); ?arms=bare for the bare arms
+  const gloveMat = proceduralMaterial(d, 'cloth', { color: 0xffffff, tile: 1.7, bump: 0.3, roughness: 0.95 }), sleeveMat = proceduralMaterial(d, 'cloth', { color: 0xffffff, tile: 1.1, bump: 0.35, roughness: 1 });
+  const makeArms = (parent: Group, holds?: { right: ArmHold; left: ArmHold }) => new ViewmodelArms(parent, {
+    bare: armsBare, models: preArms, materials: { skin: peopleMats.skin, nail: new Material({ color: 0xffffff, roughness: 0.25 }), sleeve: sleeveMat, glove: gloveMat, guard: new Material({ color: 0xffffff, roughness: 0.5 }), strap: gloveMat },
+    ...(holds ?? {
+      // the right hand on the pistol grip with the INDEX FINGER ON THE TRIGGER (laid out straight while the others grip), the left UNDER THE BARREL (palm up, fingers round the handguard)
+      right: { wrist: [0.08, -0.11, -0.1], towardsElbow: [0.3, -0.55, -0.78], palm: [-0.75, 0, 0.65], pose: 'grip', extra: { index_0: [-0.5, 0, 0], index_1: [-0.85, 0, 0], index_2: [-0.45, 0, 0] }, idle: ['trigger', 'thumb', 'settle'] },
+      left: { wrist: [-0.03, 0.04, 0.5], towardsElbow: [-0.3, -0.3, -0.9], palm: [0.1, 1, 0], pose: 'grip', amount: 0.62, idle: ['regrip', 'settle', 'thumb'] },
+    }),
+  });
+  const arms = armsOn ? makeArms(vm.root) : null;
+  if (arms) { vm.offset = [0.2, -0.43, 0.46]; vm.sprintOffset = [0.16, -0.58, 0.5]; }         // the weapon sits higher than without hands: the forearms come up from the bottom corners of the screen
+  await loadStep('Making the second pair of hands', 0.945);
+  // YOUR HANDS, ALWAYS: with no weapon out the same arms hang in a relaxed pose low in the view (a second Viewmodel without a weapon: it bobs and sways with you); G swaps them for the rifle
+  const handsVm = new Viewmodel(engine.scene);
+  handsVm.offset = [0, -0.37, 0.62]; handsVm.aimOffset = [0, -0.37, 0.62]; handsVm.sprintOffset = [0, -0.47, 0.6]; handsVm.bob = 0.02; handsVm.sprintTurn = 0;                  // no weapon to tilt: running only lowers the hands
+  const freeArms = armsOn ? makeArms(handsVm.root, {
+    right: { wrist: [0.33, -0.02, 0.02], towardsElbow: [0.5, -0.5, -0.72], roll: -0.4, pose: 'relaxed', amount: 0.5 },
+    left: { wrist: [-0.33, -0.02, 0.02], towardsElbow: [-0.5, -0.5, -0.72], roll: 0.4, pose: 'relaxed', amount: 0.5 },
+  }) : null;
+  let swingPhase = 0;
+  handsVm.visible = false;
   vm.visible = false;
   let gunOn = false, gunCool = 0, shots = 0;
   const killNpc = (n: LiveN, d: [number, number, number], at: [number, number, number]) => {
@@ -747,14 +1008,26 @@ async function main() {
     decals.add('blood', [n.npc.x, terrain.heightAt(n.npc.x, n.npc.z), n.npc.z], terrain.normalAt(n.npc.x, n.npc.z), { size: 2.4, life: 90 });
     if (shots >= 0) engine.ui.toast?.(`${n.npc.persona.name} is down`);
   };
+  // villagers notice the world: a gunshot makes everybody within 45 m stop and turn to the shooter (flinching, or cowering when it is close), and a car or a sprinting player close by turns heads
+  const reactToNoise = (x: number, z: number, loud: number) => {
+    for (const n of liveN) {
+      if (n.rag || n.npc.hidden) continue;
+      const d = Math.hypot(n.npc.x - x, n.npc.z - z);
+      if (d > 45 * loud || n.npc.state === 'talk') continue;
+      n.npc.alert(x, z, 3 + 2 * Math.random());
+      n.anim?.trigger(d < 8 ? 'cower' : 'flinch', d < 8 ? 1 : 0.6 + 0.4 * (1 - d / 45));
+    }
+  };
   const shoot = () => {
     if (mode !== 'walk' || !gunOn || gunCool > 0 || talking) return;
     gunCool = 0.16; shots++; vm.fire();
+    reactToNoise(fps.x, fps.z, 1);
     const r = fps.ray(), sp = vm.aiming ? 0.002 : 0.01;
     const d: [number, number, number] = [r.dir[0] + (engine.random() - 0.5) * sp, r.dir[1] + (engine.random() - 0.5) * sp, r.dir[2] + (engine.random() - 0.5) * sp];
     const dl = Math.hypot(d[0], d[1], d[2]); d[0] /= dl; d[1] /= dl; d[2] /= dl;
-    engine.audio.gunshot(r.origin);
-    engine.effects.burst({ position: [r.origin[0] + d[0] * 2.4, r.origin[1] + d[1] * 2.4 - 0.25, r.origin[2] + d[2] * 2.4], style: 'flash', count: 2, speed: [0, 0.4], life: [0.04, 0.07], size: [0.5, 0.9], radius: 0.05 });
+    engine.audio.gunshot(undefined, { close: true });                          // your own rifle: in your head, not at a place
+    const mz = vm.muzzleWorld();                                                // the flash starts at the end of the barrel (it used to be placed on the camera ray: the middle of the screen)
+    engine.effects.burst({ position: [mz.position[0] + mz.forward[0] * 0.3, mz.position[1] + mz.forward[1] * 0.3, mz.position[2] + mz.forward[2] * 0.3], style: 'flash', count: 2, speed: [0, 0.4], life: [0.04, 0.07], size: [0.5, 0.9], radius: 0.05 });
     const hit = worldQ.cast(r.origin, d, 500);
     if (!hit) return;
     if (hit.kind === 'character') {
@@ -772,11 +1045,13 @@ async function main() {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   { const p = car.chassis.position; engine.camera.target = [p[0], p[1] + 2.2, p[2]]; engine.camera.distance = low ? 0.5 : 24; engine.camera.yaw = dir0 + Math.PI + 0.7; engine.camera.pitch = low ? 0.02 : 0.2; }
 
+  await loadStep('Making the trunks solid', 0.95);
   // TREES ARE SOLID: static capsule bodies for the trunks within 50 cells of the car (made and dropped as it moves), circles for the walker
   const trunkRadius = (species: string, scale: number) => Math.max(0.5, TREE_SPECIES[species].trunkRadius * generateTreeHeight(species) * scale * 0.8);
   const trunkBodies = new Map<string, ReturnType<typeof physics.addBody>>();
   let trunkClock = 0, frameN = 0;
   // ?perf=1: time the parts of the frame (worst and average ms in `__example.perf`)
+  let prepSkip = 0;
   const perfOn = !!q.get('perf');
   const perf: Record<string, { n: number; sum: number; max: number }> = {};
   const tm = q.get('perf') ? (name: string, f: () => void) => { const s = performance.now(); f(); const d = performance.now() - s, p = (perf[name] ??= { n: 0, sum: 0, max: 0 }); p.n++; p.sum += d; p.max = Math.max(p.max, d); } : (_n: string, f: () => void) => f();
@@ -883,11 +1158,190 @@ async function main() {
   // (the terrain tools - raise, dig, flatten, road, route, river, chop - are still here for the tests and as examples of the API, but the demo does not offer them: it is a driving and walking showcase now)
   canvas.addEventListener('dblclick', () => { if (TOOLS[tool] === 'road') finishRoad(); });
 
+  await loadStep('Building the drone', 0.955);
+  // THE DRONE: a first-person stunt drone. F launches it from where you stand (the floor under your feet), F again lands you where it came down (or on the ground directly below it).
+  // Mouse looks (up, down, left, right), W A S D fly forward, back and sideways along the view's heading, left mouse climbs, right mouse descends, Shift is a boost. It banks into sideways
+  // movement and tips its nose into forward speed like a real FPV quad, and it cannot pass through the ground, the trees or the walls.
+  type V3 = [number, number, number];
+  const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const rotAbout = (v: V3, ax: V3, th: number): V3 => { const c = Math.cos(th), sn = Math.sin(th), k = dot3(ax, v) * (1 - c), w = cross3(ax, v); return [v[0] * c + w[0] * sn + ax[0] * k, v[1] * c + w[1] * sn + ax[1] * k, v[2] * c + w[2] * sn + ax[2] * k]; };
+  const unit3 = (v: V3): V3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  // the drone is a body with a forward and an up axis (no yaw / pitch angles: it can face any way, upside down too)
+  const drone = {
+    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, tilt: 0, mx: 0, my: 0, f: [0, 0, 1] as V3, u: [0, 1, 0] as V3,
+    /** Set while it is crashing: a tumble (`phase` 'tumble'), then the picture breaking up (`'static'`), then you are back on your feet. */
+    gear: 1, fov: 1.75,
+    crash: null as null | { t: number; phase: 'tumble' | 'static'; w: V3; ts: number },
+    /** Face a heading and pitch (radians) with the horizon level. */
+    set(yaw: number, pitch: number) { this.f = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)]; this.u = [-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), -Math.cos(yaw) * Math.sin(pitch)]; },
+    get yaw() { return Math.atan2(this.f[0], this.f[2]); },
+    get pitch() { return Math.asin(Math.max(-1, Math.min(1, this.f[1]))); },
+  };
+  const droneKeys = new Set<string>(); let droneUp = false, droneDown = false, droneBoost = false;
+  window.addEventListener('keydown', (e) => droneKeys.add(e.key.toLowerCase()));
+  window.addEventListener('keyup', (e) => droneKeys.delete(e.key.toLowerCase()));
+  window.addEventListener('blur', () => { droneKeys.clear(); droneUp = droneDown = false; });
+  canvas.addEventListener('mousedown', (e) => { if (mode !== 'drone' || isTouch) return; if (e.button === 0) droneUp = true; else if (e.button === 2) droneDown = true; });
+  window.addEventListener('mouseup', (e) => { if (e.button === 0) droneUp = false; else if (e.button === 2) droneDown = false; });
+  // MOUSE: up and down pitch the whole drone without limit (dives, loops, flips); left and right ROLL it (a barrel roll when you keep going), and a banked drone turns that way
+  let droneSettle = 0;
+  document.addEventListener('pointerlockchange', () => { droneSettle = 3; });
+  window.addEventListener('mousemove', (e) => {
+    if (mode !== 'drone' || document.pointerLockElement !== canvas) return;
+    if (droneSettle > 0) { droneSettle--; return; }
+    if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
+    drone.mx += e.movementX; drone.my += e.movementY;
+  });
+  // the drone's HEADLAMP: a spot light on its nose, on at dusk and at night (L toggles it with the other lights)
+  const droneLamp = new SpotLight([0, 0, 0], [0, 0, 1], 0.7, 0.55, 0xe8f0ff, 1100, 150); droneLamp.visible = false; engine.scene.add(droneLamp);
+  const fpsWalkDefaults = { crouchWalk: fps.crouchWalk, jumpSpeed: fps.jumpSpeed };
+  // THREE GEARS (Q down, E up): top speed and climb rate in cells per second, and how quickly it answers (a faster gear has more inertia); Shift boosts x1.6 in every gear
+  const GEARS = [{ max: 34, climb: 16, acc: 3.4 }, { max: 72, climb: 28, acc: 2.8 }, { max: 130, climb: 44, acc: 2.3 }];
+  /** Push a point out of what the drone can hit at its real height: tree trunks (about 18 cells tall), walls and fences only up to their tops, a house up to its roof. */
+  const droneCollide = (x: number, y: number, z: number, gy: number): [number, number] => {
+    const h = y - gy;
+    const hit = (px: number, pz: number, m: number) => { const dx = x - px, dz = z - pz, d = Math.hypot(dx, dz); if (d < m && d > 1e-6) { x = px + (dx / d) * m; z = pz + (dz / d) * m; } };
+    for (const s of stands) for (const p of s.field.near(x, z, 12)) if (h < generateTreeHeight(s.species) * p.scale * 0.6) hit(p.x, p.z, trunkRadius(s.species, p.scale) + 0.6);       // every standing trunk round it, asked of the plant fields (the walker's circles are only kept near the walker), up to 60% of the tree's height
+    for (const f of [boulders, outcrops]) for (const p of f.near(x, z, 8)) { const rr = 0.85 * p.scale * BOULDER_R; if (h < rr * 2.4 + 1) hit(p.x, p.z, rr + 0.5); }
+    for (const l of liveB.values()) if (l.b.near(x, z, 3) && y < l.b.y + l.b.plan.h + l.b.plan.rise + 0.5) [x, z] = l.b.collide(x, z, 0.6, y - 2.1);
+    for (const l of liveR.values()) if (l.r.near(x, z, 3)) [x, z] = l.r.collide(x, z, 0.6, y - 2.1);
+    if (h < 8.5) [x, z] = collideProps(x, z, 0.6, h);
+    return [x, z];
+  };
+  // THE CRASH: a hard hit (a fast impact on a tree, a wall or the ground) kills the motors: the drone tumbles, bounces and spins, the picture breaks up into static (a canvas of white noise and
+  // a NO SIGNAL), then you are back on your feet where it came down. Gentle contact only bumps and skids (the guard rails).
+  const CRASH_WALL = 13, CRASH_GROUND = 21;
+  const staticCanvas = document.createElement('canvas'); staticCanvas.width = 160; staticCanvas.height = 90;
+  staticCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none;z-index:4;opacity:0;display:none';
+  const staticLabel = document.createElement('div'); staticLabel.textContent = 'NO SIGNAL';
+  staticLabel.style.cssText = 'position:fixed;left:50%;top:46%;transform:translateX(-50%);color:#fff;font:700 38px monospace;letter-spacing:0.25em;text-shadow:0 0 12px #000;pointer-events:none;z-index:6;display:none';
+  document.body.append(staticCanvas, staticLabel);
+  const sctx = staticCanvas.getContext('2d')!, simg = sctx.createImageData(160, 90);
+  const showStatic = (level: number, label = false) => {
+    staticCanvas.style.display = level > 0.01 ? 'block' : 'none'; staticCanvas.style.opacity = String(Math.min(1, level)); staticLabel.style.display = label && level > 0.5 ? 'block' : 'none';
+    if (level > 0.01) {
+      const d = simg.data; let shift = 0;
+      for (let y = 0; y < 90; y++) { if (Math.random() < 0.06) shift = Math.floor(Math.random() * 60) - 30; else if (Math.random() < 0.3) shift = 0; const bar = Math.random() < 0.04 ? 90 : 0; for (let x = 0; x < 160; x++) { const v = Math.min(255, (Math.random() * 255 + bar) | 0), i = (y * 160 + ((x + shift + 160) % 160)) * 4; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; } }
+      sctx.putImageData(simg, 0, 0);
+    }
+    engine.audio.setStatic(level > 0.01 ? level : 0);
+  };
+  const droneCamera = (f: V3, u: V3, shake = 0): void => {
+    const r = cross3(f, u), fv = rotAbout(f, r, -drone.tilt), uv = rotAbout(u, r, -drone.tilt), eye: V3 = [drone.x + (Math.random() - 0.5) * shake, drone.y + (Math.random() - 0.5) * shake, drone.z + (Math.random() - 0.5) * shake];
+    engine.camera.override = { eye, target: [eye[0] + fv[0] * 10, eye[1] + fv[1] * 10, eye[2] + fv[2] * 10], up: uv, fov: drone.fov, near: 0.12 };
+    engine.camera.target = [drone.x, drone.y, drone.z];
+    droneLamp.visible = !drone.crash || drone.crash.phase === 'tumble' ? lampsOn() : false;
+    droneLamp.position = [drone.x + fv[0] * 0.8, drone.y + fv[1] * 0.8 - 0.2, drone.z + fv[2] * 0.8]; droneLamp.direction = fv;
+  };
+  const startCrash = (nx: number, ny: number, nz: number) => {
+    if (drone.crash) return;
+    const v: V3 = [drone.vx, drone.vy, drone.vz], vn = dot3(v, [nx, ny, nz]);
+    // bounce off whatever it hit (kept soft: it is a toy), and spin about a random axis
+    drone.vx = (v[0] - 1.7 * vn * nx) * 0.5 + (Math.random() - 0.5) * 6; drone.vy = (v[1] - 1.7 * vn * ny) * 0.5 + 3 + Math.random() * 4; drone.vz = (v[2] - 1.7 * vn * nz) * 0.5 + (Math.random() - 0.5) * 6;
+    const ax = unit3([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]), om = 7 + Math.random() * 6;
+    drone.crash = { t: 0, phase: 'tumble', w: [ax[0] * om, ax[1] * om, ax[2] * om], ts: 0 };
+    droneUp = droneDown = false; drone.mx = drone.my = 0;
+    engine.audio.setDrone(null);
+    engine.ui.toast?.('Drone crashed');
+  };
+  const updateCrash = (dt: number) => {
+    const c = drone.crash!;
+    c.t += dt;
+    if (c.phase === 'tumble') {
+      drone.vy -= 38 * dt; const air = Math.exp(-0.5 * dt); drone.vx *= air; drone.vz *= air;                // dead motors: it falls
+      drone.x += drone.vx * dt; drone.y += drone.vy * dt; drone.z += drone.vz * dt;
+      const gy = terrain.heightAt(drone.x, drone.z) + 0.45, [cx, cz] = droneCollide(drone.x, drone.y, drone.z, gy);
+      if (Math.hypot(cx - drone.x, cz - drone.z) > 0.003) { const nx = cx - drone.x, nz = cz - drone.z, nl = Math.hypot(nx, nz) || 1, vn = (drone.vx * nx + drone.vz * nz) / nl; if (vn < 0) { drone.vx -= 1.5 * vn * nx / nl; drone.vz -= 1.5 * vn * nz / nl; } drone.x = cx; drone.z = cz; c.w = [c.w[0] + (Math.random() - 0.5) * 6, c.w[1] + (Math.random() - 0.5) * 6, c.w[2] + (Math.random() - 0.5) * 6]; c.ts = 0.14; }
+      if (drone.y <= gy) {
+        drone.y = gy;
+        if (drone.vy < -3) { drone.vy = -drone.vy * 0.38; c.w = [c.w[0] * 0.7 + (Math.random() - 0.5) * 5, c.w[1] * 0.7, c.w[2] * 0.7 + (Math.random() - 0.5) * 5]; c.ts = 0.1; } else drone.vy = 0;
+        const g = Math.exp(-3.5 * dt); drone.vx *= g; drone.vz *= g; c.w = [c.w[0] * (1 - 2 * dt), c.w[1] * (1 - 2 * dt), c.w[2] * (1 - 2 * dt)];
+      }
+      c.w = [c.w[0] * Math.exp(-0.5 * dt), c.w[1] * Math.exp(-0.5 * dt), c.w[2] * Math.exp(-0.5 * dt)];
+      const wl = Math.hypot(...c.w);
+      if (wl > 1e-4) { const ax = unit3(c.w); drone.f = unit3(rotAbout(drone.f, ax, wl * dt)); drone.u = rotAbout(drone.u, ax, wl * dt); drone.u = unit3([drone.u[0] - drone.f[0] * dot3(drone.f, drone.u), drone.u[1] - drone.f[1] * dot3(drone.f, drone.u), drone.u[2] - drone.f[2] * dot3(drone.f, drone.u)]); }
+      c.ts = Math.max(0, c.ts - dt);
+      droneCamera(drone.f, drone.u, c.ts > 0 ? 0.5 : 0.08);
+      showStatic(Math.min(0.9, 0.04 + 0.42 * Math.max(0, c.t - 1.5) + (c.ts > 0 ? 0.22 : 0) + Math.random() * 0.06));       // a flicker you can see the tumble through, each bounce flashes it, the picture breaks up only in the last second or so
+      speedo.set('');
+      const slow = Math.hypot(drone.vx, drone.vy, drone.vz) < 2.5 && drone.y <= gy + 0.01;
+      if (c.t > 3 || (c.t > 2.3 && slow)) { c.phase = 'static'; c.t = 0; }                              // at least two seconds of tumble to watch
+    } else {
+      showStatic(c.t < 1.3 ? 1 : Math.max(0, 1 - (c.t - 1.3) / 0.35), c.t < 1.35);                       // a second and a bit of white noise, then it clears onto the walker's view
+      droneCamera(drone.f, drone.u, 0);
+      if (c.t > 1.3 && mode === 'drone') {
+        const gy = terrain.heightAt(drone.x, drone.z), [lx, lz] = collide(drone.x, drone.z);
+        fps.x = lx; fps.z = lz; fps.yaw = drone.yaw; fps.pitch = 0; drone.crash = null; setMode('walk');
+        fadeOut = 0.35; void gy;
+      }
+    }
+  };
+  let fadeOut = 0;
+  const updateDrone = (dt: number) => {
+    dt = Math.min(dt, 0.05);
+    const G = GEARS[drone.gear - 1];
+    fps.walk = fps.run = fps.crouchWalk = 0; fps.jumpSpeed = 0;                                       // the body stays where it launched the drone: the controller is only here for the mouse capture
+    if (drone.crash) { updateCrash(dt); return; }
+    let f = drone.f, u = drone.u, r = cross3(f, u);
+    // the mouse: pitch about the right axis (nose up is positive: the mouse moving up), roll about the forward axis (the mouse moving right rolls right)
+    const ld = engine.input.lookDelta(dt); drone.mx += ld.x / 0.0055; drone.my += ld.y / 0.0055;                           // the touch look pad and a gamepad's right stick, as mouse pixels
+    const dx = drone.mx, dy = drone.my; drone.mx = drone.my = 0;
+    if (dy) { const th = -dy * 0.0022; f = rotAbout(f, r, th); u = rotAbout(u, r, th); }
+    if (dx) { u = rotAbout(u, f, dx * 0.0042); }
+    r = cross3(f, u);
+    // a banked drone turns towards its low side (its lift pulls that way): the heading turns about the world's vertical, in proportion to how far the up axis leans sideways
+    const hl = Math.hypot(f[0], f[2]);
+    if (hl > 0.25) {
+      const rightH: V3 = [-f[2] / hl, 0, f[0] / hl], lean = dot3(u, rightH);
+      const yawStep = -1.5 * lean * Math.min(1, (hl - 0.25) / 0.4) * dt;
+      f = rotAbout(f, [0, 1, 0], yawStep); u = rotAbout(u, [0, 1, 0], yawStep);
+      // it levels itself slowly when upright and no stick is held (an inverted or steeply banked drone stays as it is)
+      if (!dx && u[1] > 0.3) { const al = -lean * 0.9 * dt; u = rotAbout(u, f, al); }
+    }
+    f = unit3(f); u = unit3([u[0] - f[0] * dot3(f, u), u[1] - f[1] * dot3(f, u), u[2] - f[2] * dot3(f, u)]); r = cross3(f, u);
+    drone.f = f; drone.u = u;
+    // thrust along the view: forward / back / sideways in 3D (nose down plus W is a dive); the mouse buttons climb and descend along the world's vertical
+    const fw = Math.max(-1, Math.min(1, engine.input.axis('move.y'))), sd = Math.max(-1, Math.min(1, engine.input.axis('move.x')));       // W A S D, the arrows, a gamepad stick or the touch stick
+    let wx = f[0] * fw + r[0] * sd, wy = f[1] * fw + r[1] * sd, wz = f[2] * fw + r[2] * sd; const wl = Math.hypot(wx, wy, wz); if (wl > 1) { wx /= wl; wy /= wl; wz /= wl; }
+    const boost = droneKeys.has('shift') || droneBoost ? 1.6 : 1, kh = 1 - Math.exp(-G.acc * dt), climbIn = (droneUp ? 1 : 0) - (droneDown ? 1 : 0);
+    drone.vx += (wx * G.max * boost - drone.vx) * kh; drone.vz += (wz * G.max * boost - drone.vz) * kh;
+    drone.vy += (wy * G.max * boost + climbIn * G.climb * boost - drone.vy) * kh;
+    drone.x += drone.vx * dt; drone.y += drone.vy * dt; drone.z += drone.vz * dt;
+    const gy = terrain.heightAt(drone.x, drone.z) + 0.45;
+    const [cx, cz] = droneCollide(drone.x, drone.y, drone.z, gy);
+    if (Math.hypot(cx - drone.x, cz - drone.z) > 0.003) {                                              // (a building's local/world round trip alone moves a point by 1e-6: that is not a hit)
+      const nx = cx - drone.x, nz = cz - drone.z, nl = Math.hypot(nx, nz) || 1, into = -(drone.vx * nx + drone.vz * nz) / nl;       // how fast it ran into what pushed it back
+      drone.x = cx; drone.z = cz;
+      if (into > CRASH_WALL) { startCrash(nx / nl, 0, nz / nl); return; }
+      drone.vx *= 0.3; drone.vz *= 0.3;
+    }
+    if (drone.y <= gy) {
+      if (drone.vy < -CRASH_GROUND || (Math.hypot(drone.vx, drone.vz) > 26 && drone.vy < -5)) { drone.y = gy; startCrash(0, 1, 0); return; }          // hit the ground hard
+      drone.y = gy; if (drone.vy < 0) drone.vy = 0; const g = Math.exp(-7 * dt); drone.vx *= g; drone.vz *= g; }      // on the ground it skids to a stop
+    const fwdV = drone.vx * f[0] + drone.vy * f[1] + drone.vz * f[2];
+    drone.tilt += (0.3 * fwdV / G.max - drone.tilt) * (1 - Math.exp(-6 * dt));                      // the nose dips as it speeds up (camera only)
+    droneCamera(f, u);                                                                                  // (the world streams round the drone: `engine.camera.target`)
+    const spd = Math.hypot(drone.vx, drone.vy, drone.vz);
+    drone.fov = 1.75 + 0.3 * Math.min(1, spd / (GEARS[2].max * 1.3));                                   // the view widens with speed
+    speedo.set('G' + drone.gear + '   ' + Math.round((drone.y - gy + 0.45) * 0.5) + ' m   ' + Math.round(spd * 0.5 * 3.6) + ' km/h');
+    const sp01 = Math.min(1, spd / (GEARS[2].max * 1.3));                                              // the SPEED across all gears (not just this gear's top): a dive, with gravity-free thrust behind it, screams
+    engine.audio.setDrone(Math.min(1, 0.2 + 0.15 * Math.min(1, wl + Math.abs(climbIn)) + 0.65 * Math.pow(sp01, 0.8)), sp01);
+  };
   const setMode = (m: Mode) => {
     if (m === mode) return;
-    if (mode === 'walk') fps.disable();
+    const was = mode;
+    if ((was === 'walk' && m !== 'drone') || (was === 'drone' && m !== 'walk')) fps.disable();
     mode = m;
-    if (m === 'walk') { fps.enable(); void canvas.requestPointerLock(); }
+    if (m === 'walk') {
+      fps.crouchWalk = fpsWalkDefaults.crouchWalk; fps.jumpSpeed = fpsWalkDefaults.jumpSpeed;        // (the drone had zeroed them)
+      fps.enable(); if (!document.pointerLockElement) { try { void Promise.resolve(canvas.requestPointerLock()).catch(() => undefined); } catch { /* not allowed in this document */ } }
+      if (was === 'drone') { speedo.set(''); droneLamp.visible = false; engine.camera.override = null; engine.audio.setDrone(null); if (!drone.crash) showStatic(0); }
+    }
+    if (m === 'drone') {
+      drone.x = fps.x; drone.z = fps.z; drone.y = fps.feetY + 0.45; drone.vx = drone.vy = drone.vz = 0; drone.tilt = 0; drone.mx = drone.my = 0; drone.crash = null; showStatic(0); drone.set(fps.yaw, fps.pitch); droneUp = droneDown = false;
+      if (!fps.enabled) fps.enable();
+    }
     refreshHud();
   };
   window.addEventListener('keydown', (e) => {
@@ -897,14 +1351,18 @@ async function main() {
     if (e.key === '[') clock.targetWeather = Math.max(0, clock.targetWeather - 0.34);
     if (e.key === ']') clock.targetWeather = Math.min(1, clock.targetWeather + 0.34);
     if (e.key === '\\') clock.dayLength = clock.dayLength > 0 ? 0 : 480;
+    if (mode === 'drone' && (k === 'q' || k === 'e') && !drone.crash) { drone.gear = Math.max(1, Math.min(3, drone.gear + (k === 'e' ? 1 : -1))); engine.ui.toast?.('Drone gear ' + drone.gear); }
     if (k === 'c' && mode === 'drive') { camView = (camView + 1) % 3; engine.ui.toast?.(['Camera: chase', 'Camera: low chase', 'Camera: bonnet'][camView]); }
     if (k === 'g' && mode === 'walk') { gunOn = !gunOn; if (!gunOn) vm.aiming = false; engine.ui.toast?.(gunOn ? 'Rifle: click fires, right mouse aims, Q / E lean while aiming' : 'Rifle away'); }
     if (k === 'l') { lampsManual = lampsManual === null ? true : lampsManual ? false : null; engine.ui.toast?.(lampsManual === null ? 'Lights: auto' : lampsManual ? 'Lights: on' : 'Lights: off'); }
-    if (k === 'f') {
+    if (k === 'f' && !toolCam) {
+      if (mode === 'walk') { if (!talking) { gunOn = false; vm.aiming = false; setMode('drone'); engine.ui.toast?.('Drone: left click up, right click down, F lands'); } }
+      else if (mode === 'drone') { const [lx, lz] = collide(drone.x, drone.z); fps.x = lx; fps.z = lz; fps.yaw = drone.yaw; fps.pitch = 0; setMode('walk'); }
+    } else if (k === 'f') {
       if (mode === 'walk') setMode('orbit');
       else { fps.x = mode === 'drive' ? car.chassis.position[0] + 3 : engine.camera.target[0]; fps.z = mode === 'drive' ? car.chassis.position[2] : engine.camera.target[2]; fps.yaw = engine.camera.yaw + Math.PI; fps.pitch = 0; setMode('walk'); }
     }
-    if (k === 'e' && !(mode === 'walk' && fps.canLean)) {                                          // while aiming E leans instead of using things
+    if (k === 'e' && mode !== 'drone' && !(mode === 'walk' && fps.canLean)) {                                          // while aiming E leans instead of using things
       if (mode === 'walk' && (() => { const n = nearestNpc(fps.x, fps.z, 8); if (!n) return false; let dd = 99; for (const l of liveB.values()) { if (!l.b.near(fps.x, fps.z, 10)) continue; const q = l.b.nearestDoor(fps.x, fps.z, 8); if (q && q.distance < dd) dd = q.distance; } if (Math.hypot(n.npc.x - fps.x, n.npc.z - fps.z) > dd) return false; openDialogue(n); return true; })()) { /* a villager to talk to */ }
       else if (mode === 'walk' && collectKey()) { /* a key was in reach */ }
       else if (mode === 'walk' && useDoor(fps.x, fps.z)) { /* a door was in reach */ }
@@ -916,10 +1374,10 @@ async function main() {
         if (Math.hypot(px - car.chassis.position[0], pz - car.chassis.position[2]) < 16 || mode === 'orbit') setMode('drive');
       }
     }
-    if (k === 'r' && mode !== 'walk') { damage.dispose(); car.dispose(engine.scene); const cq = car.chassis.quaternion, p = car.chassis.position; car = makeCar(p[0], p[2], Math.atan2(2 * (cq[0] * cq[2] + cq[3] * cq[1]), 1 - 2 * (cq[0] * cq[0] + cq[1] * cq[1]))); damage = new CarDamage(physics, engine.scene, car, visual); (window as any).__example.car = car; (window as any).__example.damage = damage; }
+    if (k === 'r' && mode !== 'walk' && mode !== 'drone') { damage.dispose(); car.dispose(engine.scene); const cq = car.chassis.quaternion, p = car.chassis.position; car = makeCar(p[0], p[2], Math.atan2(2 * (cq[0] * cq[2] + cq[3] * cq[1]), 1 - 2 * (cq[0] * cq[0] + cq[1] * cq[1]))); damage = new CarDamage(physics, engine.scene, car, visual); (window as any).__example.car = car; (window as any).__example.damage = damage; }
     if (e.key === ' ' || e.key.startsWith('Arrow')) e.preventDefault();
   });
-  document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && mode === 'walk') { if (talking) closeDialogue(); else setMode('orbit'); } });
+  document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && mode === 'walk') { if (talking) closeDialogue(); else if (toolCam) setMode('orbit'); } refreshHud(); });
   /** Put a fresh car at (x, z) facing `heading` (0 = +Z) and make it the one you drive. */
   const placeCar = (x: number, z: number, heading: number) => { damage.dispose(); car.dispose(engine.scene); car = makeCar(x, z, heading); damage = new CarDamage(physics, engine.scene, car, visual); (window as any).__example.car = car; };
   const input = engine.input;
@@ -941,6 +1399,7 @@ async function main() {
   engine.effects.styles.exhaust = { color: 0xa4a7ac, opacity: 0.3, fadeIn: 0.2, fadeOut: 0.75 };
   engine.effects.styles.mudSpray = { color: 0x4a382a, opacity: 0.85, fadeIn: 0.04, fadeOut: 0.5 };
   const GRIP = 1.8, wheelRut = [0, 0, 0, 0].map(() => ({ x: 1e9, z: 1e9 }));
+  await loadStep('Mud on the wheels', 0.96);
   // MUD ON THE WHEELS: a coat that builds while the tyres turn in mud (and when they throw it), dries off very slowly and washes off in water; it tints the tyre and the rim and makes them rough (a material colour multiplies the vertex colours)
   let mudCoat = 0;
   const MUD_TINT: [number, number, number] = [0xa4, 0x80, 0x5a];
@@ -1021,12 +1480,21 @@ async function main() {
   engine.onFrame((dt) => {
     if (mode !== 'drive') updateLamps(false);
     if (!talking) fps.update(dt);
+    if (mode === 'drone') updateDrone(dt);
+    else if (fadeOut > 0) { fadeOut = Math.max(0, fadeOut - dt); showStatic(fadeOut / 0.35 * 0.9); }
     gunCool = Math.max(0, gunCool - dt); decals.update(dt);
     { const tk = performance.now() / 1000; for (const k of keyPickups) { k.mesh.quaternion = yawQ(tk * 1.8 + k.x); k.mesh.position = [k.x, terrain.heightAt(k.x, k.z) + 0.95 + Math.sin(tk * 2.2 + k.z) * 0.12, k.z]; } }                  // keys turn and bob
     vm.visible = gunOn && mode === 'walk' && !talking;
+    handsVm.visible = !!freeArms && !gunOn && mode === 'walk' && !talking;
     fps.fov = 72 - 20 * vm.aimT;                                                                     // aiming zooms the view a little
     fps.canLean = vm.visible && vm.aiming;                                                           // Q / E lean while aiming (E still opens doors otherwise)
-    if (vm.visible) { const sp = Math.hypot(fps.x - lastWalk[0], fps.z - lastWalk[1]) / Math.max(dt, 1e-3); vm.sprinting = sp > 11 && !vm.aiming; vm.update(dt, { eye: [fps.eyeX, fps.eyeY, fps.eyeZ], yaw: fps.yaw, pitch: fps.pitch, roll: fps.lean * fps.leanRoll, speed: sp, grounded: fps.grounded }); }
+    if (vm.visible) { const sp = Math.hypot(fps.x - lastWalk[0], fps.z - lastWalk[1]) / Math.max(dt, 1e-3); vm.sprinting = sp > 11 && !vm.aiming; arms?.update(dt, sp > 1.5 || vm.aiming); vm.update(dt, { eye: [fps.eyeX, fps.eyeY, fps.eyeZ], yaw: fps.yaw, pitch: fps.pitch, roll: fps.lean * fps.leanRoll, speed: sp, grounded: fps.grounded }); }
+    if (handsVm.visible) { const sp = Math.hypot(fps.x - lastWalk[0], fps.z - lastWalk[1]) / Math.max(dt, 1e-3); handsVm.sprinting = sp > 11; freeArms?.update(dt, sp > 1.5);
+      // RUNNING (not walking) swings the arms in tandem: one hand goes forward while the other comes back, straight along the view (no lift, no tilt), a stride per two steps; walking leaves them still
+      if (freeArms) { const run = handsVm.sprintT; if (run > 0.02) swingPhase += sp * dt * 0.34; const w = Math.sin(swingPhase) * 0.24 * run;
+        freeArms.nudge('right', [0, 0, w]);
+        freeArms.nudge('left', [0, 0, -w]); }
+      handsVm.update(dt, { eye: [fps.eyeX, fps.eyeY, fps.eyeZ], yaw: fps.yaw, pitch: fps.pitch, roll: fps.lean * fps.leanRoll, speed: sp, grounded: fps.grounded }); }
     {
       const p = mode === 'drive' ? car.chassis.position : mode === 'walk' ? [fps.x, fps.feetY, fps.z] as [number, number, number] : engine.camera.target, ins = mode === 'walk' && [...liveB.values()].some((l) => l.b.near(p[0], p[2], 3) && l.b.inside(p[0], p[2]));
       ambience.update(dt, { hour: clock.time, weather: clock.weather, listener: [p[0], p[1] + 1.5, p[2]], inside: ins, exposure: mode === 'drive' ? Math.min(0.5, Math.abs(car.speed) / 90) : 0 });
@@ -1069,7 +1537,7 @@ async function main() {
     const fx = mode === 'walk' ? fps.x : engine.camera.target[0], fz = mode === 'walk' ? fps.z : engine.camera.target[2];
     if (mode === 'walk') { const wd = waterDepth(fps.x, fps.z); fps.walk = wd > 0.8 ? 3.5 : 7; fps.run = wd > 0.8 ? 6 : 15; }          // wading and swimming are slow
     nightNow = clock.elevation < 0.1 ? 1 : 0;
-    tm('buildings', () => { animateBuildings(dt, fx, fz); if ((frameN & 15) === 3) syncBuildings(fx, fz); });
+    tm('buildings', () => { animateBuildings(dt, fx, fz); if ((frameN & 15) === 3) syncBuildings(fx, fz); if ((frameN & 31) === 11) syncRuins(fx, fz); });
     if ((frameN & 15) === 11) tm('props', () => syncProps(fx, fz));
     runBreaks();
     if ((frameN & 15) === 7) tm('syncLife', () => syncLife(fx, fz));
@@ -1078,17 +1546,21 @@ async function main() {
     propMat.glass.emissiveIntensity = nightNow ? 3 : 0;
     bm.glassLit.emissiveIntensity = nightNow ? 1.6 : 0;
     engine.renderer.shadowFocus = { center: [fx, terrain.heightAt(fx, fz) + 3, fz], radius: mode === 'orbit' ? 180 : 145 };       // the sun's shadows follow you (the default covers the particle grid round the origin, which is nowhere near once you have travelled)
-    tm('gen.prepare', () => gen.prepare(fx, fz, 3, 1));
-    tm('terrain.follow', () => terrain.follow(fx, fz));
+    // the world's regions are made ahead of you (one per frame, ~20-45 ms each): a region further out than the far forest reaches, so nothing ever makes one inside a cell or a terrain scroll; when a frame ran long it waits (at most 3 frames)
+    tm('gen.prepare', () => { if (dt < 0.03 || ++prepSkip > 3) { prepSkip = 0; gen.prepare(fx, fz, 4, 1); } });
+    if (carvePending) { carvePending = false; tm('carve', carveHorizon); }
+    tm('terrain.follow', () => terrain.follow(fx, fz, 0.85));       // one chunk per scroll, the strip sampled ahead of time (Terrain.prefetch)
     tm('horizon', () => horizon.follow(fx, fz, 1.2));
-    if ((frameN++ & 31) === 0) { tm('prune', () => gen.prune(fx, fz, 3)); tm('water', syncWater); }
-    tm('fields', () => { const slice = dt > 0.03 ? 0.8 : 1.5; for (const f of fields) { f.quality = k; f.buildMs = slice; if (perfOn) tm('f' + fields.indexOf(f), () => f.update(eye[0], eye[2], viewProj)); else f.update(eye[0], eye[2], viewProj); } });       // the plants share the frame: 15 fields each took 3-4 ms while you drove (6 ms a frame in all)
+    if ((frameN++ & 31) === 0) { tm('prune', () => gen.prune(fx, fz, 5)); tm('water', syncWater); }
+    tm('fields', () => { const slice = dt > 0.03 ? 0.8 : 1.5; for (const f of fields) { f.quality = k; f.buildMs = slice; f.queueBoost = 1; if (perfOn) tm('f' + fields.indexOf(f), () => f.update(eye[0], eye[2], viewProj)); else f.update(eye[0], eye[2], viewProj); } });       // the plants share the frame: 15 fields each took 3-4 ms while you drove (6 ms a frame in all)
   });
+  await loadStep('Growing the first trees', 0.97);
   for (const f of fields) f.update(cx, cz);
+  await loadStep('Ready', 1);
 
   engine.start();
   (window as unknown as { __started: boolean }).__started = true;
-  (window as unknown as { __example: unknown }).__example = { engine, terrain, physics, gearbox, kinds, get mudCoat() { return mudCoat; }, get sites() { return gen.sites(); }, perf, gen, horizon, rocks, boulders, bushes, flowers, reeds, lilies, fallenLogs, mushrooms, outcrops, liveB, liveP, syncProps, collideProps, waterMeshes, liveN, liveA, openDialogue, closeDialogue, pickTopic, get talking() { return talking; }, dlg, nearestNpc, syncLife, debris, bodyOwner, pendingBreaks, useDoor, syncBuildings, clock, placeCar, grass, oaks, birches, spruces, farOaks, farSpruces, fps, car, roads, buildRoad, finishRoad, maskAt, chop, useTool, setMode, get mode() { return mode; }, falling, logs, stumps, get rivers() { return [...gen.rivers().map((r) => r.river), ...playerRivers]; }, addRiver, waterDepth, get damage() { return damage; }, get tool() { return tool; }, set tool(v: number) { tool = v; refreshHud(); }, locks: { locks, inv, keyPickups }, combat: { fps, shoot, killNpc, worldQ, decals, vm, liveN, setGun: (v: boolean) => { gunOn = v; }, get shots() { return shots; } } };
+  (window as unknown as { __example: unknown }).__example = { loadLog, loadLongTasks, engine, terrain, physics, gearbox, kinds, fields, get mudCoat() { return mudCoat; }, get sites() { return gen.sites(); }, perf, gen, liveR, syncRuins, horizon, rocks, boulders, bushes, flowers, reeds, lilies, fallenLogs, mushrooms, outcrops, liveB, liveP, syncProps, collideProps, waterMeshes, liveN, liveA, openDialogue, closeDialogue, pickTopic, get talking() { return talking; }, dlg, nearestNpc, syncLife, debris, bodyOwner, pendingBreaks, useDoor, syncBuildings, clock, placeCar, grass, oaks, birches, spruces, farOaks, farSpruces, fps, car, roads, buildRoad, finishRoad, maskAt, chop, useTool, setMode, get mode() { return mode; }, falling, logs, stumps, get rivers() { return [...gen.rivers().map((r) => r.river), ...playerRivers]; }, addRiver, waterDepth, get damage() { return damage; }, get tool() { return tool; }, set tool(v: number) { tool = v; refreshHud(); }, locks: { locks, inv, keyPickups }, drone, freeArms, combat: { arms, fps, shoot, get cool() { return gunCool; }, get gunOn() { return gunOn; }, killNpc, worldQ, decals, vm, liveN, setGun: (v: boolean) => { gunOn = v; }, get shots() { return shots; } } };
 }
 
 main().catch((e) => {

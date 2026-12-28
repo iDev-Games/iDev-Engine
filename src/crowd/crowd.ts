@@ -112,6 +112,14 @@ export class Crowd {
   private pUpdate!: GPUComputePipeline;
   private pCull!: GPUComputePipeline;
   private pMesh!: GPURenderPipeline;
+  private pWire?: GPURenderPipeline;
+  private meshModule!: GPUShaderModule;
+  private meshVertexBuffers!: GPUVertexBufferLayout[];
+  /** Draw the mesh edges over the shaded model (a model-inspection aid; the line pipeline is built on first use). */
+  wireframe = false;
+  private wireIndexBufs: GPUBuffer[] = [];
+  private wireCounts: number[] = [];
+  private argsWire?: GPUBuffer;
   private pShadow!: GPURenderPipeline;
   private bgPose!: GPUBindGroup;
   private bgUpdate!: GPUBindGroup;
@@ -123,6 +131,7 @@ export class Crowd {
   private flowU!: GPUBuffer;
   private bgCull!: GPUBindGroup;
   private bgMesh?: { cam: GPUBuffer; groups: GPUBindGroup[] };
+  private bgWire?: { cam: GPUBuffer; groups: GPUBindGroup[] };
   private bgShadow?: { light: GPUBuffer; groups: GPUBindGroup[] };
 
   private constructor(
@@ -133,9 +142,9 @@ export class Crowd {
     private clips: ClipDef[],
     readonly capacity: number,
   ) {
-    const cheapBuilt = buildModel(cheap);
-    const farBuilt = buildModel(farModel(cheap));
-    this.models = [buildModel(detailed), cheapBuilt, farBuilt.indexCount < cheapBuilt.indexCount ? farBuilt : cheapBuilt];
+    const cheapBuilt = buildModel(cheap, { weld: true });
+    const farBuilt = buildModel(farModel(cheap), { weld: true });
+    this.models = [buildModel(detailed, { weld: true }), cheapBuilt, farBuilt.indexCount < cheapBuilt.indexCount ? farBuilt : cheapBuilt];
     if (this.models[0].jointNames.join() !== this.models[1].jointNames.join()) {
       throw new Error(`Crowd: LOD models of "${detailed.name}" must share the same skeleton`);
     }
@@ -206,7 +215,7 @@ export class Crowd {
     const poseMod = d.createShaderModule({ label: 'crowdPose', code: poseWgsl });
     const updMod = d.createShaderModule({ label: 'crowdUpdate', code: commonWgsl + '\n' + neighboursWgsl + '\n' + terrainHeightWgsl + '\n' + updateWgsl });
     const cullMod = d.createShaderModule({ label: 'crowdCull', code: cullWgsl });
-    const meshMod = d.createShaderModule({
+    const meshMod = this.meshModule = d.createShaderModule({
       label: 'crowdMesh',
       code: [fluidCommonWgsl, noiseWgsl, pbrWgsl, shadowWgsl, meshWgsl].join('\n'),
     });
@@ -221,6 +230,7 @@ export class Crowd {
       ].filter((a) => locations.includes(a.shaderLocation)),
     });
     const skinLayout: GPUVertexBufferLayout = { arrayStride: 8, attributes: [{ shaderLocation: 4, offset: 0, format: 'uint32x2' as GPUVertexFormat }] };
+    this.meshVertexBuffers = [vbLayout([0, 1, 2, 3]), skinLayout];
     [this.pPose, this.pUpdate, this.pCull, this.pMesh, this.pShadow] = await Promise.all([
       d.createComputePipelineAsync({ label: 'crowdPose', layout: 'auto', compute: { module: poseMod, entryPoint: 'main' } }),
       d.createComputePipelineAsync({ label: 'crowdUpdate', layout: 'auto', compute: { module: updMod, entryPoint: 'main' } }),
@@ -411,10 +421,39 @@ export class Crowd {
     pass.setBindGroup(0, this.bgCull);
     pass.dispatchWorkgroups(Math.ceil(this.count / 64));
     pass.end();
+    if (this.wireframe) {
+      this.ensureWire();
+      // the wire draws use the same instance counts (written by the cull shader) with their own index counts
+      this.device.queue.writeBuffer(this.argsWire!, 0, new Uint32Array([this.wireCounts[0], 0, 0, 0, 0, this.wireCounts[1], 0, 0, 0, 0, this.wireCounts[2], 0, 0, 0, 0]));
+      for (let lod = 0; lod < 3; lod++) encoder.copyBufferToBuffer(this.args, lod * 20 + 4, this.argsWire!, lod * 20 + 4, 4);
+    }
   }
 
   private listBinding(lod: number, binding: number): GPUBindGroupEntry {
     return { binding, resource: { buffer: this.visible, offset: lod * this.capPad * 4, size: this.capPad * 4 } };
+  }
+
+  /** The edges of every model's triangles (each shared edge once) as line-list index buffers, and the pipeline that draws them: built the first time wireframe is on. */
+  private ensureWire() {
+    if (this.pWire) return;
+    const d = this.device;
+    this.models.forEach((mdl, i) => {
+      const seen = new Set<number>(), out: number[] = [], idx = mdl.indices, nv = mdl.vertexCount;
+      const add = (a: number, b: number) => { const lo = Math.min(a, b), hi = Math.max(a, b), key = lo * nv + hi; if (!seen.has(key)) { seen.add(key); out.push(lo, hi); } };
+      for (let t = 0; t + 2 < idx.length; t += 3) { add(idx[t], idx[t + 1]); add(idx[t + 1], idx[t + 2]); add(idx[t + 2], idx[t]); }
+      const ib = d.createBuffer({ size: Math.max(16, out.length * 4), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, label: 'crowdWireIndices' });
+      d.queue.writeBuffer(ib, 0, new Uint32Array(out));
+      this.wireIndexBufs[i] = ib; this.wireCounts[i] = out.length;
+    });
+    this.argsWire = d.createBuffer({ size: 80, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST, label: 'crowdArgsWire' });
+    this.pWire = d.createRenderPipeline({
+      label: 'crowdWire',
+      layout: 'auto',
+      vertex: { module: this.meshModule, entryPoint: 'vs', constants: { JOINTS: this.models[0].jointNames.length }, buffers: this.meshVertexBuffers },
+      fragment: { module: this.meshModule, entryPoint: 'fsWire', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
+      primitive: { topology: 'line-list' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less-equal' },
+    });
   }
 
   /** Draw into an open scene render pass (colour + linear depth targets, depth32float). */
@@ -445,6 +484,31 @@ export class Crowd {
       pass.setVertexBuffer(1, this.skinBufs[lod]);
       pass.setIndexBuffer(this.indexBufs[lod], 'uint32');
       pass.drawIndexedIndirect(this.args, lod * 20);
+    }
+    if (this.wireframe && this.pWire && this.argsWire) {
+      pass.setPipeline(this.pWire);
+      if (!this.bgWire || this.bgWire.cam !== camBuf) {
+        this.bgWire = {
+          cam: camBuf,
+          groups: [0, 1, 2].map((lod) => this.device.createBindGroup({
+            layout: this.pWire!.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: camBuf } },
+              { binding: 1, resource: { buffer: this.soldiers } },
+              { binding: 2, resource: { buffer: this.jointMats } },
+              this.listBinding(lod, 3),
+              { binding: 4, resource: { buffer: this.pivotBuf } },
+            ],
+          })),
+        };
+      }
+      for (let lod = 0; lod < 3; lod++) {
+        pass.setBindGroup(0, this.bgWire.groups[lod]);
+        pass.setVertexBuffer(0, this.vertexBufs[lod]);
+        pass.setVertexBuffer(1, this.skinBufs[lod]);
+        pass.setIndexBuffer(this.wireIndexBufs[lod], 'uint32');
+        pass.drawIndexedIndirect(this.argsWire, lod * 20);
+      }
     }
   }
 

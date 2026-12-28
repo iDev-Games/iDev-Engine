@@ -6,8 +6,10 @@
  *   node tools/idev.mjs eval  "<js expression>"  [--query ...] [--wait ...]
  *   node tools/idev.mjs bench [--n 1048576] [--fn suite|profile|quality] [--query ...]
  *   node tools/idev.mjs fit --model car --masks masks.json   fit a parametric model to reference silhouettes (tools/fit.mjs)
+ *   node tools/idev.mjs sound [name] [--ref real.wav] [--play "s => ..."]   look at a sound: metrics, lint, spectrogram picture, wav (tools/sound.mjs)
  *   node tools/idev.mjs inspect --unit legionary [--ref front.png] [--hide a,b] [--views ...]   model inspector: contact sheet + proportions (see tools/inspect.mjs)
  *   node tools/idev.mjs docs                  regenerate generated docs (docs/MODELS.md) from the code
+ *   node tools/idev.mjs landmarks --unit person-sculpt --ref sheet.png --rows 109,650 --side 470,600 --eye 3.484 --chin 3.24   face profile vs a reference, feature by feature (tools/landmarks.mjs)
  *   node tools/idev.mjs timelapse --page examples/world.html [--times 6,12,17.7,0]   one sheet of the light through the day + brightness checks (tools/views.mjs)
  *   node tools/idev.mjs tour --page examples/world.html [--save dir | --baseline dir]   fixed camera places on one sheet, optionally diffed against a saved baseline (tools/views.mjs)
  *   node tools/idev.mjs budget --page examples/world.html   frame time and fps against tools/budgets.json; exit code 3 when over (tools/views.mjs)
@@ -33,8 +35,11 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { runInspect, inspectQuery } from './inspect.mjs';
 import { fitScript, writeFitResult } from './fit.mjs';
+import { traceScript, writeTrace } from './trace.mjs';
+import { landmarksScript } from './landmarks.mjs';
 import { runTimelapse, runTour, runBudget } from './views.mjs';
 import { runScript } from './script.mjs';
+import { runSound, soundPage } from './sound.mjs';
 
 const require = createRequire(import.meta.url);
 const WebSocket = require('ws');
@@ -54,8 +59,8 @@ for (let i = 0; i < argv.length; i++) {
     else { opts[k] = next; i++; }
   } else positional.push(argv[i]);
 }
-if (!['shot', 'eval', 'bench', 'docs', 'inspect', 'fit', 'timelapse', 'tour', 'budget'].includes(cmd)) {
-  console.error('usage: node tools/idev.mjs <shot|eval|bench|docs|inspect|fit|timelapse|tour|budget> [options]   (see header of tools/idev.mjs)');
+if (!['shot', 'eval', 'bench', 'docs', 'inspect', 'fit', 'trace', 'landmarks', 'timelapse', 'tour', 'budget', 'sound'].includes(cmd)) {
+  console.error('usage: node tools/idev.mjs <shot|eval|bench|docs|inspect|fit|trace|landmarks|timelapse|tour|budget|sound> [options]   (see header of tools/idev.mjs)');
   process.exit(2);
 }
 
@@ -111,7 +116,7 @@ async function main() {
   profiles.push(profile);
   const query = opts.query || (cmd === 'docs' ? '?demo=models' : cmd === 'inspect' ? inspectQuery(opts) : cmd === 'tour' || cmd === 'timelapse' || cmd === 'budget' ? '?budget=0' : '');   // tour/timelapse: no adaptive quality, so two runs match
   const browser = spawn(findBrowser(), [
-    '--headless=new', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist',
+    '--headless=new', '--enable-automation', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist',
     `--user-data-dir=${profile}`, `--remote-debugging-port=${dbgPort}`, `--window-size=${size}`,
     '--disable-frame-rate-limit', '--disable-gpu-vsync', 'about:blank',
   ], { stdio: 'ignore' });
@@ -144,7 +149,7 @@ async function main() {
   await send('Runtime.enable');
   await send('Log.enable');
   await send('Page.enable');
-  await send('Page.navigate', { url: base + (opts.page || 'app.html') + query });
+  await send('Page.navigate', { url: base + (opts.page || (cmd === 'sound' ? soundPage() : 'app.html')) + query });
 
   // wait until the app reports it started and has drawn its HUD (or an error is shown)
   let ready = false;
@@ -156,7 +161,7 @@ async function main() {
   if (opts['hide-hud']) await evalJs("window.dispatchEvent(new KeyboardEvent('keydown',{key:'h'}))");
   if (opts.pre) await evalJs(opts.pre);
   const scriptOut = {};
-  if (opts.script && typeof opts.script === 'string' && !['docs', 'inspect', 'fit', 'bench'].includes(cmd)) await runScript({ text: opts.script, send, evalJs, sleep, out: scriptOut });
+  if (opts.script && typeof opts.script === 'string' && !['docs', 'inspect', 'fit', 'trace', 'landmarks', 'bench'].includes(cmd)) await runScript({ text: opts.script, send, evalJs, sleep, out: scriptOut });
 
   const out = { command: cmd, ready, query, ...scriptOut };
   if (cmd === 'docs') {
@@ -169,6 +174,8 @@ async function main() {
     out.bytes = md.length;
   } else if (cmd === 'inspect') {
     await runInspect({ opts, evalJs, send, sleep, out });
+  } else if (cmd === 'sound') {
+    await runSound({ opts, positional, evalJs, out });
   } else if (cmd === 'timelapse') {
     await runTimelapse({ opts, evalJs, send, sleep, out, wait: Number(opts.wait || 5000) });
   } else if (cmd === 'tour') {
@@ -176,12 +183,32 @@ async function main() {
     await runTour({ opts, evalJs, send, sleep, out });
   } else if (cmd === 'budget') {
     await runBudget({ opts, evalJs, sleep, out });
+  } else if (cmd === 'trace') {
+    out.trace = await evalJs(traceScript(opts));
+    writeTrace(opts, out.trace);
+  } else if (cmd === 'landmarks') {
+    out.landmarks = await evalJs(landmarksScript(opts));
   } else if (cmd === 'fit') {
     out.fit = await evalJs(fitScript(opts));
     writeFitResult(opts, out.fit);
   } else if (cmd === 'eval') {
     await sleep(Number(opts.wait || 0));
+    // --profile: a CPU profile of the eval (CDP Profiler): prints the functions with the most SELF time, as file:line, so a hitch can be traced to code without guessing
+    if (opts.profile) { await send('Profiler.enable'); await send('Profiler.setSamplingInterval', { interval: 500 }); await send('Profiler.start'); }
     out.result = await evalJs(positional[0] ?? opts.eval);
+    if (opts.profile) {
+      const prof = (await send('Profiler.stop')).profile;
+      const self = new Map(), byId = new Map(prof.nodes.map((n) => [n.id, n]));
+      const dt = prof.timeDeltas;
+      prof.samples.forEach((sid, i) => { const n = byId.get(sid), cf = n.callFrame, key = (cf.functionName || '(anon)') + ' ' + cf.url.replace(/^.*\/(src|examples|node_modules)\//, '$1/') + ':' + (cf.lineNumber + 1); self.set(key, (self.get(key) || 0) + (dt[i] || 0)); });
+      const parent = new Map(); for (const n of prof.nodes) for (const c of n.children || []) parent.set(c, n.id);
+      const label = (n) => (n.callFrame.functionName || '(anon)') + ' ' + n.callFrame.url.replace(/^.*\/(src|examples|node_modules)\//, '$1/') + ':' + (n.callFrame.lineNumber + 1);
+      const callers = new Map();                                    // for the hottest self-time entries: who called them (the first frame above that is in our code)
+      prof.samples.forEach((sid, i) => { const n = byId.get(sid); const nm = n.callFrame.functionName; if (nm !== 'writeBuffer' && nm !== 'state') return; let q = parent.get(sid), hops = 0; while (q && hops++ < 8) { const pn = byId.get(q); if (/src\/|examples\//.test(pn.callFrame.url)) { const k = nm + ' <- ' + label(pn); callers.set(k, (callers.get(k) || 0) + (dt[i] || 0)); break; } q = parent.get(q); } });
+      out.callers = [...callers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => `${(v / 1000).toFixed(0)} ms  ${k}`);
+      const total = [...self.values()].reduce((a, b) => a + b, 0);
+      out.profile = [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, Number(opts.profile === true ? 25 : opts.profile) || 25).map(([k, v]) => `${(v / 1000).toFixed(0)} ms  ${(100 * v / total).toFixed(1)}%  ${k}`);
+    }
   } else if (cmd === 'bench') {
     const fn = opts.fn || 'suite';
     const n = Number(opts.n || 262144);

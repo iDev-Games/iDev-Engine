@@ -2,7 +2,7 @@ import { Engine, Material, Mesh, boxGeometry, proceduralMaterial, sphereGeometry
 
 // The procedural material library: every surface below is generated from noise in code (albedo pattern, normal map, roughness, metalness,
 // ambient occlusion) and mapped by position (triplanar, attached to the object), so it needs no image files and no UVs. A sphere, a block and a torus per kind.
-const KINDS: SurfaceKind[] = ['cloth', 'leather', 'steel', 'gold', 'rust', 'rubber', 'stone', 'brick', 'wood', 'bark', 'skin', 'sand', 'plaster', 'paint', 'leaf'];
+const KINDS: SurfaceKind[] = ['cloth', 'leather', 'steel', 'gold', 'rust', 'rubber', 'stone', 'brick', 'wood', 'bark', 'skin', 'sand', 'plaster', 'paint', 'leaf', 'tiles', 'planks', 'limewash', 'timber', 'concrete'];
 
 async function main() {
   const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -17,7 +17,7 @@ async function main() {
     engine.scene.add(ball, block, ring);
     engine.ui.label([x, 2.4, z], kind, { size: 14 });
   });
-  engine.camera.target = [0, 1.0, -3.6]; engine.camera.distance = 15; engine.camera.pitch = 0.4; engine.camera.yaw = 0;
+  engine.camera.target = [0, 1.0, -5.2]; engine.camera.distance = 18; engine.camera.pitch = 0.5; engine.camera.yaw = 0;
   void Material;
   engine.start();
   (window as unknown as { __started: boolean }).__started = true;

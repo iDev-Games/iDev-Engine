@@ -23,6 +23,7 @@ struct Cam {
   sunCol: vec4<f32>,  // colour of the light from the sun (or moon) direction, already scaled (day: 1, 0.9, 0.74 x 3.1)
   amb: vec4<f32>,     // xyz = tint of the sky-hemisphere ambient light, w = its strength
   cloud: vec4<f32>,   // xyz = colour multiplier of the clouds, w = how much more of the sky they cover (0 = default)
+  fog: vec4<f32>,     // VOLUMETRIC FOG: x = density per cell (0 = off; times atmos.z), y = height falloff per cell, z = sun shafts strength, w = range in cells
 };
 @group(0) @binding(0) var<uniform> cam: Cam;
 

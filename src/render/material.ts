@@ -44,6 +44,8 @@ export interface MaterialOptions {
   triplanarSpace?: 'object' | 'world';
   /** Clear coat 0..1 (default 0): a smooth glossy layer over the surface, as on car paint, lacquered wood or glazed ceramic: a sharp sun glint and a crisp sky reflection on top of a rougher base. */
   clearcoat?: number;
+  /** SUBSURFACE SCATTERING (a cheap model, for skin, wax, leaves, ears): light bleeds round the terminator (a wrapped diffuse term tinted by `color`, default a warm red) and shows through thin parts lit from behind. `strength` 0 = off (default), 0.5 to 1 for skin. */
+  subsurface?: { strength?: number; color?: number } | null;
   /**
    * WIND (grass, leaves, banners): the vertex shader sways the mesh. `strength` = how far (cells) a vertex at `height` (local y, in the mesh's own units) moves, `scale` = how many
    * gusts per cell of ground (0.15 is broad rolling waves, 1 is choppy), `speed` = gust rate (radians per second, 1.6 is a breeze). The sway grows with the square of the height, so
@@ -96,6 +98,8 @@ export class Material {
   triplanarSpace: 'object' | 'world';
   /** Clear coat strength 0..1 (see MaterialOptions). */
   clearcoat: number;
+  /** See `MaterialOptions.subsurface` (strength 0 = off). */
+  subsurface: { strength: number; color: number };
   /** See `MaterialOptions.wind` (all 0 = still). */
   windStrength: number; windScale: number; windSpeed: number; windHeight: number;
   keepNormals: boolean;
@@ -124,6 +128,7 @@ export class Material {
     this.triplanar = o.triplanar ?? 0;
     this.triplanarSpace = o.triplanarSpace ?? 'object';
     this.clearcoat = o.clearcoat ?? 0;
+    this.subsurface = { strength: o.subsurface?.strength ?? 0, color: o.subsurface?.color ?? 0xc8402c };
     this.windStrength = o.wind?.strength ?? 0; this.windScale = o.wind?.scale ?? 0.2; this.windSpeed = o.wind?.speed ?? 1.6; this.windHeight = o.wind?.height ?? 1;
     this.keepNormals = o.keepNormals ?? false;
     this.waterSpeed = o.water ? (o.water.speed ?? 0.6) : 0; this.waterRipple = o.water?.ripple ?? 1;

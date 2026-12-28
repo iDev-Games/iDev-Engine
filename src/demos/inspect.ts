@@ -19,7 +19,7 @@ import type { OrbitCamera } from '../render/camera';
 const ORIGIN: [number, number] = [64, 64];
 const ROOT_Y = 0;
 
-export interface InspectView { yaw: number; pitch: number; dist: number; ty: number; fov?: number; label: string }
+export interface InspectView { yaw: number; pitch: number; dist: number; ty: number; fov?: number; label: string; /** Where the camera looks in x and z, relative to the model origin (default 0: models are centred; a long gun whose origin is its grip is not). */ tx?: number; tz?: number }
 
 export class Inspector {
   crowd!: Crowd;
@@ -36,6 +36,50 @@ export class Inspector {
   views: Record<string, InspectView> = {};
 
   private constructor(private device: GPUDevice, private world: ParticleWorld, private fluid: FluidRenderer, private camera: OrbitCamera) {}
+
+  private infoEl?: HTMLDivElement;
+  private infoOn = true;
+  /** Facts about the model on screen: counts, size in metres, memory, the heaviest parts. */
+  info() {
+    const b = buildModel(this.def, { weld: true }), bb = this.allBounds, m = this.cell, tris = b.indexCount / 3;   // as the renderer holds it: shared corners welded
+    const perPart = this.def.parts.length <= 120 ? this.def.parts.map((p) => ({ name: p.name, tris: Math.round(buildModel({ name: 'p', joints: this.def.joints, parts: [p] }).indexCount / 3) })).sort((x, y) => y.tris - x.tris) : [];
+    return {
+      unit: this.unitId, model: this.def.name, triangles: tris, vertices: b.vertexCount, parts: this.def.parts.length, joints: b.jointNames.length,
+      skinned: !!b.skin && b.skin.some((w) => w !== 0),
+      sizeMetres: [+((bb.maxX - bb.minX) * m).toFixed(2), +((bb.maxY - bb.minY) * m).toFixed(2), +((bb.maxZ - bb.minZ) * m).toFixed(2)],
+      memoryKB: Math.round((b.vertexCount * 32 + b.indexCount * 4 + (b.skin ? b.vertexCount * 8 : 0)) / 1024),
+      heaviestParts: perPart.slice(0, 8),
+    };
+  }
+  /** Show or hide the on-screen info panel (the viewer keeps it on; the contact-sheet tool turns it off). */
+  setInfo(on: boolean) { this.infoOn = on; this.showInfo(); }
+  /** The on-screen panel (key I) and the wireframe overlay (key W). */
+  private showInfo() {
+    if (typeof document === 'undefined') return;
+    if (!this.infoEl) {
+      const el = this.infoEl = document.createElement('div');
+      el.style.cssText = 'position:fixed;left:12px;top:12px;max-width:340px;padding:10px 12px;background:rgba(14,16,20,0.82);color:#dfe6ee;font:12px/1.5 ui-monospace,Consolas,monospace;border:1px solid #3a4452;border-radius:6px;z-index:30;pointer-events:none;white-space:pre';
+      document.body.appendChild(el);
+      window.addEventListener('keydown', (e) => {
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+        if (e.key === 'w' || e.key === 'W') { this.crowd.wireframe = !this.crowd.wireframe; this.showInfo(); }
+        else if (e.key === 'i' || e.key === 'I') { this.infoOn = !this.infoOn; this.showInfo(); }
+      });
+    }
+    this.infoEl.style.display = this.infoOn ? 'block' : 'none';
+    if (!this.infoOn) return;
+    const i = this.info(), f = (n: number) => n.toLocaleString('en-GB');
+    this.infoEl.textContent = [
+      i.unit + '   (' + i.model + ')',
+      f(i.triangles) + ' triangles, ' + f(i.vertices) + ' vertices',
+      i.parts + ' parts, ' + i.joints + ' joints' + (i.skinned ? ', skinned' : ''),
+      i.sizeMetres[0] + ' x ' + i.sizeMetres[1] + ' x ' + i.sizeMetres[2] + ' m (w x h x d)',
+      'about ' + f(i.memoryKB) + ' KB of mesh',
+      ...(i.heaviestParts.length ? ['heaviest parts:', ...i.heaviestParts.slice(0, 6).map((p) => '  ' + p.name.padEnd(22) + f(p.tris))] : []),
+      '',
+      'W wireframe ' + (this.crowd.wireframe ? '[on]' : '[off]') + '   I info   H hide text',
+    ].join(String.fromCharCode(10));
+  }
 
   static async create(device: GPUDevice, world: ParticleWorld, fluid: FluidRenderer, camera: OrbitCamera, q: URLSearchParams): Promise<Inspector> {
     const r = new Inspector(device, world, fluid, camera);
@@ -88,6 +132,7 @@ export class Inspector {
     this.fluid.shadowFocus = { center: [ORIGIN[0], 2, ORIGIN[1]], radius: 14 };
     for (const id of ['hud', 'back', 'caption']) { const el = document.getElementById(id); if (el) el.style.display = 'none'; }
     this.view('front');
+    this.showInfo();
   }
 
   /**
@@ -145,7 +190,8 @@ export class Inspector {
     const b = this.bounds, H = b.maxY - b.minY, mid = (b.minY + b.maxY) / 2;
     // each view is defined by the vertical extent (in cells) it must fit; the distance follows from the camera's field of view
     const k = 1 / (2 * Math.tan(this.camera.fov / 2));
-    const v = (label: string, yaw: number, pitch: number, frame: number, ty: number, fov?: number): InspectView => ({ label, yaw, pitch, dist: frame * k, ty: ty + ROOT_Y, fov });
+    const ox = (b.minX + b.maxX) / 2, oz = (b.minZ + b.maxZ) / 2;      // the middle of the model: its origin may be at one end (a rifle's grip)
+    const v = (label: string, yaw: number, pitch: number, frame: number, ty: number, fov?: number): InspectView => ({ label, yaw, pitch, dist: frame * k, ty: ty + ROOT_Y, fov, tx: ox, tz: oz });
     // wide models (a car is longer than it is tall) must fit in every view: frame by the larger of the height and the extent seen from that side
     const sx = b.maxX - b.minX, sz = b.maxZ - b.minZ;
     const full = Math.max(H, sx) * 1.22, fullSide = Math.max(H, sz) * 1.22, fullQ = Math.max(H, Math.hypot(sx, sz) * 0.85) * 1.22, fullTop = Math.max(sx, sz, H) * 1.1;
@@ -163,10 +209,19 @@ export class Inspector {
       q3: v('3/4 back', Math.PI - 0.7, 0.14, fullQ, mid),
       top: v('top', 0.0, 1.35, fullTop * 0.8, mid),
       head: v('head', 0.35, 0.05, H * 0.27, jy('head', b.maxY - H * 0.2) + H * 0.09),
+      headFront: v('head front', 0, 0.02, H * 0.2, jy('head', b.maxY - H * 0.2) + H * 0.08),
+      headBack: v('head back', Math.PI, 0.05, H * 0.22, jy('head', b.maxY - H * 0.2) + H * 0.08),
+      headSide: v('head side', -Math.PI / 2, 0.02, H * 0.25, jy('head', b.maxY - H * 0.2) + H * 0.08),
       torso: v('torso', 0.45, 0.08, H * 0.42, jy('spine', b.minY + H * 0.6) + H * 0.12),
       legs: v('legs/feet', 0.5, 0.05, H * 0.5, jy('legL_l', b.minY + H * 0.22) - H * 0.02),
       hands: v('weapon side', -1.1, 0.05, H * 0.5, jy('armL_u', b.minY + H * 0.7) - H * 0.1),
     };
+    // close-ups of a hand on a skeleton with a `wrist` joint (the first-person arm): orbiting a point just beyond the wrist
+    const wi = jn.indexOf('wrist');
+    if (wi >= 0) {
+      const [wx, wy, wz] = jr[wi], hv = (label: string, yaw: number, pitch: number, frame = 0.5): InspectView => ({ label, yaw, pitch, dist: frame * k, ty: wy + ROOT_Y, tx: wx, tz: wz + 0.17 });
+      Object.assign(this.views, { handTop: hv('hand top', 0, 1.45), handFront: hv('hand front', Math.PI * 0.85, 0.3), handSide: hv('hand side', -Math.PI / 2, 0.05), handPalm: hv('palm', 0.4, -1.2), handQ: hv('hand 3/4', 0.9, 0.55), handQ2: hv('hand 3/4 back', -0.9, 0.5) });
+    }
   }
 
   private baseFov = 0;
@@ -175,7 +230,7 @@ export class Inspector {
   setView(o: Partial<InspectView>) {
     const v = this.cur = { ...this.cur, ...o };
     const cp = Math.cos(v.pitch);
-    const target: [number, number, number] = [ORIGIN[0], v.ty, ORIGIN[1]];
+    const target: [number, number, number] = [ORIGIN[0] + (v.tx ?? 0), v.ty, ORIGIN[1] + (v.tz ?? 0)];
     const eye: [number, number, number] = [target[0] + v.dist * cp * Math.sin(v.yaw), target[1] + v.dist * Math.sin(v.pitch), target[2] + v.dist * cp * Math.cos(v.yaw)];
     const c = this.camera;
     c.yaw = v.yaw; c.pitch = v.pitch; c.distance = v.dist; c.target = target;
@@ -295,6 +350,6 @@ export class Inspector {
     const lint = lintModel(this.def);
     const surfaces = lintSurfaces(this.def).slice(0, 30).map((s) => ({ ...s, at: s.at.map((v) => +v.toFixed(2)) }));
     const smoothness = lintSmoothness(this.def).filter((s) => !/rim|twig/.test(s.part)).slice(0, 12).map(({ part, direction, line, index, bendDegrees, at }) => ({ part, direction, line, index, bendDegrees, at }));
-    return { smoothness, surfaces, unit: this.unitId, bodyHeightCells: +H.toFixed(2), checks, flags, lint: { warnings: lint.filter((i) => i.severity === 'warn').slice(0, 30), exposedEnds: lint.filter((i) => i.severity === 'info').length }, parts: table };
+    return { info: this.info(), smoothness, surfaces, unit: this.unitId, bodyHeightCells: +H.toFixed(2), checks, flags, lint: { warnings: lint.filter((i) => i.severity === 'warn').slice(0, 30), exposedEnds: lint.filter((i) => i.severity === 'info').length }, parts: table };
   }
 }

@@ -24,6 +24,8 @@ export const MARKSMAN_JOINTS: JointDef[] = [
 ];
 
 /** First-person placement for `Viewmodel`: `vm.offset`, `vm.aimOffset`, `vm.sprintOffset`. The aperture (the rear sight) is on the eye line when aiming. */
+/** The muzzle in the rifle's frame (cells from the pistol grip: right, up, forward): `viewmodel.muzzle = MARKSMAN_MUZZLE` so a flash starts at the end of the barrel. */
+export const MARKSMAN_MUZZLE = [0, 0.208, 1.534] as [number, number, number];
 export const MARKSMAN_VIEW = { offset: [0.24, -0.56, 0.4] as [number, number, number], aimOffset: [0, -0.348, 0.5] as [number, number, number], sprintOffset: [0.2, -0.68, 0.45] as [number, number, number] };
 
 // ---- the reference sheet, left profile: 1 px = K cells; origin at the grip (px 590, 350)

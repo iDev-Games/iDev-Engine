@@ -135,25 +135,41 @@ export function signModel(seed = 1): PropModel {
 /** A village well: a ring of stone blocks, two posts and a little roof with a bucket. */
 export function wellModel(seed = 1): PropModel {
   const r = rng(seed * 11 + 2), stone = new Batch().color([140, 136, 128]), wood = new Batch().color(WOOD), metal = new Batch().color([60, 60, 64]);
-  const n = 12, R = 2.0;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), w = 0.9, d = 0.7, h = 1.5 + r() * 0.15, k = 0.9 + r() * 0.15;
-    stone.color([140 * k, 136 * k, 128 * k]);
-    const px = c * R, pz = s * R, tx = -s * w, tz = c * w, nx = c * d, nz = s * d;
-    const A = [px - tx - nx, 0, pz - tz - nz], B = [px + tx - nx, 0, pz + tz - nz], C = [px + tx + nx, 0, pz + tz + nz], D = [px - tx + nx, 0, pz - tz + nz];
-    const up = (p: number[]) => [p[0], h, p[2]];
-    stone.quad(up(A), up(B), up(C), up(D), [0, 1, 0]);
-    stone.quad(A, B, up(B), up(A), [-c, 0, -s]); stone.quad(C, D, up(D), up(C), [c, 0, s]); stone.quad(B, C, up(C), up(B), [-s, 0, c]); stone.quad(D, A, up(A), up(D), [s, 0, -c]);
+  const R = 2.0;
+  // the shaft: two courses of dressed stones, the upper one turned half a stone against the lower (running bond), then a ring of coping stones that overhang a little
+  const course = (n: number, y0: number, y1: number, phase: number, rad: number, depth: number) => {
+    for (let i = 0; i < n; i++) {
+      const a = ((i + phase) / n) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), w = (Math.PI * rad / n) * 0.96, d = depth, h = y1 - y0 - 0.04 * r(), k = 0.82 + r() * 0.3;
+      stone.color([142 * k, 138 * k, 130 * k * (0.96 + r() * 0.08)]);
+      const px = c * rad, pz = s * rad, tx = -s * w, tz = c * w, nx = c * d, nz = s * d, yy = y0 + 0.02;
+      const A = [px - tx - nx, yy, pz - tz - nz], B = [px + tx - nx, yy, pz + tz - nz], C = [px + tx + nx, yy, pz + tz + nz], D = [px - tx + nx, yy, pz - tz + nz];
+      const up = (p: number[]) => [p[0], yy + h, p[2]];
+      stone.quad(up(A), up(B), up(C), up(D), [0, 1, 0]);
+      stone.quad(A, B, up(B), up(A), [-c, 0, -s]); stone.quad(C, D, up(D), up(C), [c, 0, s]); stone.quad(B, C, up(C), up(B), [-s, 0, c]); stone.quad(D, A, up(A), up(D), [s, 0, -c]);
+    }
+  };
+  course(14, -0.3, 0.95, 0, R, 0.7); course(14, 0.95, 1.9, 0.5, R, 0.7); course(16, 1.9, 2.3, 0.25, R + 0.02, 0.8);
+  metal.color([14, 20, 22]); metal.quad([-1.3, 1.2, 1.3], [1.3, 1.2, 1.3], [1.3, 1.2, -1.3], [-1.3, 1.2, -1.3], [0, 1, 0]);                  // the dark water far down the shaft
+  // the frame: two posts with braces, a crossbeam, and the windlass (a drum, a crank and the rope)
+  for (const sx of [-1, 1]) {
+    wood.box(sx * R - 0.2, 0, -0.2, sx * R + 0.2, 6.4, 0.2);
+    wood.beam([sx * R, 3.6, -0.2], [sx * R, 0.3, -1.9], 0.22, 0.22); wood.beam([sx * R, 3.6, 0.2], [sx * R, 0.3, 1.9], 0.22, 0.22);        // diagonal braces to the ground sills
+    wood.box(sx * R - 0.18, 0, -2.1, sx * R + 0.18, 0.3, -1.7); wood.box(sx * R - 0.18, 0, 1.7, sx * R + 0.18, 0.3, 2.1);
   }
-  wood.box(-R - 0.35, 0, -0.18, -R + 0.05, 6.4, 0.18); wood.box(R - 0.05, 0, -0.18, R + 0.35, 6.4, 0.18);          // the posts
-  wood.box(-R - 0.35, 5.6, -0.14, R + 0.35, 5.9, 0.14); wood.box(-0.1, 4.4, -0.1, 0.1, 5.7, 0.1);                   // a beam and a rope
-  const roof = new Batch().color([112, 64, 48]);
-  roof.quad([-R - 0.9, 6.0, -2.6], [R + 0.9, 6.0, -2.6], [R + 0.9, 7.6, 0], [-R - 0.9, 7.6, 0], [0, 0.7, -0.7]);
-  roof.quad([-R - 0.9, 7.6, 0], [R + 0.9, 7.6, 0], [R + 0.9, 6.0, 2.6], [-R - 0.9, 6.0, 2.6], [0, 0.7, 0.7]);
-  metal.box(-0.3, 3.7, -0.3, 0.3, 4.4, 0.3);                                                                          // the bucket
-  const w = wood.data(), rf = roof.data();
-  void w; void rf;
-  const merged = new Batch(); merged.p.push(...wood.p, ...roof.p); merged.n.push(...wood.n, ...roof.n); merged.c.push(...wood.c, ...roof.c);
-  merged.i.push(...wood.i, ...roof.i.map((x) => x + wood.p.length / 3));
-  return { batches: { stone: stone.data(), wood: merged.data(), metal: metal.data() }, segs: [], thickness: 0, solids: [], radius: R + 1.3 };
+  wood.box(-R - 0.35, 5.6, -0.16, R + 0.35, 5.95, 0.16);
+  const dr = 0.36, dy = 4.7;                                                                                                     // the drum: an octagonal log between the posts
+  for (let k = 0; k < 8; k++) { const a0 = (k / 8) * Math.PI * 2, a1 = ((k + 1) / 8) * Math.PI * 2, am = (a0 + a1) / 2; wood.quad([-R + 0.2, dy + Math.sin(a0) * dr, Math.cos(a0) * dr], [R - 0.2, dy + Math.sin(a0) * dr, Math.cos(a0) * dr], [R - 0.2, dy + Math.sin(a1) * dr, Math.cos(a1) * dr], [-R + 0.2, dy + Math.sin(a1) * dr, Math.cos(a1) * dr], [0, Math.sin(am), Math.cos(am)]); }
+  metal.color([60, 60, 64]); metal.beam([R + 0.2, dy, 0], [R + 0.9, dy, 0], 0.12, 0.12); metal.beam([R + 0.9, dy, 0], [R + 0.9, dy - 0.9, 0], 0.12, 0.12); wood.box(R + 0.78, dy - 1.0, -0.12, R + 1.1, dy - 0.7, 0.12);   // the crank and its handle
+  const bx = -0.3, by0 = 2.7, by1 = 3.65;                                                                                           // the bucket hangs over the shaft: a wooden pail with two iron hoops and a bail
+  wood.color([112, 80, 52]); wood.frustum(0, 0, by0, by1, 0.55, 0.75);
+  metal.beam([0, by0 + 0.25, -0.4], [0, by0 + 0.25, 0.4], 0.05, 0.05); metal.box(-0.39, by0 + 0.2, -0.39, 0.39, by0 + 0.3, 0.39); metal.box(-0.41, by1 - 0.3, -0.41, 0.41, by1 - 0.2, 0.41);
+  metal.beam([-0.35, by1, 0], [0, by1 + 0.55, 0], 0.05, 0.05); metal.beam([0.35, by1, 0], [0, by1 + 0.55, 0], 0.05, 0.05);
+  wood.color([176, 156, 118]); wood.beam([0, by1 + 0.55, 0], [0, dy - dr, 0], 0.05, 0.05); void bx;                                  // the rope
+  // the roof: boards running down each slope (thick, with gaps), a ridge beam and a boarded gable
+  const rc: [number, number, number] = [112, 64, 48];
+  const nb = 9, x0 = -R - 0.9, x1 = R + 0.9, bw = (x1 - x0) / nb;
+  for (let i = 0; i < nb; i++) { const x = x0 + (i + 0.5) * bw; wood.color([rc[0] * (0.9 + r() * 0.2), rc[1] * (0.9 + r() * 0.2), rc[2] * (0.9 + r() * 0.2)]); for (const sz of [-1, 1]) wood.beam([x, 7.7, 0], [x, 6.0, sz * 2.7], bw * 0.92, 0.22); }
+  wood.color([92, 52, 40]); wood.beam([x0 - 0.1, 7.85, 0], [x1 + 0.1, 7.85, 0], 0.3, 0.3);
+  for (const sx of [-1, 1]) wood.beam([sx * (R + 0.9), 6.0, -2.7], [sx * (R + 0.9), 7.7, 0], 0.18, 0.18), wood.beam([sx * (R + 0.9), 6.0, 2.7], [sx * (R + 0.9), 7.7, 0], 0.18, 0.18);
+  return { batches: { stone: stone.data(), wood: wood.data(), metal: metal.data() }, segs: [], thickness: 0, solids: [], radius: R + 1.3 };
 }

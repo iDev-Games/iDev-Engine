@@ -114,6 +114,9 @@ export class Vehicle {
 
     const wx = o.track ?? half[0] + 0.5, wz = o.axleZ ?? half[2] * 0.68;
     const spots: V3[] = [[wx, -drop, wz], [-wx, -drop, wz], [wx, -drop, -wz], [-wx, -drop, -wz]];
+    // with a `cabin` the body is a compound whose centre of mass is NOT the chassis centre (the body position IS the centre of mass): the wheels start in the chassis frame (`world`), but a joint anchor
+    // on the chassis is in the BODY frame, so it must be moved by the shift or the wheels end up held that far from where the model has them (a car body sitting forward and low on its wheels)
+    const com = this.chassis.comShift, onBody = (p: V3): V3 => [p[0] - com[0], p[1] - com[1], p[2] - com[2]];
     const wheelGeo = spokedWheel(R, 0.7);
     const tyre = o.materials?.tyre ?? new Material({ color: 0xffffff, roughness: 0.7, metalness: 0.1 });
     const sus = o.suspension === false ? null : { stiffness: o.suspension?.stiffness ?? 2800, damping: o.suspension?.damping ?? 260, travel: o.suspension?.travel ?? 0.45 };
@@ -128,13 +131,13 @@ export class Vehicle {
       });
       this.wheels.push(wheel); this.all.push(wheel);
       const front = i < 2;
-      let parent: RigidBody = this.chassis, anchorOnParent: V3 = spots[i];
+      let parent: RigidBody = this.chassis, anchorOnParent: V3 = onBody(spots[i]);
       if (sus) {
         // trailing arm: a light body at the wheel, hinged to the chassis `armLen` cells inboard along Z, held up by a torsion spring
         const dz = (front ? -1 : 1) * armLen;
         const arm = physics.addBody({ shape: { type: 'sphere', radius: armR }, mass: 8, position: wp, quaternion: q, group: 8, mask: 0, canSleep: false });
         this.all.push(arm);
-        const hinge = physics.addJoint(new HingeJoint(arm, this.chassis, [0, 0, dz], [spots[i][0], spots[i][1], spots[i][2] + dz], [1, 0, 0], [1, 0, 0], [-sus.travel, sus.travel]));
+        const hinge = physics.addJoint(new HingeJoint(arm, this.chassis, [0, 0, dz], onBody([spots[i][0], spots[i][1], spots[i][2] + dz]), [1, 0, 0], [1, 0, 0], [-sus.travel, sus.travel]));
         hinge.alignBeta = 0.6;
         hinge.spring = { stiffness: sus.stiffness, damping: sus.damping };
         this.arms.push(hinge);

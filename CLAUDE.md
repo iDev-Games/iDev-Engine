@@ -26,6 +26,7 @@ A feature is not finished until an AI reading the docs could use it without read
 - Quality bar: realistic, physically based rendering. Prefer PBR shading, shadows, ambient occlusion, atmosphere and
   procedural materials over stylised shortcuts. No external texture/model files - generate in code.
 - Eyes beyond one screenshot: `node tools/idev.mjs timelapse|tour|budget --page examples/world.html` (the day on one sheet with brightness checks; fixed camera places with a baseline diff that is deterministic to <0.3%; frame time against `tools/budgets.json`). Take a `tour --save` baseline BEFORE a rendering change and `--baseline` after it (docs/AI_GUIDE.md "Looking over time").
+- Sound: you cannot hear, so look: `node tools/idev.mjs sound [name]` (metrics, lint against per-kind targets, a spectrogram picture, a wav; no name = the whole catalogue as a table; `--ref real.wav`, `--events scene.json`). Any change to `src/audio/` is checked with it and the catalogue stays inside its targets (docs/AI_GUIDE.md "Sound: audition and measure").
 - Modelling loop: keep a session (`node tools/live.mjs start`, then `look`; docs/AI_GUIDE.md "Live preview session"): 2-3 s per look instead of 10+. `stop` it when done.
 - Models: always check them with `npm run ai -- inspect` (contact sheet + proportions) against a reference image.
 - Measure before optimising; benchmark runs vary +-10% and are invalid if the GPU is busy elsewhere.

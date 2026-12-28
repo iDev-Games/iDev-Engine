@@ -35,6 +35,8 @@ export async function runInspect({ opts, evalJs, send, sleep, out }) {
   if (!opts.fast) await sleep(1500);       // `fast` (live session): the caller already waited for rendered frames
   const tiles = [];
   let legend = [];
+  await evalJs('__engine.inspect().setInfo(false)');                 // the info panel is for people at the viewer, not for the contact sheet
+  if (opts.wire) await evalJs('__engine.inspect().crowd.wireframe = true');
   if (opts.parts) { legend = await evalJs('__engine.inspect().tint(true)'); if (legend && legend.__error) { out.error = legend.__error; return; } out.legend = legend; await sleep(800); }
   const strip = Number(opts.strip || 0), clip = String(opts.clip || 'idle');
   // a film strip: the same view at N phases of the clip (a frozen pose each); otherwise one tile per view at the requested phase

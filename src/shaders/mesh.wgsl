@@ -17,6 +17,7 @@ struct MeshU {
   windT: vec4<f32>,       // x = time (s), y = 1 to keep the vertex normal on back faces (leaf cards, grass blades), z = water flow speed (0 = not water), w = water ripple strength
   splat: vec4<f32>,       // x = 1 for TERRAIN SPLATTING (the base-colour / normal textures are the 2 x 2 ground atlas of render/splatTextures.ts, the UVs carry the rock and dirt weights, the vertex alpha the sand weight), y = cells per tile, z = strength of the large-scale layer
   weather: vec4<f32>,     // WEATHERING (Material.weather): x = strength (0 = off), y = cells per stain, z = height of the dirt splash at the foot of the object (cells, 0 = none), w = moss on upward faces
+  sss: vec4<f32>,         // SUBSURFACE (Material.subsurface): rgb = scatter colour (linear), w = strength (0 = off)
 };
 
 /// Wind: a vertex moves with the square of its height, in broad rolling gusts that differ with where the instance stands.
@@ -107,6 +108,7 @@ struct VSOut {
   @location(7) @interpolate(flat) r1: vec3<f32>,
   @location(8) @interpolate(flat) r2: vec3<f32>,
   @location(9) vsand: f32,                            // terrain splatting: the sand weight (the vertex alpha is 1 - weight, so ordinary meshes read 0)
+  @location(10) @interpolate(flat) fade: vec2<f32>,   // LOD CROSS-FADE: keep the pixels whose noise lies in [x, y) (y = 0: no fade); read from the instance's normal matrix (its unused w column components)
 };
 
 @vertex
@@ -127,6 +129,7 @@ fn vs(@location(0) p0: vec3<f32>, @location(1) n0: vec3<f32>, @location(2) uv: v
   o.vsand = 1.0 - col.a;
   o.lpos = p; o.lnrm = n;
   o.r0 = nm[0].xyz; o.r1 = nm[1].xyz; o.r2 = nm[2].xyz;
+  o.fade = vec2<f32>(nm[0].w, nm[1].w);
   return o;
 }
 
@@ -360,11 +363,23 @@ fn shade(in: VSOut, front: bool) -> Shaded {
     albedo = mix(albedo, vec3<f32>(0.85, 0.9, 0.92), foam * 0.7);
     alpha = mix(alpha, 0.97, foam);
   }
+  // SPECULAR ANTI-ALIASING: where the shading normal changes quickly from pixel to pixel (a fine bump, a weave, a distant normal map) the highlight sparkles; widen the lobe by the variance of the normal
+  let dnx = dpdx(n); let dny = dpdy(n);
+  rough = sqrt(min(1.0, rough * rough + min(0.5 * (dot(dnx, dnx) + dot(dny, dny)), 0.18)));
   let v = normalize(cam.eye.xyz - in.worldPos);
   let vis = sunVisibility(in.worldPos, n);
   var ao = 1.0;
   if (mu.maps.w > 0.5) { ao = atex.r; }
   var col = pbrLight(albedo, n, v, rough, metal, vis, ao);
+  if (mu.sss.w > 0.0) {
+    // SUBSURFACE: a wrapped diffuse (light reaches past the terminator, tinted by the scatter colour: the red edge of skin in sunlight) and a little light shining through where the surface is lit from behind
+    let L = normalize(cam.sun.xyz);
+    let ndl = dot(n, L);
+    let wrapped = clamp((ndl + 0.55) / 1.55, 0.0, 1.0);
+    let bleed = max(wrapped * wrapped - max(ndl, 0.0), 0.0);
+    let thru = pow(clamp(dot(v, -L) * 0.5 + 0.5, 0.0, 1.0), 5.0) * (1.0 - max(ndl, 0.0));
+    col += albedo * mu.sss.rgb * (bleed * 0.55 + thru * 0.3) * cam.sunCol.xyz * cam.sun.w * vis * mu.sss.w * ao;
+  }
   if (mu.extra.w > 0.0) {
     // Clear coat: a smooth dielectric layer (F0 0.04, roughness 0.1) over the paint. It follows the SURFACE normal, not the paint's bump, so it adds a
     // sharp sun glint and a crisp sky reflection that grow towards grazing angles, and the paint below is dimmed by what the coat reflects.
@@ -396,10 +411,19 @@ fn shade(in: VSOut, front: bool) -> Shaded {
   return s;
 }
 
+/// Interleaved gradient noise (Jimenez): a well spread dither value 0..1 per pixel.
+fn ign(p: vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715)))); }
+/// LOD cross-fade: an instance fading OUT keeps the pixels with noise in [0, 1 - t), the one fading IN the complementary [1 - t, 1), so the two never both cover (nor both miss) a pixel.
+fn fadeKeep(in: VSOut) -> bool {
+  if (in.fade.y <= 0.0) { return true; }
+  let nz = fract(ign(in.clip.xy) + fract(cam.misc.z * 37.08));       // moving noise: temporal anti-aliasing averages it into a smooth dissolve
+  return nz >= in.fade.x && nz < in.fade.y;
+}
+
 @fragment
 fn fs(in: VSOut, @builtin(front_facing) front: bool) -> Out {
   let s = shade(in, front);
-  if (!s.keep) { discard; }
+  if (!s.keep || !fadeKeep(in)) { discard; }
   let c = cam.viewProj * vec4<f32>(in.worldPos, 1.0);
   var o: Out;
   o.color = vec4<f32>(s.rgb, 1.0);

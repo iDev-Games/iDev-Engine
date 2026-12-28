@@ -46,6 +46,7 @@ export default defineConfig({
         dam: resolve(__dirname, 'examples/dam.html'),
         sculpt: resolve(__dirname, 'examples/sculpt.html'),
         materials: resolve(__dirname, 'examples/materials.html'),
+        houses: resolve(__dirname, 'examples/houses.html'),
         physics: resolve(__dirname, 'examples/physics.html'),
       },
     },

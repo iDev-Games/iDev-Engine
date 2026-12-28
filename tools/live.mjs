@@ -87,7 +87,7 @@ async function daemon() {
   for (let i = 0; i < 80; i++) { try { if ((await fetch(base + 'app.html')).ok) break; } catch { /* wait */ } await sleep(250); }
   const profile = mkdtempSync(join(tmpdir(), 'idev-browser-')); profiles.push(profile);
   const size = String(opts.size || '1000x800').replace('x', ',');
-  const browser = spawn(find(), ['--headless=new', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', `--user-data-dir=${profile}`, `--remote-debugging-port=${dbgPort}`, `--window-size=${size}`, '--disable-frame-rate-limit', '--disable-gpu-vsync', 'about:blank'], { stdio: 'ignore' });
+  const browser = spawn(find(), ['--headless=new', '--enable-automation', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', `--user-data-dir=${profile}`, `--remote-debugging-port=${dbgPort}`, `--window-size=${size}`, '--disable-frame-rate-limit', '--disable-gpu-vsync', 'about:blank'], { stdio: 'ignore' });
   children.push(browser);
   let targets;
   for (let i = 0; i < 60; i++) { try { targets = await (await fetch(`http://127.0.0.1:${dbgPort}/json`)).json(); if (targets.some((t) => t.type === 'page')) break; } catch { /* retry */ } await sleep(250); }

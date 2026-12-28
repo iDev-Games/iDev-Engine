@@ -12,9 +12,9 @@
  */
 export type Vec3 = [number, number, number];
 export type Shape = 'box' | 'cylinder' | 'sphere' | 'cone' | 'wedge' | 'capsule' | 'frustum' | 'arc' | 'lathe' | 'loft' | 'mesh';
-export type Pattern = 'none' | 'camo' | 'mail' | 'cloth' | 'leather' | 'wood' | 'emissive' | 'glass' | 'stone' | 'foliage' | 'bark';
+export type Pattern = 'none' | 'camo' | 'mail' | 'cloth' | 'leather' | 'wood' | 'emissive' | 'glass' | 'stone' | 'foliage' | 'bark' | 'skin';
 /** emissive = lights (glows, ignores shadows); glass = dark glossy panel that is skipped when the camera is inside the cab. */
-export const PATTERN_ID: Record<Pattern, number> = { none: 0, camo: 1, mail: 2, cloth: 3, leather: 4, wood: 5, emissive: 6, glass: 7, stone: 8, foliage: 9, bark: 10 };
+export const PATTERN_ID: Record<Pattern, number> = { none: 0, camo: 1, mail: 2, cloth: 3, leather: 4, wood: 5, emissive: 6, glass: 7, stone: 8, foliage: 9, bark: 10, skin: 11 };
 
 export interface JointDef {
   name: string;
@@ -519,7 +519,7 @@ function meshFor(part: Part): Mesh {
 }
 
 /** Build GPU-ready mesh + skeleton data from a model description. */
-export function buildModel(def: ModelDef): BuiltModel {
+export function buildModel(def: ModelDef, opts: { weld?: boolean } = {}): BuiltModel {
   const jointIndex = new Map<string, number>();
   def.joints.forEach((j, i) => jointIndex.set(j.name, i));
   const skeleton = new Float32Array(def.joints.length * 4);
@@ -626,17 +626,29 @@ export function buildModel(def: ModelDef): BuiltModel {
   });
   const skin = new Uint32Array(verts.length * 2);
   verts.forEach((v, i) => { skin[i * 2] = v.skin[0]; skin[i * 2 + 1] = v.skin[1]; });
-  const indices = new Uint32Array(new ArrayBuffer(verts.length * 4)); // no vertex sharing (flat shading)
-  for (let i = 0; i < indices.length; i++) indices[i] = i;
+  // `weld: true` WELDS identical vertices (same position, normal, colour, joint/material word and skin weights, compared bit for bit): smooth surfaces share their corners, so a 50k-triangle model keeps
+  // about 25k vertices instead of 150k, and the GPU vertex cache and the skinning shader do a third of the work. Flat (creased) corners keep their separate normals, so nothing changes visually. OFF by default: much older code reads the buffer as 3 vertices per triangle (`indices[i] = i`: the per-joint meshes of a car, the voxelizer, damage, soft meshes), only index-aware consumers (the crowd renderer, the skinned rig) ask for it.
+  const total = verts.length, remap = new Uint32Array(total), seen = new Map<string, number>(), keep: number[] = [];
+  for (let i = 0; i < total; i++) {
+    if (!opts.weld) { remap[i] = i; keep.push(i); continue; }
+    const q = i * 8, key = u32[q] + ',' + u32[q + 1] + ',' + u32[q + 2] + ',' + u32[q + 3] + ',' + u32[q + 4] + ',' + u32[q + 5] + ',' + u32[q + 6] + ',' + u32[q + 7] + ',' + skin[i * 2] + ',' + skin[i * 2 + 1];
+    let k = seen.get(key);
+    if (k === undefined) { k = keep.length; seen.set(key, k); keep.push(i); }
+    remap[i] = k;
+  }
+  const nv = keep.length, wbuf = new ArrayBuffer(nv * VERTEX_STRIDE), wu = new Uint32Array(wbuf), wskin = new Uint32Array(nv * 2);
+  for (let k = 0; k < nv; k++) { const i = keep[k]; for (let w = 0; w < 8; w++) wu[k * 8 + w] = u32[i * 8 + w]; wskin[k * 2] = skin[i * 2]; wskin[k * 2 + 1] = skin[i * 2 + 1]; }
+  const indices = new Uint32Array(total);
+  for (let i = 0; i < total; i++) indices[i] = remap[i];
 
   return {
     name: def.name,
     jointNames: def.joints.map((j) => j.name),
     skeleton,
-    vertices: buf,
-    skin,
+    vertices: wbuf,
+    skin: wskin,
     indices,
-    vertexCount: verts.length,
+    vertexCount: nv,
     indexCount: indices.length,
     height: top,
   };

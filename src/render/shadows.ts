@@ -25,7 +25,9 @@ export class ShadowMap {
   private dummyEnv: GPUTexture;
   private dummyEnvView: GPUTextureView;
   private envSampler: GPUSampler;
-  private groups = new Map<GPURenderPipeline, GPUBindGroup>();
+  private groups = new Map<object, GPUBindGroup>();
+  /** An EXPLICIT layout of the receiver group (group 1), for pipelines that do not use an auto layout (the composite pass reads the shadow map to light the fog). Fragment stage only. */
+  readonly receiverLayout: GPUBindGroupLayout;
 
   constructor(private device: GPUDevice, size = 4096) {
     size = Math.max(256, Math.min(size, device.limits.maxTextureDimension2D));
@@ -42,6 +44,35 @@ export class ShadowMap {
     this.dummyEnvView = this.dummyEnv.createView({ dimension: 'cube' });
     this.envSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
     this.uniform = device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'shadowU' });
+    this.receiverLayout = device.createBindGroupLayout({
+      label: 'shadowReceiver',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: 'cube' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ],
+    });
+  }
+
+  /** The receiver group for a pipeline made with `receiverLayout` (cached; rebuilt when the environment changes). */
+  explicitGroup(): GPUBindGroup {
+    let g = this.groups.get(this.receiverLayout);
+    if (!g) {
+      g = this.device.createBindGroup({
+        layout: this.receiverLayout,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniform } },
+          { binding: 1, resource: this.view },
+          { binding: 2, resource: this.sampler },
+          { binding: 3, resource: this.env ? this.env.view : this.dummyEnvView },
+          { binding: 4, resource: this.envSampler },
+        ],
+      });
+      this.groups.set(this.receiverLayout, g);
+    }
+    return g;
   }
 
   /** Use this environment for image-based lighting (null = the built-in analytic sky). Bind groups are rebuilt lazily. */

@@ -57,9 +57,14 @@ function smin(a: number, b: number, k: number): number {
   return Math.min(a, b) - h * h * k * 0.25;
 }
 /** Join shapes; with `k > 0` the join is blended over that width (muscles flowing into bones, a neck into a head). */
-export function smoothUnion(a: Sdf, b: Sdf, k = 0.1): Sdf { return k > 0 ? (x, y, z) => smin(a(x, y, z), b(x, y, z), k) : (x, y, z) => Math.min(a(x, y, z), b(x, y, z)); }
-/** Union of many shapes with one blend width. */
-export function unionAll(shapes: Sdf[], k = 0.1): Sdf { return shapes.reduce((acc, s) => smoothUnion(acc, s, k)); }
+/** A blend width: one number, or a function of the point (a broad blend in one place and a tight one in another, e.g. round shoulders over clean armpits). */
+export type BlendWidth = number | ((x: number, y: number, z: number) => number);
+export function smoothUnion(a: Sdf, b: Sdf, k: BlendWidth = 0.1): Sdf {
+  if (typeof k === 'function') return (x, y, z) => { const kk = k(x, y, z); return kk > 0 ? smin(a(x, y, z), b(x, y, z), kk) : Math.min(a(x, y, z), b(x, y, z)); };
+  return k > 0 ? (x, y, z) => smin(a(x, y, z), b(x, y, z), k) : (x, y, z) => Math.min(a(x, y, z), b(x, y, z));
+}
+/** Union of many shapes with one blend width (a number or a function of the point). */
+export function unionAll(shapes: Sdf[], k: BlendWidth = 0.1): Sdf { return shapes.reduce((acc, s) => smoothUnion(acc, s, k)); }
 /** Cut `b` out of `a`; `k` rounds the rim of the cut. */
 export function subtract(a: Sdf, b: Sdf, k = 0): Sdf {
   return k > 0 ? (x, y, z) => { const da = a(x, y, z), db = -b(x, y, z); const h = Math.max(k - Math.abs(da - db), 0) / k; return Math.max(da, db) + h * h * k * 0.25; } : (x, y, z) => Math.max(a(x, y, z), -b(x, y, z));
@@ -84,6 +89,76 @@ export const bendX = (a: Sdf, k: number): Sdf => (x, y, z) => a(x - k * y * y, y
 export const bendZ = (a: Sdf, k: number): Sdf => (x, y, z) => a(x, y, z - k * x * x);
 /** Scale a shape about the origin. */
 export const scaleSdf = (a: Sdf, s: number): Sdf => (x, y, z) => a(x / s, y / s, z / s) * s;
+
+/** A curve as samples `[t, value]` sorted by t (a profile traced from a picture: half-width by height, the front of a face by height...). */
+export type Curve = [number, number][];
+/** The value of a curve at `t`: smooth (Catmull-Rom) between the samples, held flat beyond the ends. */
+export function curveAt(c: Curve, t: number): number {
+  const n = c.length;
+  if (n === 0) return 0;
+  if (t <= c[0][0]) return c[0][1];
+  if (t >= c[n - 1][0]) return c[n - 1][1];
+  let i = 1; while (c[i][0] < t) i++;
+  const p1 = c[i - 1], p2 = c[i], p0 = c[i - 2] ?? p1, p3 = c[i + 1] ?? p2, u = (t - p1[0]) / (p2[0] - p1[0] || 1);
+  const m1 = (p2[1] - p0[1]) / ((p2[0] - p0[0]) || 1) * (p2[0] - p1[0]), m2 = (p3[1] - p1[1]) / ((p3[0] - p1[0]) || 1) * (p2[0] - p1[0]);
+  const u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * p1[1] + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * p2[1] + (u3 - u2) * m2;
+}
+const curveOrNum = (v: number | Curve, t: number): number => (typeof v === 'number' ? v : curveAt(v, t));
+
+/**
+ * A solid from TRACED SILHOUETTES along y: the front view gives the half-width at each height (`halfWidth`), the side view the front and back (`front`, `back`: z of the outline at each
+ * height). Each horizontal slice is a superellipse between them, `power` (number or curve by height; 2 = an oval, 3 = a soft box) in the front half and `backPower` in the back half
+ * (a face is flatter in front than the skull is behind). The solid spans the y range of `halfWidth`; let the curves go to (nearly) zero at its ends to round them off. `x` moves the centre.
+ * The distance is approximate (good near the surface, which is what meshing and smooth unions need). Use it for the MASS of a head, a torso, a vase, a hull; add the features as relief.
+ */
+export function silhouetteSolid(o: { halfWidth: Curve; front: Curve; back: Curve; power?: number | Curve; backPower?: number | Curve; x?: number }): Sdf {
+  const y0 = o.halfWidth[0][0], y1 = o.halfWidth[o.halfWidth.length - 1][0], cx = o.x ?? 0;
+  return (x, y, z) => {
+    const yc = Math.min(y1, Math.max(y0, y));
+    const w = Math.max(0.004, curveAt(o.halfWidth, yc)), f = curveAt(o.front, yc), b = curveAt(o.back, yc);
+    const c = (f + b) / 2, r = Math.max(0.004, (f - b) / 2), front = z >= c;
+    const p = curveOrNum(front ? o.power ?? 2.4 : o.backPower ?? o.power ?? 2.4, yc);
+    const u = Math.abs(x - cx) / w, v = Math.abs(z - c) / r, q = Math.pow(Math.pow(u, p) + Math.pow(v, p), 1 / p);
+    const d = (q - 1) * Math.min(w, r);
+    const dy = Math.abs(y - yc);
+    return dy > 0 ? Math.max(d, 0) + dy : d;
+  };
+}
+
+/**
+ * Relief along a CURVE in space (a stroke of a sculpting brush): pushes the surface out (`amount` > 0, a ridge, a lip edge, a vein) or in (`amount` < 0, a crease, a fold, a groove)
+ * within `width` of the polyline `path`. `sharp` gives a V-shaped crease instead of a round one; `taper` (default 1) fades the stroke towards its ends (0 = full strength to the ends).
+ * `flat: 'xy'` measures the distance in the front plane only (ignores z: draw on a face seen from the front without knowing how deep the surface is; gate the depth yourself), 'xz' / 'yz' likewise.
+ * Use with `displace(field, curveRelief(...))`, several strokes summed. Most facial features are lines (the lid crease, the lip line, the smile fold, the jaw edge), not round bumps.
+ */
+export function curveRelief(path0: V3[], o: { amount: number; width: number; sharp?: boolean; taper?: number; flat?: 'xy' | 'xz' | 'yz' }): (x: number, y: number, z: number) => number {
+  const drop = o.flat === 'xy' ? 2 : o.flat === 'xz' ? 1 : o.flat === 'yz' ? 0 : -1;
+  const path: V3[] = path0.map((p) => p.map((v, k) => (k === drop ? 0 : v)) as V3);
+  const taper = o.taper ?? 1, w = o.width, segs: { a: V3; d: V3; len2: number; t0: number; t1: number }[] = [];
+  let total = 0; const lens: number[] = [];
+  for (let i = 0; i + 1 < path.length; i++) { const l = Math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1], path[i + 1][2] - path[i][2]); lens.push(l); total += l; }
+  let acc = 0;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const a = path[i], d: V3 = [path[i + 1][0] - a[0], path[i + 1][1] - a[1], path[i + 1][2] - a[2]];
+    segs.push({ a, d, len2: d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1e-12, t0: acc / (total || 1), t1: (acc + lens[i]) / (total || 1) }); acc += lens[i];
+  }
+  const lo = [0, 1, 2].map((k) => Math.min(...path.map((p) => p[k])) - 3 * w), hi = [0, 1, 2].map((k) => Math.max(...path.map((p) => p[k])) + 3 * w);
+  return (x0, y0, z0) => {
+    const x = drop === 0 ? 0 : x0, y = drop === 1 ? 0 : y0, z = drop === 2 ? 0 : z0;
+    if (x < lo[0] || x > hi[0] || y < lo[1] || y > hi[1] || z < lo[2] || z > hi[2]) return 0;
+    let best = Infinity, bt = 0;
+    for (const s of segs) {
+      const px = x - s.a[0], py = y - s.a[1], pz = z - s.a[2];
+      const h = Math.max(0, Math.min(1, (px * s.d[0] + py * s.d[1] + pz * s.d[2]) / s.len2));
+      const ex = px - s.d[0] * h, ey = py - s.d[1] * h, ez = pz - s.d[2] * h, dd = ex * ex + ey * ey + ez * ez;
+      if (dd < best) { best = dd; bt = s.t0 + (s.t1 - s.t0) * h; }
+    }
+    const dist = Math.sqrt(best), fall = o.sharp ? Math.max(0, 1 - dist / w) ** 2 : Math.exp(-((dist / w) ** 2));
+    const ends = taper > 0 ? Math.pow(Math.sin(Math.PI * bt), taper) : 1;
+    return o.amount * fall * ends;
+  };
+}
 
 /** Smooth value noise in 3D, -0.5 .. 0.5 (cheap, for displacement: skin pores, cloth grain, rock). */
 export function noise3(x: number, y: number, z: number, seed = 1): number {

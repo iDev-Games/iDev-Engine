@@ -89,7 +89,7 @@ export function meshesFromModel(def: ModelDef, o: ModelMeshesOptions): ModelMesh
       def.joints.forEach((j, k) => { const r = rest.get(j.name)!; ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -r[0], -r[1], -r[2], 1], k * 16); });   // bind pose: joint k sits at its rest position
       void ji;
       for (const kind of new Set(def.parts.map((p) => kindOf(p.name)))) {
-        const b = buildModel({ ...def, parts: def.parts.filter((p) => kindOf(p.name) === kind) });
+        const b = buildModel({ ...def, parts: def.parts.filter((p) => kindOf(p.name) === kind) }, { weld: true });
         const n = b.vertexCount, f32 = new Float32Array(b.vertices), u8 = new Uint8Array(b.vertices), u32 = new Uint32Array(b.vertices);
         const positions = new Float32Array(n * 3), normals = new Float32Array(n * 3), colors = new Uint8Array(n * 4), joints = new Uint16Array(n * 4), weights = new Float32Array(n * 4);
         for (let v = 0; v < n; v++) {

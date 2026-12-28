@@ -2,9 +2,11 @@
 
 # iDev Engine
 
-> **The WebGPU game engine for worlds that break, flow and move.** Physics that runs on the GPU: castles collapse, water floods, sand piles up, a hundred thousand soldiers march and thousands of ragdolls tumble, while you reshape the terrain under them. A full 3D engine around it, **no asset files**, and documentation written for the AI coding assistants that will use it. `npm i idev-engine`
+> **The WebGPU game engine for worlds that break, flow and move.** Physics that runs on the GPU: castles collapse, water floods, sand piles up, a hundred thousand soldiers march and thousands of ragdolls tumble, while you reshape the terrain under them. A full 3D engine around it with a modelling language and a sound lab, **no asset files**, and documentation written for the AI coding assistants that will use it. `npm i idev-engine`
 
-> **Status: v0.7.2 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
+<p align="center"><a href="https://idev-games.github.io/iDev-Engine/examples/world.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/engine-readme.gif" width="720" alt="A first-person stunt drone flying the endless generated world: along a dirt path, past a red barn, up through the pine canopy and out over the forest to the horizon" /></a><br /><sub>The <a href="https://idev-games.github.io/iDev-Engine/examples/world.html">world demo</a>, recorded live from the engine: a stunt drone over an endless world generated from a seed. Everything on screen, the trees, grass, buildings, sky and sound, is code.</sub></p>
+
+> **Status: v0.8.0 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
 
 <p align="center">
 <a href="https://idev-games.github.io/iDev-Engine/app.html?demo=battle"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/castle-readme.gif" width="49%" alt="A castle collapsing under a blast, rubble and soldiers thrown into ragdolls" /></a>
@@ -16,42 +18,36 @@
 <table>
 <tr>
 <td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/dam.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/dam.png" alt="Break the dam" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/dam.html">Break the dam</a></b><br />Click an arch dam: 200,000 particles of water flood a village.</td>
-<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/world.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/world.jpg" alt="One world" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/world.html">One world</a></b><br />An endless generated world: villages, villagers, weather, and a soft-body Land Rover you drive through mud.</td>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/world.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/world.jpg" alt="One world" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/world.html">One world</a></b><br />An endless generated world of forest, villages and abandoned ruins: walk in first person, talk to villagers who answer back, shoot the rifle, drive a soft-body 4x4 through mud, or press F and fly a stunt drone through it all.</td>
 </tr>
 <tr>
 <td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/crowd.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/legion.jpg" alt="100,000 soldiers" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/crowd.html">100,000 soldiers</a></b><br />GPU-skinned armies; click to blast them into ragdolls.</td>
 <td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/ragdoll.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/ragdoll.jpg" alt="Balancing ragdoll" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/ragdoll.html">Balancing ragdoll</a></b><br />A crash-test dummy that stands, steps and braces.</td>
 <td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/physics.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/physics.png" alt="Rigid bodies" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/physics.html">Rigid bodies</a></b><br />Crates, a wrecking ball, a chain, a door, a motor-driven paddle.</td>
 </tr>
+<tr>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/houses.html?view=ruin&amp;seed=4"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/ruin.jpg" alt="An abandoned concrete frame with a brick chimney" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/houses.html?view=ruin&amp;seed=4">Abandoned buildings</a></b><br />Derelict concrete frames with fallen floors, rebar and graffiti, each with a clear line through it for the drone.</td>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/houses.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/house.jpg" alt="A house with shutters, a chimney and a fenced yard" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/houses.html">Houses from a seed</a></b><br />Rooms, doors, windows, stairs and furniture from one number. <code>?seed=</code> <code>?kind=barn</code> <code>?view=in</code>.</td>
+<td width="33%" valign="top"><a href="https://idev-games.github.io/iDev-Engine/examples/materials.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/materials.jpg" alt="Twenty procedural surfaces on spheres, blocks and rings" /></a><br /><b><a href="https://idev-games.github.io/iDev-Engine/examples/materials.html">Materials from code</a></b><br />Twenty surfaces (tiles, planks, concrete, leather, steel...) generated from noise: no image files.</td>
+</tr>
 </table>
 
 All demos: https://idev-games.github.io/iDev-Engine/examples.html (needs a WebGPU browser: Chrome, Edge, Safari 26 or Firefox).
 
-## New in 0.7.2
+## New in 0.8
 
-- **Ground with texture.** Terrain splatting (`engine.addTerrain({ splat: true })`, on in the world demo): grass, dirt, rock and sand layers generated in code, blended per pixel by slope, altitude and paint, with their own normal maps, a height blend so the edges follow the stones, and a large-scale layer so the distance is not flat. Roads and mud are dirt, steep ground is rock.
-- **Weathered buildings.** `Material.weather`: an own tone per building, stains, rain streaks down the walls, a dirty foot, moss on roofs. Fences and walls too.
-- **Your own sounds.** A loaded sound named like a built-in (`gunshot`, `footstep:wood`, `explosion`, `chirp:caw`, numbered variants) replaces it everywhere with no change to game code: `await engine.audio.loadAll({ gunshot: 'shot.ogg', 'footstep:wood': 'wood.ogg' })`. The fast way (everything procedural) and the best way (your recordings) are the same game.
-- **Locks, keys and loot.** `Inventory` and `Locks`: keys that open their lock, lockpicking that takes time and can snap, force with noise, saves. In the world demo every shed is locked and its key lies nearby.
-- **Ragdolls that hold together.** `ConeJoint` (swing and twist limits) in the spine, neck, hips and shoulders: a shot ragdoll no longer folds double or twists its skin into mush.
-
-## New in 0.7.1
-
-- **A first-person combat kit.** `WorldQuery` is one ray against terrain, walls, trees, bodies and people (line of sight, bullets, "what is in front of me"); `Viewmodel` holds a weapon in your hands with bob, look sway, recoil, aiming, a sprint pose and leaning (drawn in its own pass, so it never clips into a wall); `Decals` puts bullet holes, scorch marks, blood and mud on what was hit; `RigRagdoll` turns a person into 11 physics bodies when they are shot; `engine.audio.gunshot()`. Press **G** in the world demo to try all of it together.
-- **Characters you can pose and dress.** `RigAnimator` (crossfades and masked layers: aim over a walk), `solveTwoBone` (arm and leg IK to a world point), `recolor` / `dressPerson` (change clothes at runtime, no rebuild), `socket` and `useSockets` (hands, back, hips, and named points on guns and vehicles).
-- **A better modeller.** `LowPoly.limb` (a tapered limb with a bulge and rounded caps), `LowPoly.cloth` (loose double-sided cloth with folds, a seeded ragged hem, a slit and layers in their own colours), `box({ bevel })`; `inspect --parts` labels every part on the contact sheet; and a worked example traced from a reference sheet, `lowPolyMarksman()`, with the method written down.
-- **More lights.** Up to 32 point and spot lights (`scene.maxLights`, default 16); the nearest to the camera win.
-- **Playing the game from outside.** `idev shot --script` sends real key and mouse input and takes screenshots in between; `engine.step` and `engine.seed` make a run repeatable; `npm run docs:check` fails when the docs name something that is not in the code.
-
-## New in 0.7
-
-- **An endless world to walk around in.** `WorldGen` makes the land, roads, rivers, lakes, villages and props from a seed, region by region, and the terrain streams under you (`Terrain.streaming`); `DayNight` brings a sun that crosses the sky, stars, weather and rain. Houses, sheds and barns you can walk into (two floors, stairs, real furniture, doors that open), fences and lamps that break when a car hits them, rocks, bushes, reeds, lilies and mushrooms, ponds you can wade in.
-- **People you can talk to.** `lowPolyPerson({ seed })` is a whole person from a seed (skin, hair, clothes, a generated face, height and build); villagers have names, jobs and daily routines and answer questions (`makePersona`, `Npc`); deer, rabbits, birds and ducks go about their day.
-- **Characters from code.** New modeller tools: `shell` (clothing that follows the body), `hand`, `foot`, `addFace`, and `bend` / per-vertex weights that weld arms, legs, hips, shoulders, waist and neck into one skin. `meshesFromModel({ nested: true, skinned: true })` poses them in the scene graph on the GPU.
-- **A Land Rover that earns its place.** Mud tyres with sidewall lettering, six-spoke rims, doors, a roof rack, a five-gear engine with exhaust smoke, mud that spins the wheels and digs ruts; and it is a BeamNG-style SOFT BODY (`SoftBody`, `CarDamage`): a lattice of nodes and beams skinned on the GPU, so a crash folds the metal, the dent spreads and rings and stays, and doors and the bonnet tear off.
-- **Sound of the place.** Wind, rain, birds that sing from dawn to dusk, crickets at night, footsteps by surface and the car's engine and tyres, all synthesised (`Ambience`, `engine.audio`).
-- **Faster to fly through.** Foliage now builds the nearest cells first and the missing ground fills in within a second or two (it was ten); far trees are about 5x cheaper.
-- **Easier to check.** `idev timelapse`, `tour` and `budget` (the day on one sheet, fixed camera places with a diff, frame time against a budget), `tools/site-images.mjs` (the site's pictures from the live demos).
+- **A modelling language in code.** Everything you see is built with one toolkit, and you can use all of it: `LowPoly` lofts, surface patches, tapered limbs, cloth with folds, bevelled boxes and openings; `PolyMesh` with Catmull-Clark subdivision and creases, inset and bevel; solid boolean cuts; a signed-distance sculptor (`sculptPerson`, `fpsArm`) that blends capsules, ellipsoids and displacement into skinned characters; ambient occlusion baked into the model; `trace` to turn a reference sheet into a starting model; and `idev inspect` to check proportions, silhouettes and lint against a photo. Houses, barns, ruins, wells, cars, rifles and people are all made this way, with no model files.
+- **A forest to the horizon.** Close up a tree is a real mesh; beyond about 110 m it is an octahedral IMPOSTOR (one quad showing a picture baked from the full tree from 144 directions, blended from the four nearest views, swaying in the wind), and a compute shader culls, levels and counts them, so a forest reaches the horizon at game frame rates (the whole world demo, forest and grass and houses and fog, is about 6 ms of GPU time per frame) (`FoliageOptions.impostor`, `ImpostorAtlas`, `ImpostorBatch`). Grass and bushes are GPU-driven too (`FoliageOptions.gpu`, `InstancedMesh.gpu`, one indirect draw per level of detail).
+- **First-person hands.** `fpsArm` and `ViewmodelArms`: a gloved arm (or a bare one) on its own 17-joint skeleton with finger poses, hands that are always in view, small idle movements while you stand still, a trigger finger and a support hand on the rifle, and a swing when you run.
+- **A stunt drone.** The world demo is first person only: press `F` and a first-person drone takes off from where you stand. The mouse pitches it without limit and rolls it (loops, flips, barrel rolls: a banked drone turns), `WASD` fly along the view, left and right mouse climb and dive, `Q` / `E` shift three gears, hard hits crash it (it tumbles, the picture breaks into static and you are back on your feet), and it has a headlamp, motor whine and wind (`Camera.override.up`, `Sfx.setDrone`, `Sfx.setStatic`).
+- **Abandoned buildings to fly through, and a house worth walking into.** Derelict concrete frames stand alone in the world with fallen floors, snapped columns, rebar, graffiti and a brick chimney, each with a guaranteed clear line for the stunt drone. Houses got roof tiles, floorboards, limewash walls, shutters, curtains, ceiling beams and a stone stoop; barns are board and batten; props and wells are rebuilt with real surfaces.
+- **A real loader.** The world demo no longer freezes the tab while it starts: stages with a progress bar, heavy models built on workers.
+- **Sound you can look at.** `idev sound` renders any sound offline and shows it as numbers and a picture (loudness, attack, decay, brightness, a spectrogram), checks it against what that kind of sound should look like, and compares it with a recording; every sound in the engine was rebuilt with it (layered gunshots and blasts, reverbs made in code, a firing-rate engine, stereo wind, rain), and `Sfx.speak` gives characters a muffled, formant-synthesised voice that follows their lips (`Sfx.render`, `soundMetrics`, `soundLint`, `compareSounds`). `idev sound --from recording.wav` goes the other way: it fits a recording to a recipe of noise and tone layers and writes it as TypeScript (`audio.recipe(coin)`), so even a real sound ships with no audio file.
+- **Abandoned buildings to fly through.** Derelict concrete frames stand alone in the world (fallen floors, snapped columns, rebar, graffiti, a brick chimney), each with a clear line through the first floor for the stunt drone. Houses, barns, props and wells got real surfaces and details too (roof tiles, floorboards, shutters, curtains, board-and-batten).
+- **People with faces.** `sculptPerson` makes a whole person from a blended distance field (a jaw, eyes that blink and look, a beard), `PersonFace` and `PersonAnimator` give them gaze, speech, breathing and gestures; the world's villagers are built in a worker so a house coming into range never hitches the frame.
+- **A better picture.** Volumetric fog with sun shafts, cheap subsurface scattering on skin, specular anti-aliasing, temporal anti-aliasing in the world demo, a headlamp.
+- **Faster to move through.** `idev eval --profile` records a CPU profile with callers; the renderer no longer re-uploads unchanged uniforms, instance capacity or skeletons; the median frame while flying fast went from 23 to 13.5 ms.
+- **Modelling tools.** `landmarks` (compare a face to a reference picture feature by feature), `trace`, `PolyMesh`, close-up `hand*` views in the inspector.
 
 See the [CHANGELOG](CHANGELOG.md) for details.
 
@@ -240,7 +236,7 @@ That URL always serves the latest release; for a page you want to keep working, 
 
 ```html
 <script type="module">
-  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.7/dist-lib/idev-engine.min.js';
+  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.8/dist-lib/idev-engine.min.js';
   const engine = await Engine.create(document.getElementById('c'));
   // ...
 </script>

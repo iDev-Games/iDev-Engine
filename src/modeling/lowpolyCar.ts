@@ -122,6 +122,15 @@ function stationList(): number[] {
   return zs.sort((x, y) => y - x);
 }
 
+/** The coarse cage of the body (rings front to back, 24 points each) and which point columns / rings are creases: what `lowPolyHatchback` smooths, for building the same body with other tools (`PolyMesh`). */
+export function hatchbackCage(o: Partial<CarParams> = {}): { rings: Vec3[][]; sharpAcross: number[]; sharpAlong: number[] } {
+  const p: CarParams = { ...CAR_DEFAULTS, ...o }, zs = stationList();
+  const nearest = (z: number) => zs.reduce((b, v, i) => (Math.abs(v - z) < Math.abs(zs[b] - z) ? i : b), 0);
+  const sharpAlong = [0, zs.length - 1];
+  for (const cz of AXLES) for (const edge of [cz + ARCH_R, cz - ARCH_R]) { const i = nearest(edge); sharpAlong.push(i, i + (edge > cz ? 1 : -1)); }
+  return { rings: zs.map((z) => bodyRing(z, p)), sharpAcross: [1, 2, 3, 5, 6, 7, 23, 22, 21, 19, 18, 17], sharpAlong };
+}
+
 export function lowPolyHatchback(o: { paint?: number } & Partial<CarParams> = {}): ModelDef {
   const PAINT = o.paint ?? 0x6f757b;
   const p: CarParams = { ...CAR_DEFAULTS, ...o };

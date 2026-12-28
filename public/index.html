@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>iDev Engine - the WebGPU game engine for worlds that break, flow and move</title>
-  <meta name="description" content="iDev Engine is a TypeScript WebGPU game engine with physics on the GPU: castles that collapse, water that floods, sand, armies of a hundred thousand, thousands of ragdolls and terrain you can reshape, plus a full 3D engine. No asset files, built to be driven by AI coding assistants. Not possible in WebGL." />
+  <meta name="description" content="iDev Engine is a TypeScript WebGPU game engine with physics on the GPU: castles that collapse, water that floods, sand, armies of a hundred thousand, thousands of ragdolls and terrain you can reshape, plus a full 3D engine, a modelling language and a sound lab that build every model, material and sound in code. No asset files, built to be driven by AI coding assistants. Not possible in WebGL." />
   <meta name="keywords" content="WebGPU, game engine, browser game, physics engine, destruction, fluid simulation, ragdoll, crowd simulation, terrain, procedural, TypeScript, AI coding assistant, three.js alternative" />
   <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt: a map of this project for language models" />
   <meta property="og:title" content="iDev Engine - WebGPU game engine, GPU physics, built for AI" />
@@ -33,7 +33,7 @@
     "url": "https://idev-games.github.io/iDev-Engine/",
     "codeRepository": "https://github.com/iDev-Games/iDev-Engine",
     "downloadUrl": "https://www.npmjs.com/package/idev-engine",
-    "description": "A WebGPU game engine with GPU physics (destructible solids, water, grains, crowds of a hundred thousand soldiers, GPU ragdolls, reshapeable terrain), a full 3D renderer, rigid bodies and a character controller, no asset files, documented for AI coding assistants.",
+    "description": "A WebGPU game engine with GPU physics (destructible solids, water, grains, crowds of a hundred thousand soldiers, GPU ragdolls, reshapeable terrain), a full 3D renderer, rigid bodies and a character controller, an endless generated world with a stunt drone, a code-only modelling toolkit (lofts, subdivision, boolean cuts, distance-field sculpting) and procedural sound, no asset files, documented for AI coding assistants.",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
   </script>
@@ -54,7 +54,7 @@
 <header class="hero">
   <div class="wrap">
     <h1>The WebGPU game engine for worlds that <em>break, flow and move</em>.</h1>
-    <p class="lead">Physics that runs on the GPU. Castles collapse, water floods, sand piles up, a hundred thousand soldiers march and thousands of ragdolls tumble, while you reshape the terrain under them. A full 3D engine around it, no asset files, built to be written, run and checked by AI.</p>
+    <p class="lead">Physics that runs on the GPU. Castles collapse, water floods, sand piles up, a hundred thousand soldiers march and thousands of ragdolls tumble, while you reshape the terrain under them. A full 3D engine around it, an endless world to fly a drone through, a modelling language and a sound lab that make every model, texture and sound in code. No asset files, built to be written, run and checked by AI.</p>
     <div class="cta">
       <a class="btn primary" href="app.html">Blow up a castle</a>
       <a class="btn" href="examples.html">All examples</a>
@@ -66,6 +66,22 @@
     </div>
   </div>
 </header>
+
+<section>
+  <div class="wrap two" style="align-items:center">
+    <a href="examples/world.html" style="display:block"><img src="img/engine-readme.webp" alt="A first-person stunt drone flying the endless generated world: along a dirt path, past a red barn, up through the pine canopy and out over the forest" width="640" style="width:100%;height:auto;border-radius:12px;border:1px solid var(--line)" /></a>
+    <div>
+      <h2>Fly it. All of it is code.</h2>
+      <p class="sub" style="margin-bottom:14px">That clip is the <a href="examples/world.html">world demo</a>, recorded live from the engine: a first-person stunt drone over an endless world generated from a seed. The forest, the grass, the barn, the sky and the sound are generated at run time. There is not one model, texture or audio file in it.</p>
+      <ul class="tick">
+        <li><b>An endless world.</b> Hills, rivers, roads, villages and abandoned ruins from a seed, streaming as you move.</li>
+        <li><b>Something to do.</b> Walk, talk to villagers, shoot, drive a soft-body 4x4 through mud, or press <code>F</code> and fly the drone through a derelict factory.</li>
+        <li><b>Looks like a game.</b> Real trees up close and impostors to the horizon, volumetric fog, shadows, temporal anti-aliasing and procedural sound with echo.</li>
+      </ul>
+      <div class="cta" style="margin-top:16px"><a class="btn primary" href="examples/world.html">Fly the world</a><a class="btn" href="examples/houses.html?view=ruin&amp;seed=4">See a ruin</a></div>
+    </div>
+  </div>
+</section>
 
 <section id="why">
   <div class="wrap">
@@ -177,44 +193,18 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
 
 <section>
   <div class="wrap">
-    <h2>New in 0.7.2</h2>
-    <p class="sub">Ground with texture, weathered buildings, your own sounds, locks and keys, and ragdolls that hold together.</p>
-    <img src="img/world072.jpg" alt="The gable of a red barn with tonal variation and rain streaks, on splatted ground with a dirt path" loading="lazy" style="width:100%;height:auto;border-radius:10px;margin:0 0 18px" />
+    <h2>New in 0.8</h2>
+    <p class="sub">A forest to the horizon, first-person hands, and a stunt drone to fly the endless world with.</p>
     <ul class="tick">
-      <li><b>Terrain splatting.</b> Grass, dirt, rock and sand layers generated in code, blended per pixel with their own normal maps; roads and mud are dirt, steep ground is rock, and a large-scale layer keeps the distance from going flat. <code>engine.addTerrain({ splat: true })</code>.</li>
-      <li><b>Weathered buildings.</b> <code>Material.weather</code> gives every house its own tone, stains, rain streaks, a dirty foot and moss on the roof; fences and walls too.</li>
-      <li><b>Bring your own sounds.</b> Load a recording named like a built-in (<code>gunshot</code>, <code>footstep:wood</code>, <code>explosion</code>) and it replaces the synthesised one everywhere, with no change to game code: the fast way and the best way are the same game.</li>
-      <li><b>Locks, keys and loot.</b> Keys, lockpicking that takes time and can snap the pick, forcing a door with a noise AI can hear, and saves. In the <a href="examples/world.html">world demo</a> the sheds are locked and their keys lie nearby.</li>
-      <li><b>Ragdolls with joint limits.</b> A shot person no longer folds double or twists into a heap.</li>
-    </ul>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <h2>New in 0.7.1</h2>
-    <p class="sub">A first-person combat kit, characters you can pose and dress, and a modeller that works from a reference picture.</p>
-    <img src="img/combat.jpg" alt="A first-person view in the generated world with a bolt-action rifle held low at the waist" loading="lazy" style="width:100%;height:auto;border-radius:10px;margin:0 0 18px" />
-    <ul class="tick">
-      <li><b>Shoot things.</b> <code>WorldQuery</code> is one ray against terrain, walls, trees and people; <code>Viewmodel</code> holds a weapon with bob, sway, recoil, aiming and leaning in its own pass so it never clips a wall; <code>Decals</code> leave bullet holes and blood; a villager you hit falls as a <code>RigRagdoll</code>. Press <b>G</b> in the <a href="examples/world.html">world demo</a>.</li>
-      <li><b>Characters you can pose and dress.</b> Crossfades and masked layers (<code>RigAnimator</code>), arm and leg IK (<code>solveTwoBone</code>), clothes recoloured at runtime, and sockets for hands, backs, guns and vehicles.</li>
-      <li><b>A modeller that learns from a picture.</b> Tapered limbs, loose double-sided cloth with a seeded torn hem, bevels, a part-labelled contact sheet, and the Marksman rifle traced from a reference sheet with the method written down so an assistant can repeat it.</li>
-      <li><b>More lights, and games you can play from outside.</b> Up to 32 point and spot lights; the screenshot tool can press keys and move the mouse; runs can be made repeatable; the docs are checked against the code.</li>
-    </ul>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <h2>New in 0.7</h2>
-    <p class="sub">An endless world you can walk around in, people made from a seed, and the sound of the place.</p>
-    <ul class="tick">
-      <li><b>An endless world.</b> Land, roads, rivers, lakes, villages and props from a seed, streamed as you move; a day and night cycle with weather; houses with floors, stairs and furniture; fences and lamps that break when a car hits them.</li>
-      <li><b>People from code.</b> <code>lowPolyPerson({ seed })</code> makes a whole person with a generated face; villagers have names, jobs and routines and answer questions; deer, rabbits, birds and ducks go about their day.</li>
-      <li><b>Character tools.</b> Clothing that follows the body, hands, feet, faces, and skin weights that weld arms, legs, hips, shoulders, waist and neck into one skin that bends without seams.</li>
-      <li><b>A soft-body Land Rover.</b> A lattice of nodes and beams skinned on the GPU: crashes fold the metal, dents spread, ring and stay. Five gears, exhaust smoke that follows the revs, mud that spins the wheels and digs ruts.</li>
-      <li><b>Sound.</b> Wind, rain, birdsong from dawn to dusk, crickets at night, footsteps by surface and the car's engine, all synthesised.</li>
-      <li><b>Faster and easier to check.</b> Foliage fills in nearest first (a second or two instead of ten); timelapse, tour and budget tools; the site's pictures come from the live demos.</li>
+      <li><b>A modelling language in code.</b> One toolkit builds everything you see, and it is all yours to use: <code>LowPoly</code> lofts and surface patches, tapered limbs, cloth with folds, bevelled boxes and openings; <code>PolyMesh</code> with Catmull-Clark subdivision, creases, inset and bevel; solid boolean cuts; a signed-distance sculptor that blends capsules, ellipsoids and displacement into skinned people and hands; ambient occlusion baked into the model; <code>trace</code> to start a model from a reference sheet; and an inspector that checks proportions, silhouettes and defects against a photo. Houses, barns, ruins, wells, cars, rifles and faces are all made this way.</li>
+      <li><b>A forest to the horizon.</b> Real trees up close, octahedral impostors beyond 110 m (a picture baked from the full tree from 144 directions, swaying in the wind), culled and counted by compute shaders: a forest to the horizon at game frame rates (the whole world demo is about 6 ms of GPU time per frame). Grass and bushes are GPU-driven too.</li>
+      <li><b>First-person hands.</b> A gloved arm on its own skeleton with finger poses, hands always in view, small idle movements while you stand still, a trigger finger and a support hand on the rifle.</li>
+      <li><b>A stunt drone.</b> Press <code>F</code> in the <a href="examples/world.html">world demo</a>: the mouse pitches and rolls it without limit (loops, flips, barrel rolls), <code>WASD</code> fly along the view, three gears with boosts, hard hits tumble it into static and put you back on your feet, a headlamp at night.</li>
+      <li><b>Sound you can look at.</b> An assistant cannot hear, so <code>idev sound</code> renders a sound offline and shows it as numbers and a spectrogram, checks it against what that kind of sound should look like, and compares it with a recording. Every sound in the engine was rebuilt with it, characters get a muffled voice that follows their lips, and <code>idev sound --from</code> turns a recording into code: a recipe of noise and tone layers that plays with no audio file.</li>
+      <li><b>A real loader.</b> The world demo no longer freezes the tab while it starts: named stages with a progress bar, and the slow models are built on workers.</li>
+      <li><b>Abandoned buildings to fly through.</b> Derelict concrete frames stand alone in the world (fallen floors, snapped columns, rebar, graffiti, a brick chimney), each with a clear line through the first floor for the stunt drone. Houses, barns, props and wells got real surfaces and details too.</li>
+      <li><b>People with faces.</b> Sculpted bodies with a jaw, blinking eyes, a gaze, speech, breathing and gestures; villagers are built in a worker so nothing hitches.</li>
+      <li><b>A better picture, and faster.</b> Volumetric fog and sun shafts, skin that glows at the edge of the light, anti-aliased speculars; a CPU profiler in the tools and far fewer uploads per frame.</li>
     </ul>
   </div>
 </section>
@@ -241,13 +231,28 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
       </a>
       <a class="card" href="app.html?demo=inspect&unit=legionary" style="color:inherit;text-decoration:none">
         <img src="img/inspector.png" alt="A contact sheet of a procedurally generated person" loading="lazy" />
-        <div class="body"><span class="tag">Procedural modelling</span><h3>Models from code</h3>
-          <p>Boxes, lathes, arcs and capsules compose into skinned characters. A built-in inspector renders contact sheets, checks proportions against real ones and compares silhouettes with a reference.</p></div>
+        <div class="body"><span class="tag">Procedural modelling</span><h3>A modelling language in code</h3>
+          <p>Lofts, patches, limbs and cloth, subdivision with creases, boolean cuts and a distance-field sculptor compose into skinned characters, cars, rifles and buildings. A built-in inspector renders contact sheets, checks proportions against real ones and compares silhouettes with a reference photo.</p></div>
       </a>
       <a class="card" href="examples/world.html" style="color:inherit;text-decoration:none">
         <img src="img/world.jpg" alt="A village in the endless generated world, with villagers, a fenced house and forest" loading="lazy" />
-        <div class="body"><span class="tag">One world</span><h3>An endless world and a soft-body car</h3>
-          <p>Every tree is grown from a seed and every blade of grass is a mesh, swaying under procedural clouds. Rivers, villages with villagers, wildlife, weather and ambient sound, and a soft-body Land Rover you can drive through mud that digs real ruts. All generated in code.</p></div>
+        <div class="body"><span class="tag">One world</span><h3>An endless world, a drone and a soft-body car</h3>
+          <p>Every tree is grown from a seed and every blade of grass is a mesh, swaying under procedural clouds. Rivers, villages with villagers who talk back, wildlife, weather, abandoned ruins and procedural sound with echo; a soft-body 4x4 that digs real ruts, a rifle, and a first-person stunt drone. All generated in code.</p></div>
+      </a>
+      <a class="card" href="examples/houses.html?view=ruin&amp;seed=4" style="color:inherit;text-decoration:none">
+        <img src="img/ruin.jpg" alt="An abandoned concrete frame with fallen floors and a brick chimney" loading="lazy" />
+        <div class="body"><span class="tag">New in 0.8</span><h3>Abandoned buildings</h3>
+          <p>Derelict concrete frames with fallen floors, snapped columns, rebar, graffiti and a brick chimney, standing alone in the world. Each has a guaranteed clear line through the first floor: built for FPV drone videos.</p></div>
+      </a>
+      <a class="card" href="examples/houses.html" style="color:inherit;text-decoration:none">
+        <img src="img/house.jpg" alt="A house with a tiled roof, shutters, a chimney and a fenced yard" loading="lazy" />
+        <div class="body"><span class="tag">Procedural buildings</span><h3>Houses, barns and sheds from a seed</h3>
+          <p>One number plans the rooms, doors, windows, stairs and furniture, then builds them with roof tiles, floorboards, limewash walls, shutters, curtains and beams. Walk in, open the doors, pick the locks.</p></div>
+      </a>
+      <a class="card" href="examples/materials.html" style="color:inherit;text-decoration:none">
+        <img src="img/materials.jpg" alt="Twenty procedural surfaces on spheres, blocks and rings" loading="lazy" />
+        <div class="body"><span class="tag">Materials from code</span><h3>Twenty surfaces, no image files</h3>
+          <p>Tiles, planks, concrete, plaster, leather, steel, rust, bark, skin and more: albedo, normal, roughness and ambient occlusion generated from noise and mapped without UVs.</p></div>
       </a>
       <a class="card" href="examples/dam.html" style="color:inherit;text-decoration:none">
         <img src="img/dam.png" alt="A flood pouring through a breach in an arch dam" loading="lazy" />
@@ -301,13 +306,46 @@ dummy.shove(1, [0.4, 0.1, 1], 150);</code></pre>
 </section>
 
 <section>
+  <div class="wrap two">
+    <div>
+      <h2>Ten lines to a house</h2>
+      <p class="sub" style="margin-bottom:18px">A seed plans the rooms, doors, windows, stairs and furniture; the builder makes one mesh per surface; the materials are generated in code. Change the number for another house, or the kind for a barn.</p>
+<pre><code>import { Engine, Mesh, Geometry, planBuilding,
+  buildBuilding, buildingMaterials } from 'idev-engine';
+
+const engine = await Engine.create(canvas);
+const plan = planBuilding(3, 'house');
+const model = buildBuilding(plan);
+const mats = buildingMaterials(engine.device);
+
+for (const k of ['wall', 'inner', 'floor', 'roof', 'trim', 'furniture'] as const)
+  engine.scene.add(new Mesh(new Geometry(model.batches[k]), mats[k]));
+engine.start();</code></pre>
+      <p class="note"><a href="examples/houses.html">Run it</a> with <code>?seed=</code>, <code>?kind=barn</code>, <code>?view=in</code>; source: <a href="docs.html#examples">examples/houses.ts</a>.</p>
+    </div>
+    <div>
+      <h2>And the same toolkit makes the rest</h2>
+      <p class="sub" style="margin-bottom:14px">The houses, the abandoned frames, the wells, the 4x4, the rifle and the villagers' faces use one set of modelling tools, and each one is checked by running it and looking.</p>
+      <ul class="tick">
+        <li><b>Shapes:</b> lofts through cross sections, free-form patches, tapered limbs, cloth with folds, bevelled boxes, openings cut into surfaces.</li>
+        <li><b>Hard surface:</b> Catmull-Clark subdivision with creases, inset, bevel, prisms, solid boolean cuts, ambient occlusion baked into the vertices.</li>
+        <li><b>Organic:</b> a signed-distance sculptor that blends capsules and ellipsoids, displaces and skins them: people with faces, first-person hands.</li>
+        <li><b>From a picture:</b> <code>trace</code> turns a reference sheet into a starting model; <code>fit</code> tunes a parametric model to silhouettes.</li>
+        <li><b>Checks:</b> contact sheets, proportions against real ones, silhouette overlap with a photo, lints for inside-out and z-fighting parts, a live preview session.</li>
+        <li><b>Sound too:</b> the same loop for audio: <code>idev sound</code> measures it, <code>--from</code> turns a recording into code.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
   <div class="wrap">
     <h2>Measured</h2>
-    <p class="sub">Headless benchmark numbers from the development machine's GPU (milliseconds of frame time, so lower is better). They are snapshots, not guarantees, and vary by about 10% between runs.</p>
+    <p class="sub">Headless benchmark numbers from the development machine's GPU (milliseconds of frame time, so lower is better). They are snapshots, not guarantees, and vary by about 10% between runs. The world row was measured on 28 December 2026; the others when each system was built (19 to 21 December 2026), and the crowd has had level-of-detail work since.</p>
     <table>
       <tr><th>Scene</th><th>Result</th></tr>
       <tr><td>Castle + armies</td><td>100,000 soldiers and a 100,000-voxel castle: about 14 ms per frame. 3,000 attackers and 320 defenders: about 6.4 ms.</td></tr>
-      <tr><td>Forest</td><td>100,000 trees: about 4 ms per frame (about 244 fps headless). 12 felled trees as physics bodies stay stable at about 300 fps.</td></tr>
+      <tr><td>The world demo</td><td>Forest to the horizon, grass, houses, villagers, volumetric fog and temporal anti-aliasing together: about 6.4 ms of GPU time per frame, 54 fps in the headless test browser (measured 28 December 2026; the headless run is limited by the CPU, a real browser is not).</td></tr>
       <tr><td>Soldiers alone</td><td>20,000: 3.0 ms, 50,000: 6.4 ms, 100,000: 12.7 ms, 200,000: 23.7 ms (roughly linear).</td></tr>
       <tr><td>Destruction</td><td>A castle of about 200,000 particles and 1.65 million bonds stands still, then collapses after one explosive at about 3 ms per frame of physics.</td></tr>
       <tr><td>Water / grains</td><td>1,048,576 water particles and up to 5,000,000 grains are supported (see the AI guide for per-kernel timings).</td></tr>
@@ -319,7 +357,7 @@ dummy.shove(1, [0.4, 0.1, 1], 150);</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.7.2 preview</h2>
+      <h2>Status: v0.8.0 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
         <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), color grading and motion blur, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), your own ground photos as splat layers and a snow layer (terrain splatting uses four generated layers), replacing models and textures by name (sounds can be replaced), and 2D or sprites.</li>

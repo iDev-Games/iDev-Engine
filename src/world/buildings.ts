@@ -47,6 +47,7 @@ const hash = (a: number, b: number) => { const v = Math.sin(a * 127.1 + b * 311.
 const rng = (seed: number) => { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const STOREY = 6;
+const SHUTTERS: [number, number, number][] = [[62, 92, 70], [120, 62, 52], [58, 76, 108], [86, 96, 70]], CURTAINS: [number, number, number][] = [[186, 150, 110], [170, 92, 84], [120, 140, 150], [200, 190, 160]];
 
 export function planBuilding(seed: number, kind?: BuildingKind): BuildingPlan {
   const r = rng(seed + 11);
@@ -139,6 +140,14 @@ export class Batch {
     this.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0]);
     this.quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]);
   }
+  /** A box whose face looking along `nrm` goes into `other` (with its colour) and the other five into this batch: the inside of an outside wall is a different surface. */
+  boxSplit(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, other: Batch, nrm: [number, number, number]) {
+    const faces: [number[], number[], number[], number[], number[]][] = [
+      [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]], [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1]],
+      [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0]], [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0]],
+      [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0]], [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]]];
+    for (const f of faces) (f[4][0] === nrm[0] && f[4][1] === nrm[1] && f[4][2] === nrm[2] ? other : this).quad(f[0], f[1], f[2], f[3], f[4]);
+  }
   /** A bar from `a` to `b` (they may differ in height), `wt` thick across and `ht` high, centred on the line: a fence rail, a sloped handrail. */
   beam(a: number[], b: number[], wt: number, ht: number) {
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], l = Math.hypot(dx, dy, dz) || 1, fx = dx / l, fy = dy / l, fz = dz / l;
@@ -165,6 +174,24 @@ export class Batch {
     this.quad([x0, yb, z1], [x1, yb, z1], [i1, y1, k1], [i0, y1, k1], [0, r, r]); this.quad([x1, yb, z0], [x0, yb, z0], [i0, y1, k0], [i1, y1, k0], [0, r, -r]);
     this.quad([x1, yb, z1], [x1, yb, z0], [i1, y1, k0], [i1, y1, k1], [r, r, 0]); this.quad([x0, yb, z0], [x0, yb, z1], [i0, y1, k1], [i0, y1, k0], [-r, r, 0]);
     this.quad([i0, y1, k1], [i1, y1, k1], [i1, y1, k0], [i0, y1, k0], [0, 1, 0]); this.quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]);
+  }
+  /** A SOFT box (a cushion, a mattress, a pillow): the vertical corners are cut (an octagonal footprint) and the top edge is bevelled by `b`, so it catches the light on every edge instead of looking like a crate. */
+  soft(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, b: number) {
+    const c = Math.min(b * 2.2, (x1 - x0) / 3, (z1 - z0) / 3), yb = Math.max(y0 + 0.001, y1 - b), ring = (i: number, y: number) => {
+      const a0 = x0 + i, a1 = x1 - i, b0 = z0 + i, b1 = z1 - i, k = Math.max(0, c - i * 0.4);
+      return [[a0 + k, y, b1], [a1 - k, y, b1], [a1, y, b1 - k], [a1, y, b0 + k], [a1 - k, y, b0], [a0 + k, y, b0], [a0, y, b0 + k], [a0, y, b1 - k]];
+    };
+    const rings = [ring(0, y0), ring(0, yb), ring(b, y1)], cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    for (let r = 0; r < 2; r++) for (let k = 0; k < 8; k++) {
+      const A = rings[r][k], B = rings[r][(k + 1) % 8], C = rings[r + 1][(k + 1) % 8], D = rings[r + 1][k];
+      const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2], vx = D[0] - A[0], vy = D[1] - A[1], vz = D[2] - A[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+      if (nx * (A[0] - cx) + nz * (A[2] - cz) < 0 && Math.abs(ny) < 0.99) { nx = -nx; ny = -ny; nz = -nz; }
+      this.quad(A, B, C, D, [nx, ny, nz]);
+    }
+    const t = rings[2], tc = t.map((v) => v);
+    for (let k = 1; k < 7; k++) this.tri(tc[0], tc[k], tc[k + 1], [0, 1, 0]);
+    this.quad([x0 + c, y0, z0], [x1 - c, y0, z0], [x1 - c, y0, z1], [x0 + c, y0, z1], [0, -1, 0]);
   }
   /** Copy another batch in, turned by `rot` about +Y (local +z goes to (sin rot, cos rot)) and moved by (tx, ty, tz). */
   append(src: Batch, tx: number, ty: number, tz: number, rot = 0) {
@@ -204,7 +231,7 @@ export interface BuildingModel {
   items: ItemModel[];
   /** Every piece of furniture and every loose item as a local box (for tests and tools): nothing here blocks a door, a doorway, the stair or a window. */
   furniture: Box[];
-  batches: Record<'wall' | 'floor' | 'roof' | 'trim' | 'glass' | 'furniture' | 'cloth' | 'metal' | 'books', GeometryData>;
+  batches: Record<'wall' | 'boards' | 'inner' | 'floor' | 'roof' | 'trim' | 'glass' | 'furniture' | 'cloth' | 'metal' | 'books', GeometryData>;
   /** Solid pieces in the local frame (walls with the doorways and windows cut out, floors, railings, the yard fence): what a walker bumps into. */
   solids: Box[];
   /** The ones a car can hit: the outside walls, the fence and the props (not the inside). */
@@ -216,10 +243,11 @@ export interface BuildingModel {
 
 export function buildBuilding(plan: BuildingPlan, ground?: (lx: number, lz: number) => number): BuildingModel {
   const { w, d, h, t, rise, floors, storey } = plan, r = rng(plan.seed + 91);
-  const wall = new Batch().color(plan.wallColor), floor = new Batch().color([150, 112, 78]), roof = new Batch().color(plan.roofColor), trim = new Batch().color(plan.trimColor);
+  const wall = new Batch().color(plan.wallColor), floor = new Batch().color([196, 150, 106]), roof = new Batch().color(plan.roofColor), trim = new Batch().color(plan.trimColor);
+  const boards = new Batch().color(plan.wallColor), inner = new Batch().color(plan.wallColor.map((c, k) => Math.round(lerp(c, [247, 226, 190][k], 0.88))) as [number, number, number]);          // the inside of the walls: limewash in a pale tone of the house's colour
   const glass = new Batch().color([255, 255, 255]), furn = new Batch().color([130, 92, 60]), cloth = new Batch().color([160, 80, 70]);
   const solids: Box[] = [], shell: Box[] = [];
-  const addSolid = (b: Box, batch: Batch = wall, outside = false) => { batch.box(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1); solids.push(b); if (outside) shell.push(b); };
+  const addSolid = (b: Box, batch: Batch = wall, outside = false, innerN?: [number, number, number]) => { if (innerN) batch.boxSplit(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, inner, innerN); else batch.box(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1); solids.push(b); if (outside) shell.push(b); };
   const top = h + 0.4;                                              // the front and back walls reach under the roof
   const fy = (k: number) => k * storey;                              // the floor level of storey k
   const ix0 = -w / 2 + t, ix1 = w / 2 - t, iz0 = -d / 2 + t, iz1 = d / 2 - t;
@@ -236,14 +264,23 @@ export function buildBuilding(plan: BuildingPlan, ground?: (lx: number, lz: numb
     const front = id < 2, len = front ? w : d - 2 * t, hh = front ? top : h;
     for (const [s0, s1, y0, y1] of wallPieces(len, hh, openingsOf(id))) {
       const a0 = s0 - len / 2, a1 = s1 - len / 2;
-      if (id === 0) addSolid({ x0: a0, y0, z0: d / 2 - t, x1: a1, y1, z1: d / 2 }, wall, true);
-      else if (id === 1) addSolid({ x0: a0, y0, z0: -d / 2, x1: a1, y1, z1: -d / 2 + t }, wall, true);
-      else if (id === 2) addSolid({ x0: -w / 2, y0, z0: a0, x1: -w / 2 + t, y1, z1: a1 }, wall, true);
-      else addSolid({ x0: w / 2 - t, y0, z0: a0, x1: w / 2, y1, z1: a1 }, wall, true);
+      if (plan.kind === 'barn') for (let x = a0 + 0.15; x < a1 - 0.3; x += 2.2) {                  // board and batten: a narrow strip over every seam, 2.2 cells apart
+        if (id === 0) trim.box(x, y0, d / 2, x + 0.26, y1, d / 2 + 0.08); else if (id === 1) trim.box(x, y0, -d / 2 - 0.08, x + 0.26, y1, -d / 2);
+        else if (id === 2) trim.box(-w / 2 - 0.08, y0, x, -w / 2, y1, x + 0.26); else trim.box(w / 2, y0, x, w / 2 + 0.08, y1, x + 0.26);
+      }
+      if (y0 < 0.01) {                                                // a skirting board along the foot of the inside of every wall piece that reaches the floor
+        const sk = 0.07, sh = 0.5;
+        if (id === 0) trim.box(a0, 0, d / 2 - t - sk, a1, sh, d / 2 - t); else if (id === 1) trim.box(a0, 0, -d / 2 + t, a1, sh, -d / 2 + t + sk);
+        else if (id === 2) trim.box(-w / 2 + t, 0, a0, -w / 2 + t + sk, sh, a1); else trim.box(w / 2 - t - sk, 0, a0, w / 2 - t, sh, a1);
+      }
+      if (id === 0) addSolid({ x0: a0, y0, z0: d / 2 - t, x1: a1, y1, z1: d / 2 }, plan.kind === 'barn' ? boards : wall, true, [0, 0, -1]);
+      else if (id === 1) addSolid({ x0: a0, y0, z0: -d / 2, x1: a1, y1, z1: -d / 2 + t }, plan.kind === 'barn' ? boards : wall, true, [0, 0, 1]);
+      else if (id === 2) addSolid({ x0: -w / 2, y0, z0: a0, x1: -w / 2 + t, y1, z1: a1 }, plan.kind === 'barn' ? boards : wall, true, [1, 0, 0]);
+      else addSolid({ x0: w / 2 - t, y0, z0: a0, x1: w / 2, y1, z1: a1 }, plan.kind === 'barn' ? boards : wall, true, [-1, 0, 0]);
     }
   }
   // gable ends: triangles above the side walls
-  if (rise > 0) for (const sx of [-1, 1]) { const x = sx * w / 2; wall.tri([x, h, -d / 2], [x, h, d / 2], [x, h + rise, 0], [sx, 0, 0]); wall.tri([x - sx * t, h, d / 2], [x - sx * t, h, -d / 2], [x - sx * t, h + rise, 0], [-sx, 0, 0]); }
+  if (rise > 0) for (const sx of [-1, 1]) { const x = sx * w / 2; wall.tri([x, h, -d / 2], [x, h, d / 2], [x, h + rise, 0], [sx, 0, 0]); inner.tri([x - sx * t, h, d / 2], [x - sx * t, h, -d / 2], [x - sx * t, h + rise, 0], [-sx, 0, 0]); }
 
   // ---- floors, the foundation, the ceiling and the roof
   floor.box(ix0, -0.4, iz0, ix1, 0, iz1);
@@ -260,9 +297,13 @@ export function buildBuilding(plan: BuildingPlan, ground?: (lx: number, lz: numb
       const rl = { x0: st.x1, y0: y, z0: hz0, x1: st.x1 + 0.25, y1: y + 2.4, z1: hz1 };
       trim.box(rl.x0, rl.y0, rl.z0, rl.x1, rl.y1, rl.z1); solids.push(rl);
     } else slabs.push({ x0: ix0, y0: y - 0.4, z0: iz0, x1: ix1, y1: y, z1: iz1 });
-    for (const s of slabs) { floor.box(s.x0, s.y0, s.z0, s.x1, s.y1, s.z1); solids.push(s); }
+    for (const s of slabs) { floor.boxSplit(s.x0, s.y0, s.z0, s.x1, s.y1, s.z1, inner, [0, -1, 0]); solids.push(s); }          // the underside is the ceiling of the room below: limewash, not floorboards
   }
-  wall.box(ix0, h - 0.3, iz0, ix1, h, iz1);                          // the ceiling
+  inner.box(ix0, h - 0.3, iz0, ix1, h, iz1);                         // the ceiling
+  for (let k = 0; k < floors; k++) {                                 // ceiling beams: dark timbers across the width, every 8 cells, on the top floor and under each upper floor
+    const by = k === floors - 1 ? h - 0.3 : fy(k + 1) - 0.4, n = Math.max(2, Math.round((ix1 - ix0) / 8));
+    for (let i = 0; i < n; i++) { const x = ix0 + (i + 0.5) * (ix1 - ix0) / n; furn.box(x - 0.3, by - 0.45, iz0, x + 0.3, by, iz1); }
+  }
   const ov = 1.1;
   if (rise > 0) {
     const e = d / 2 + ov, x0 = -w / 2 - ov, x1 = w / 2 + ov, thick = 0.5, yE = h - 0.6, yR = h + rise;
@@ -274,6 +315,8 @@ export function buildBuilding(plan: BuildingPlan, ground?: (lx: number, lz: numb
       roof.quad(bt0, rb0, rb1, bt1, [0, -nrm[1], -nrm[2]]);
       roof.quad(bt0, bt1, top1, top0, [0, 0, s]);                    // the eave edge
     }
+    roof.box(x0 - 0.1, yR + thick - 0.15, -0.5, x1 + 0.1, yR + thick + 0.35, 0.5);                  // the ridge cap
+    for (const s of [1, -1]) trim.box(x0, yE - 0.1, s > 0 ? e - 0.02 : -e - 0.28, x1, yE + thick + 0.1, s > 0 ? e + 0.28 : -e + 0.02);       // the fascia board along each eave
     roof.quad([x0, yR, 0], [x0, yR + 0.5, 0], [x0, yE + 0.5, e], [x0, yE, e], [-1, 0, 0]);
     roof.quad([x0, yR, 0], [x0, yE, -e], [x0, yE + 0.5, -e], [x0, yR + 0.5, 0], [-1, 0, 0]);
     roof.quad([x1, yR, 0], [x1, yE, e], [x1, yE + 0.5, e], [x1, yR + 0.5, 0], [1, 0, 0]);
@@ -282,6 +325,11 @@ export function buildBuilding(plan: BuildingPlan, ground?: (lx: number, lz: numb
     roof.box(-w / 2 - 0.6, h, -d / 2 - 0.6, w / 2 + 0.6, h + 0.6, d / 2 + 0.6);
     trim.box(-w / 2 - 0.6, h + 0.6, -d / 2 - 0.6, w / 2 + 0.6, h + 1.3, -d / 2 - 0.2); trim.box(-w / 2 - 0.6, h + 0.6, d / 2 + 0.2, w / 2 + 0.6, h + 1.3, d / 2 + 0.6);
     trim.box(-w / 2 - 0.6, h + 0.6, -d / 2 - 0.2, -w / 2 - 0.2, h + 1.3, d / 2 + 0.2); trim.box(w / 2 + 0.2, h + 0.6, -d / 2 - 0.2, w / 2 + 0.6, h + 1.3, d / 2 + 0.2);
+  }
+  if (plan.kind === 'house' && rise > 0) {                           // a stone chimney against the right gable
+    const cx0 = w / 2 + 0.1, cx1 = w / 2 + 2.3, cz0 = -1.5, cz1 = 1.5, ct = h + rise + 2.2;
+    wall.color([140, 134, 126]); wall.box(cx0, -0.4, cz0, cx1, ct, cz1); wall.box(cx0 - 0.15, ct - 0.1, cz0 - 0.15, cx1 + 0.15, ct + 0.45, cz1 + 0.15); wall.color(plan.wallColor);
+    const cb = { x0: cx0, y0: 0, z0: cz0, x1: cx1, y1: ct, z1: cz1 }; solids.push(cb); shell.push(cb);
   }
   // corner boards (and a band between floors)
   for (const [x, z] of [[-w / 2, -d / 2], [w / 2 - 0.5, -d / 2], [-w / 2, d / 2 - 0.5], [w / 2 - 0.5, d / 2 - 0.5]]) trim.box(x - 0.06, 0, z - 0.06, x + 0.56, top, z + 0.56);
@@ -293,8 +341,9 @@ export function buildBuilding(plan: BuildingPlan, ground?: (lx: number, lz: numb
     const o = [{ s0: p.door - p.doorW / 2 - p.from, s1: p.door + p.doorW / 2 - p.from, y0: 0, y1: 4.6 }];
     for (const [s0, s1, y0, y1] of wallPieces(len, hp, o)) {
       const a0 = p.from + s0, a1 = p.from + s1;
-      if (p.axis === 'x') addSolid({ x0: a0, y0: y0f + y0, z0: p.at - pt / 2, x1: a1, y1: y0f + y1, z1: p.at + pt / 2 });
-      else addSolid({ x0: p.at - pt / 2, y0: y0f + y0, z0: a0, x1: p.at + pt / 2, y1: y0f + y1, z1: a1 });
+      if (y0 < 0.01) for (const sd of [-1, 1]) { const o0 = sd < 0 ? p.at - pt / 2 - 0.07 : p.at + pt / 2, o1 = o0 + 0.07; if (p.axis === 'x') trim.box(a0, y0f, o0, a1, y0f + 0.5, o1); else trim.box(o0, y0f, a0, o1, y0f + 0.5, a1); }
+      if (p.axis === 'x') addSolid({ x0: a0, y0: y0f + y0, z0: p.at - pt / 2, x1: a1, y1: y0f + y1, z1: p.at + pt / 2 }, inner);
+      else addSolid({ x0: p.at - pt / 2, y0: y0f + y0, z0: a0, x1: p.at + pt / 2, y1: y0f + y1, z1: a1 }, inner);
     }
     const e0 = p.door - p.doorW / 2, e1 = p.door + p.doorW / 2, jl = 0.07, hy = y0f + 4.6;                       // jambs reach into the opening a little: no shared plane with the wall
     if (p.axis === 'x') { trim.box(e0 - 0.25, y0f, p.at - 0.4, e0 + jl, hy, p.at + 0.4); trim.box(e1 - jl, y0f, p.at - 0.4, e1 + 0.25, hy, p.at + 0.4); trim.box(e0 - 0.25, hy - jl, p.at - 0.4, e1 + 0.25, hy + 0.3, p.at + 0.4); }
@@ -330,6 +379,40 @@ export function buildBuilding(plan: BuildingPlan, ground?: (lx: number, lz: numb
       else glass.box(w / 2 - t * 0.55, b0, a0, w / 2 - t * 0.45, b1, a1);
     };
     pane(c0, c1, y0, y1);
+    if (plan.kind !== 'barn') {
+      // a box placed against this window's wall, `o0..o1` cells OUT from the wall's outer face (negative = inside the room)
+      const out = (a0: number, a1: number, b0: number, b1: number, batch: Batch, o0: number, o1: number) => {
+        if (ww.wall === 0) batch.box(a0, b0, d / 2 + o0, a1, b1, d / 2 + o1); else if (ww.wall === 1) batch.box(a0, b0, -d / 2 - o1, a1, b1, -d / 2 - o0);
+        else if (ww.wall === 2) batch.box(-w / 2 - o1, b0, a0, -w / 2 - o0, b1, a1); else batch.box(w / 2 + o0, b0, a0, w / 2 + o1, b1, a1);
+      };
+      const sc = SHUTTERS[Math.floor(hash(plan.seed, 5) * SHUTTERS.length)], sw = (c1 - c0) * 0.5 * 0.92;
+      furn.color(sc);                                                                // shutters: a painted board on each side, with a batten across
+      for (const sd of [-1, 1]) {
+        const a0 = sd < 0 ? c0 - f - sw : c1 + f, a1 = a0 + sw;
+        out(a0, a1, y0 - f, y1 + f, furn, 0, 0.1);
+        for (const yb of [y0 + 0.4, y1 - 0.4]) out(a0 + 0.04, a1 - 0.04, yb, yb + 0.18, furn, 0.1, 0.16);
+      }
+      furn.color([130, 92, 60]);
+      const cc = CURTAINS[Math.floor(hash(plan.seed, 9 + ww.floor) * CURTAINS.length)];       // curtains inside, gathered at the sides, on a rod
+      cloth.color(cc);
+      for (const sd of [-1, 1]) out(sd < 0 ? c0 - f * 0.6 : c1 - 0.55, sd < 0 ? c0 + 0.55 : c1 + f * 0.6, y0 - 0.5, y1 + 0.4, cloth, -t - 0.3, -t - 0.1);
+      cloth.color([160, 80, 70]);
+      out(c0 - f, c1 + f, y1 + 0.3, y1 + 0.38, furn, -t - 0.36, -t - 0.28);
+    }
+  }
+  if (plan.kind === 'barn') {                                                      // a hayloft hatch above the big door: a dark leaf in a pale frame with a cross brace
+    const hx = 1.8, hy0 = 7.55, hy1 = 9.2, zf = d / 2;
+    trim.color([236, 228, 214]); trim.box(-hx - 0.3, hy0 - 0.3, zf, hx + 0.3, hy1 + 0.3, zf + 0.12);
+    furn.color([58, 40, 30]); furn.box(-hx, hy0, zf + 0.1, hx, hy1, zf + 0.2); furn.color([130, 92, 60]);
+    trim.box(-hx, hy0, zf + 0.2, hx, hy0 + 0.18, zf + 0.26); trim.box(-hx, hy1 - 0.18, zf + 0.2, hx, hy1, zf + 0.26); trim.box(-0.09, hy0, zf + 0.2, 0.09, hy1, zf + 0.26);
+    trim.color(plan.trimColor);
+  }
+  for (const dd of plan.doors) {                                                    // a stone stoop in front of each door (two steps; it is only for looking at, nothing blocks on it)
+    if (plan.kind === 'barn' || dd.wall > 1) continue;
+    const s = dd.wall === 0 ? 1 : -1, ez = s * d / 2;
+    wall.color([150, 146, 138]);
+    for (const [o0, o1, hh] of [[0, 1.0, 0.24], [1.0, 1.7, 0.12]] as [number, number, number][]) { const za = ez + s * o0, zb = ez + s * o1; wall.box(dd.c - dd.w / 2 - 0.5, -0.4, Math.min(za, zb), dd.c + dd.w / 2 + 0.5, hh, Math.max(za, zb)); }
+    wall.color(plan.wallColor);
   }
 
   // ---- doors: a casing with a cornice and a threshold, and a hinged leaf: a six-panel oak door with a frosted transom, a deadbolt and a lever handle (a barn gets planks and a brace)
@@ -502,7 +585,7 @@ export function buildBuilding(plan: BuildingPlan, ground?: (lx: number, lz: numb
     furn.color([130, 92, 60]);
   }
 
-  return { plan, items, furniture, batches: { metal: metalB.data(), wall: wall.data(), floor: floor.data(), roof: roof.data(), trim: trim.data(), glass: glass.data(), furniture: furn.data(), cloth: cloth.data(), books: bookB.data() }, solids, shell, doors, lights };
+  return { plan, items, furniture, batches: { metal: metalB.data(), wall: wall.data(), boards: boards.data(), inner: inner.data(), floor: floor.data(), roof: roof.data(), trim: trim.data(), glass: glass.data(), furniture: furn.data(), cloth: cloth.data(), books: bookB.data() }, solids, shell, doors, lights };
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------ the placed building

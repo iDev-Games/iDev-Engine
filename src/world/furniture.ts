@@ -22,7 +22,9 @@ export function furnitureStyle(a: number, b: number, c: number): FurnitureStyle 
 /** A dining table: a chamfered top on a thin apron, four tapered legs. */
 export function diningTable(s: FurnitureStyle, w = 3.8, d = 2.1): FurnitureBuild {
   const h = 1.5;
-  return { w, d, h, draw(wood) {
+  return { w, d, h, draw(wood, cloth) {
+    cloth.color(mul(s.cloth, 0.75)); cloth.box(-w / 2 - 0.9, 0.005, -d / 2 - 0.9, w / 2 + 0.9, 0.04, d / 2 + 0.9);           // a rug under the table and its chairs
+    cloth.color(mul(s.cloth, 1.15)); cloth.box(-w / 2 - 0.75, 0.04, -d / 2 - 0.75, w / 2 + 0.75, 0.05, -d / 2 - 0.65); cloth.box(-w / 2 - 0.75, 0.04, d / 2 + 0.65, w / 2 + 0.75, 0.05, d / 2 + 0.75);
     wood.color(s.wood); wood.chamfer(-w / 2, h - 0.16, -d / 2, w / 2, h, d / 2, 0.06);
     wood.color(mul(s.wood, 0.9));
     wood.box(-w / 2 + 0.22, h - 0.5, -d / 2 + 0.2, w / 2 - 0.22, h - 0.16, -d / 2 + 0.3); wood.box(-w / 2 + 0.22, h - 0.5, d / 2 - 0.3, w / 2 - 0.22, h - 0.16, d / 2 - 0.2);
@@ -53,9 +55,9 @@ export function armchair(s: FurnitureStyle): FurnitureBuild {
   const w = 2.2, d = 2.0, h = 1.9;
   return { w, d, h, draw(wood, cloth) {
     wood.color(s.dark); for (const sx of [-1, 1]) for (const sz of [-1, 1]) wood.frustum(sx * (w / 2 - 0.2), sz * (d / 2 - 0.2), 0, 0.3, 0.14, 0.2);
-    cloth.color(s.cloth); cloth.chamfer(-w / 2, 0.3, -d / 2, w / 2, 0.8, d / 2, 0.05);
-    cloth.color(mul(s.cloth, 0.92)); for (const sx of [-1, 1]) cloth.chamfer(sx * (w / 2 - 0.28) - 0.28, 0.8, -d / 2, sx * (w / 2 - 0.28) + 0.28, 1.35, d / 2, 0.08);
-    cloth.color(mul(s.cloth, 1.08)); cloth.chamfer(-w / 2 + 0.56, 0.8, -d / 2, w / 2 - 0.56, 0.95, d / 2 - 0.2, 0.05); cloth.chamfer(-w / 2 + 0.56, 0.95, -d / 2, w / 2 - 0.56, h, -d / 2 + 0.55, 0.1);
+    cloth.color(s.cloth); cloth.soft(-w / 2, 0.3, -d / 2, w / 2, 0.8, d / 2, 0.05);
+    cloth.color(mul(s.cloth, 0.92)); for (const sx of [-1, 1]) cloth.soft(sx * (w / 2 - 0.28) - 0.28, 0.8, -d / 2, sx * (w / 2 - 0.28) + 0.28, 1.35, d / 2, 0.08);
+    cloth.color(mul(s.cloth, 1.08)); cloth.soft(-w / 2 + 0.56, 0.8, -d / 2, w / 2 - 0.56, 0.95, d / 2 - 0.2, 0.05); cloth.soft(-w / 2 + 0.56, 0.95, -d / 2, w / 2 - 0.56, h, -d / 2 + 0.55, 0.1);
   } };
 }
 
@@ -64,11 +66,11 @@ export function sofa(s: FurnitureStyle, w = 4.6): FurnitureBuild {
   const d = 1.9, h = 1.85;
   return { w, d, h, draw(wood, cloth) {
     wood.color(s.dark); for (const sx of [-1, 1]) for (const sz of [-1, 1]) wood.frustum(sx * (w / 2 - 0.2), sz * (d / 2 - 0.2), 0, 0.3, 0.14, 0.22);
-    cloth.color(mul(s.cloth, 0.9)); cloth.chamfer(-w / 2, 0.3, -d / 2, w / 2, 0.75, d / 2, 0.05);                      // the base
-    for (const sx of [-1, 1]) cloth.chamfer(sx * (w / 2 - 0.25) - 0.25, 0.75, -d / 2, sx * (w / 2 - 0.25) + 0.25, 1.3, d / 2, 0.08);   // the arms
+    cloth.color(mul(s.cloth, 0.9)); cloth.soft(-w / 2, 0.3, -d / 2, w / 2, 0.75, d / 2, 0.05);                      // the base
+    for (const sx of [-1, 1]) cloth.soft(sx * (w / 2 - 0.25) - 0.25, 0.75, -d / 2, sx * (w / 2 - 0.25) + 0.25, 1.3, d / 2, 0.08);   // the arms
     cloth.color(s.cloth); const sw = (w - 1.0) / 2;
-    for (let i = 0; i < 2; i++) { const x0 = -w / 2 + 0.5 + i * sw; cloth.chamfer(x0 + 0.02, 0.75, -d / 2 + 0.5, x0 + sw - 0.02, 1.0, d / 2 - 0.02, 0.06); }       // seat cushions
-    cloth.color(mul(s.cloth, 1.06)); for (let i = 0; i < 2; i++) { const x0 = -w / 2 + 0.5 + i * sw; cloth.chamfer(x0 + 0.02, 1.0, -d / 2 + 0.05, x0 + sw - 0.02, h, -d / 2 + 0.55, 0.12); }   // back cushions
+    for (let i = 0; i < 2; i++) { const x0 = -w / 2 + 0.5 + i * sw; cloth.soft(x0 + 0.02, 0.75, -d / 2 + 0.5, x0 + sw - 0.02, 1.0, d / 2 - 0.02, 0.06); }       // seat cushions
+    cloth.color(mul(s.cloth, 1.06)); for (let i = 0; i < 2; i++) { const x0 = -w / 2 + 0.5 + i * sw; cloth.soft(x0 + 0.02, 1.0, -d / 2 + 0.05, x0 + sw - 0.02, h, -d / 2 + 0.55, 0.12); }   // back cushions
   } };
 }
 
@@ -81,10 +83,10 @@ export function bed(s: FurnitureStyle): FurnitureBuild {
     wood.box(-w / 2, 0.3, -d / 2, w / 2, h, -d / 2 + 0.22);                                                                          // the headboard
     wood.color(mul(s.wood, 1.08)); wood.chamfer(-w / 2 - 0.04, h - 0.18, -d / 2 - 0.04, w / 2 + 0.04, h, -d / 2 + 0.26, 0.05);
     wood.color(s.wood); wood.box(-w / 2, 0.3, d / 2 - 0.18, w / 2, 1.1, d / 2);                                                       // the footboard
-    cloth.color([232, 230, 222]); cloth.chamfer(-w / 2 + 0.1, 0.75, -d / 2 + 0.22, w / 2 - 0.1, 1.3, d / 2 - 0.18, 0.08);             // the mattress
-    cloth.color(s.cloth); cloth.chamfer(-w / 2 + 0.06, 1.3, -d / 2 + 1.5, w / 2 - 0.06, 1.42, d / 2 - 0.1, 0.05);                        // the blanket
+    cloth.color([232, 230, 222]); cloth.soft(-w / 2 + 0.1, 0.75, -d / 2 + 0.22, w / 2 - 0.1, 1.3, d / 2 - 0.18, 0.08);             // the mattress
+    cloth.color(s.cloth); cloth.soft(-w / 2 + 0.06, 1.3, -d / 2 + 1.5, w / 2 - 0.06, 1.42, d / 2 - 0.1, 0.05);                        // the blanket
     cloth.color(mul(s.cloth, 0.85)); cloth.box(-w / 2 + 0.06, 1.1, d / 2 - 0.12, w / 2 - 0.06, 1.42, d / 2 - 0.1);                         // its fold over the foot
-    cloth.color([244, 242, 234]); for (const sx of [-1, 1]) cloth.chamfer(sx * 0.82 - 0.7, 1.3, -d / 2 + 0.3, sx * 0.82 + 0.7, 1.62, -d / 2 + 1.2, 0.14);   // pillows
+    cloth.color([244, 242, 234]); for (const sx of [-1, 1]) cloth.soft(sx * 0.82 - 0.7, 1.3, -d / 2 + 0.3, sx * 0.82 + 0.7, 1.62, -d / 2 + 1.2, 0.14);   // pillows
   } };
 }
 

@@ -2,7 +2,7 @@
 /**
  * Regenerates the pictures of the website and the README (public/img/*) from the live demos: one headless shot each (clean view, the demo shell hidden), cropped to the size the page wants.
  *
- *   node tools/site-images.mjs [name ...]     all of them, or only the named ones (world, materials, scene, ragdoll, legion, castle, tower, physics, dam, water, inspector, social)
+ *   node tools/site-images.mjs [name ...]     all of them, or only the named ones (world, ruin, house, interior, props, flight, materials, scene, ragdoll, legion, castle, tower, physics, dam, water, inspector, social)
  *
  * Needs Python with Pillow (`pip install pillow`) for the crop and the JPEG. The shots go to ai-out/site/ first (full size PNG), then the finished files to public/img/.
  * To change a picture, change its entry below (a camera, a time of day, a wait) and run this for just that name.
@@ -33,6 +33,11 @@ const SPECS = [
   { name: 'tower', file: 'tower.jpg', w: 1256, h: 581, page: 'examples/tower.html', wait: 4000, eval: '(async()=>{const e=__example;const cx=e.fps.x,cz=e.fps.z+40;for(const [dy,dx] of [[5,-3],[5,3],[14,0]]){e.world.explode(cx+dx,dy,cz-6,8,140);await new Promise(r=>setTimeout(r,400))}e.fps.pitch=0.12;await new Promise(r=>setTimeout(r,6500));return 1})()' },
   { name: 'physics', file: 'physics.png', w: 1256, h: 581, page: 'examples/physics.html', wait: 5000, eval: '(()=>{const c=__example.engine.camera;c.distance=52;c.pitch=0.22;return 1})()' },
   { name: 'dam', file: 'dam.png', w: 1256, h: 581, page: 'examples/dam.html', wait: 3000, eval: '(async()=>{const w=__example.world;w.explode(64,9,64,9,130);await new Promise(r=>setTimeout(r,7500));return 1})()' },
+  { name: 'ruin', file: 'ruin.jpg', w: 1256, h: 581, page: 'examples/houses.html', query: '?view=ruin&seed=4&yaw=0.8&dist=62&ty=14', wait: 4000 },
+  { name: 'house', file: 'house.jpg', w: 1256, h: 581, page: 'examples/houses.html', query: '?seed=3&view=out&yaw=0.55&time=16&dist=42', wait: 4000 },
+  { name: 'interior', file: 'interior.jpg', w: 1256, h: 581, page: 'examples/houses.html', query: '?seed=3&view=in&yaw=1.4&tx=-12&tz=4.4&ty=2&dist=9&pitch=0.12', wait: 4000 },
+  { name: 'props', file: 'props.jpg', w: 1256, h: 581, page: 'examples/houses.html', query: '?view=props&dist=16&yaw=0.2', wait: 4000 },
+  { name: 'flight', file: 'flight.jpg', w: 1256, h: 581, page: 'examples/world.html', query: '?cam=free&hills=1', wait: 14000, eval: `(()=>{const e=__example;for(let i=0;i<30;i++)e.gen.prepare(-318,-355,3,1);e.syncRuins(-318,-355);const l=[...e.liveR.values()][0],ln=l.r.worldLine(),a=ln[0],b=ln[1],dx=b[0]-a[0],dz=b[2]-a[2],L=Math.hypot(dx,dz),ux=dx/L,uz=dz/L,c=e.engine.camera;c.target=[a[0]+ux*30,a[1],a[2]+uz*30];c.distance=30;c.pitch=0;c.yaw=Math.atan2(-ux,-uz);return 1})()` },
   { name: 'water', file: 'water.jpg', w: 1256, h: 581, page: 'app.html', query: '?mat=water&n=262144', wait: 9000 },
 ];
 

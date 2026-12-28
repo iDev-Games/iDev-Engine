@@ -76,6 +76,8 @@ export class FluidRenderer {
   guns: Gun[] = [];
   /** Skinned render meshes that follow the physics (vehicles). While any exist the vehicle's physics cubes are hidden unless showNodes. */
   softMeshes: SoftMesh[] = [];
+  /** Camera-facing impostor quads of far plants (`foliage/impostor.ts`: `ImpostorBatch`): drawn with the opaque scene, lit, shadowed and fogged like it. */
+  impostors: { draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void; prepare?(encoder: GPUCommandEncoder): void }[] = [];
   /** General-purpose meshes (see render/sceneMesh.ts); `Engine` sets this. Drawn with the crowds, shadowed and fogged like them. */
   meshPass: {
     hasContent(): boolean;
@@ -103,7 +105,7 @@ export class FluidRenderer {
   private bgShadowSolid!: GPUBindGroup;
 
   private camBuf: GPUBuffer;
-  private camData = new Float32Array(100);
+  private camData = new Float32Array(104);
   /** 0 = normal world, 1 = studio (neutral ground, flat backdrop), 2 = key (flat backdrop only, for silhouettes). Used by the model inspector. */
   studio: { mode: 0 | 1 | 2; color: [number, number, number] } = { mode: 0, color: [0.2, 0.2, 0.22] };
   /**
@@ -118,6 +120,12 @@ export class FluidRenderer {
    * (linear, day is [3.1, 2.79, 2.29]), `ambient` tints and scales the sky-hemisphere ambient light, `cloudTint` multiplies the cloud colour and `cloudCover` adds to how much of
    * the sky they cover. @experimental
    */
+  /**
+   * VOLUMETRIC FOG and SUN SHAFTS (off by default, `density` 0): the composite pass marches 24 steps along every view ray (to the surface or `range` cells), the fog's density falling off
+   * with height above the camera (`falloff` per cell), and at each step lights it with the sun THROUGH THE SHADOW MAP, so a tree, a wall or a cloud's shadow cuts shafts of light out of the mist;
+   * `shafts` scales the sun's in-scattering (1 = default), `density` is per cell (about 0.0016 gives a morning mist; the atmosphere's `fog` multiplier scales it, so DayNight's haze and weather thicken it).
+   */
+  volumetricFog = { density: 0, falloff: 0.02, shafts: 1, range: 220 };
   atmosphere = { night: 0, overcast: 0, fog: 1, rain: 0, skyTop: [0.16, 0.36, 0.78] as [number, number, number], skyHorizon: [0.66, 0.76, 0.90] as [number, number, number], sunColor: [3.1, 2.79, 2.294] as [number, number, number], ambient: [1, 1, 1] as [number, number, number], ambientStrength: 1, cloudTint: [1, 1, 1] as [number, number, number], cloudCover: 0 };
   private blurBufH: GPUBuffer;
   private blurBufV: GPUBuffer;
@@ -216,7 +224,7 @@ export class FluidRenderer {
     const solidMod = mod('fluidSolid', commonWgsl + noiseWgsl + pbrWgsl + shadowWgsl + solidWgsl);
     const shadowSolidMod = mod('shadowSolid', shadowSolidWgsl);
     const blurMod = mod('fluidBlur', blurWgsl);
-    const compMod = mod('fluidComposite', commonWgsl + noiseWgsl + compositeWgsl);
+    const compMod = mod('fluidComposite', commonWgsl + noiseWgsl + shadowWgsl + compositeWgsl);
 
     const sceneTargets: GPUColorTargetState[] = [
       { format: 'rgba16float' },
@@ -308,7 +316,7 @@ export class FluidRenderer {
       }),
       d.createRenderPipelineAsync({
         label: 'fluidComposite',
-        layout: d.createPipelineLayout({ bindGroupLayouts: [this.compositeBGL] }),
+        layout: d.createPipelineLayout({ bindGroupLayouts: [this.compositeBGL, this.shadows.receiverLayout] }),
         vertex: { module: compMod, entryPoint: 'vs_full' },
         fragment: { module: compMod, entryPoint: 'fs', targets: [{ format }] },
       }),
@@ -473,6 +481,7 @@ export class FluidRenderer {
     c.set([this.studio.mode, ...this.studio.color], 68);
     c.set(this.dof && this.dof.focus > 0 ? [this.dof.focus, this.dof.aperture ?? 10, this.dof.range ?? 4, 0] : [0, 0, 0, 0], 72);
     { const a = this.atmosphere; c.set([a.night, a.overcast, a.fog, a.rain, ...a.skyTop, 0, ...a.skyHorizon, 0, ...a.sunColor, 0, ...a.ambient, a.ambientStrength, ...a.cloudTint, a.cloudCover], 76); }
+    { const f = this.volumetricFog; c.set([f.density, f.falloff, f.shafts, f.range], 100); }
     this.device.queue.writeBuffer(this.camBuf, 0, c);
 
     const focal = h / 2 / tanHalf;
@@ -531,8 +540,9 @@ export class FluidRenderer {
     }
 
     // 1b. Solid / grain particles and crowds, lit, into the scene colour + depth (own depth buffer for sorting).
+    for (const im of this.impostors) im.prepare?.(encoder);       // GPU-placed impostors: the compute pass that chooses the visible plants
     this.meshPass?.renderLightShadows(encoder);       // depth maps of shadow-casting point / spot lights (before the scene pass reads them)
-    if (mode.solids || this.crowds.length > 0 || this.softMeshes.length > 0 || this.meshPass?.hasContent()) {
+    if (mode.solids || this.crowds.length > 0 || this.softMeshes.length > 0 || this.impostors.length > 0 || this.meshPass?.hasContent()) {
       const pass = encoder.beginRenderPass({
         label: 'solidParticles',
         colorAttachments: [
@@ -553,6 +563,7 @@ export class FluidRenderer {
       for (const gun of this.guns) gun.draw(pass, this.camBuf);
       for (const sm of this.softMeshes) sm.draw(pass, this.camBuf, this.shadows);
       this.meshPass?.draw(pass, this.camBuf, this.shadows);
+      for (const im of this.impostors) im.draw(pass, this.camBuf, this.shadows);
       for (const sm of this.softMeshes) sm.drawGlass(pass, this.camBuf);
       this.meshPass?.drawTransparent(pass, this.camBuf, this.shadows);
       pass.end();
@@ -663,6 +674,7 @@ export class FluidRenderer {
       });
       pass.setPipeline(this.pComposite);
       pass.setBindGroup(0, compositeBg);
+      pass.setBindGroup(1, this.shadows.explicitGroup());     // the fog is lit through the sun shadow map
       pass.draw(3);
       pass.end();
     }

@@ -1,0 +1,933 @@
+{
+  "info": {
+    "unit": "person-sculpt-mid",
+    "model": "sculpted person",
+    "triangles": 50530,
+    "vertices": 26519,
+    "parts": 37,
+    "joints": 18,
+    "skinned": true,
+    "sizeMetres": [
+      0.74,
+      1.87,
+      0.39
+    ],
+    "memoryKB": 1628,
+    "heaviestParts": [
+      {
+        "name": "face.head",
+        "tris": 15507
+      },
+      {
+        "name": "shoe",
+        "tris": 5952
+      },
+      {
+        "name": "hand",
+        "tris": 5280
+      },
+      {
+        "name": "face.jaw",
+        "tris": 2447
+      },
+      {
+        "name": "shirt.torsoR",
+        "tris": 2022
+      },
+      {
+        "name": "face.torsoL",
+        "tris": 1939
+      },
+      {
+        "name": "shirt.torsoL",
+        "tris": 1935
+      },
+      {
+        "name": "hair",
+        "tris": 1868
+      }
+    ]
+  },
+  "smoothness": [],
+  "surfaces": [
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "face.head",
+      "other": "face.jaw",
+      "count": 1299,
+      "at": [
+        0.11,
+        3.27,
+        -0.03
+      ],
+      "message": "1299 triangles of \"face.head\" and \"face.jaw\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "face.torsoL",
+      "other": "face.head",
+      "count": 1145,
+      "at": [
+        -0.05,
+        3.08,
+        -0.19
+      ],
+      "message": "1145 triangles of \"face.torsoL\" and \"face.head\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "face.torsoR",
+      "other": "face.head",
+      "count": 1117,
+      "at": [
+        0.06,
+        3.08,
+        -0.19
+      ],
+      "message": "1117 triangles of \"face.torsoR\" and \"face.head\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.torsoL",
+      "other": "face.torsoL",
+      "count": 792,
+      "at": [
+        -0.13,
+        3.04,
+        -0.19
+      ],
+      "message": "792 triangles of \"skin.torsoL\" and \"face.torsoL\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.torsoR",
+      "other": "face.torsoR",
+      "count": 752,
+      "at": [
+        0.11,
+        3.04,
+        -0.2
+      ],
+      "message": "752 triangles of \"skin.torsoR\" and \"face.torsoR\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.head",
+      "other": "face.head",
+      "count": 528,
+      "at": [
+        0.17,
+        3.1,
+        0.06
+      ],
+      "message": "528 triangles of \"skin.head\" and \"face.head\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "face.head",
+      "other": "hair",
+      "count": 457,
+      "at": [
+        -0.06,
+        3.45,
+        -0.16
+      ],
+      "message": "457 triangles of \"face.head\" and \"hair\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.torsoL",
+      "other": "face.head",
+      "count": 376,
+      "at": [
+        -0.1,
+        3.1,
+        0.11
+      ],
+      "message": "376 triangles of \"skin.torsoL\" and \"face.head\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.head",
+      "other": "face.torsoL",
+      "count": 344,
+      "at": [
+        -0.1,
+        3.1,
+        0.11
+      ],
+      "message": "344 triangles of \"skin.head\" and \"face.torsoL\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.head",
+      "other": "face.torsoR",
+      "count": 265,
+      "at": [
+        0.17,
+        3.1,
+        0.06
+      ],
+      "message": "265 triangles of \"skin.head\" and \"face.torsoR\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.torsoR",
+      "other": "shirt.armR_u",
+      "count": 262,
+      "at": [
+        0.42,
+        2.64,
+        -0.14
+      ],
+      "message": "262 triangles of \"shirt.torsoR\" and \"shirt.armR_u\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.torsoR",
+      "other": "face.head",
+      "count": 261,
+      "at": [
+        0.17,
+        3.1,
+        0.06
+      ],
+      "message": "261 triangles of \"skin.torsoR\" and \"face.head\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.torsoL",
+      "other": "shirt.armL_u",
+      "count": 260,
+      "at": [
+        -0.42,
+        2.62,
+        -0.14
+      ],
+      "message": "260 triangles of \"shirt.torsoL\" and \"shirt.armL_u\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.torsoR",
+      "other": "shirt.torsoL",
+      "count": 167,
+      "at": [
+        0.01,
+        2.52,
+        -0.27
+      ],
+      "message": "167 triangles of \"shirt.torsoR\" and \"shirt.torsoL\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "face.torsoR",
+      "other": "face.torsoL",
+      "count": 158,
+      "at": [
+        -0.01,
+        3.04,
+        -0.21
+      ],
+      "message": "158 triangles of \"face.torsoR\" and \"face.torsoL\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "trousers.pelvis",
+      "other": "trousers.legL_u",
+      "count": 154,
+      "at": [
+        -0.11,
+        1.63,
+        -0.18
+      ],
+      "message": "154 triangles of \"trousers.pelvis\" and \"trousers.legL_u\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "trousers.pelvis",
+      "other": "trousers.legR_u",
+      "count": 144,
+      "at": [
+        0.11,
+        1.63,
+        -0.18
+      ],
+      "message": "144 triangles of \"trousers.pelvis\" and \"trousers.legR_u\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.pelvis",
+      "other": "shirt.torsoR",
+      "count": 132,
+      "at": [
+        0.01,
+        2.13,
+        -0.22
+      ],
+      "message": "132 triangles of \"shirt.pelvis\" and \"shirt.torsoR\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.torsoR",
+      "other": "face.torsoL",
+      "count": 127,
+      "at": [
+        -0.01,
+        3.07,
+        -0.2
+      ],
+      "message": "127 triangles of \"skin.torsoR\" and \"face.torsoL\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.pelvis",
+      "other": "shirt.torsoL",
+      "count": 127,
+      "at": [
+        -0.07,
+        2.13,
+        -0.22
+      ],
+      "message": "127 triangles of \"shirt.pelvis\" and \"shirt.torsoL\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.torsoL",
+      "other": "face.torsoR",
+      "count": 125,
+      "at": [
+        -0.02,
+        3.07,
+        -0.2
+      ],
+      "message": "125 triangles of \"skin.torsoL\" and \"face.torsoR\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.armL_u",
+      "other": "shirt.armL_l",
+      "count": 116,
+      "at": [
+        -0.64,
+        2.26,
+        -0.09
+      ],
+      "message": "116 triangles of \"shirt.armL_u\" and \"shirt.armL_l\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "trousers.legL_u",
+      "other": "trousers.legL_l",
+      "count": 109,
+      "at": [
+        -0.29,
+        1.06,
+        -0.1
+      ],
+      "message": "109 triangles of \"trousers.legL_u\" and \"trousers.legL_l\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "trousers.legR_u",
+      "other": "trousers.legR_l",
+      "count": 106,
+      "at": [
+        0.11,
+        1.06,
+        -0.09
+      ],
+      "message": "106 triangles of \"trousers.legR_u\" and \"trousers.legR_l\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.armR_u",
+      "other": "shirt.armR_l",
+      "count": 105,
+      "at": [
+        0.5,
+        2.27,
+        -0.09
+      ],
+      "message": "105 triangles of \"shirt.armR_u\" and \"shirt.armR_l\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "trousers.pelvis",
+      "other": "trousers.torsoR",
+      "count": 91,
+      "at": [
+        0.2,
+        2.12,
+        -0.05
+      ],
+      "message": "91 triangles of \"trousers.pelvis\" and \"trousers.torsoR\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "trousers.pelvis",
+      "other": "trousers.torsoL",
+      "count": 89,
+      "at": [
+        -0.2,
+        2.12,
+        -0.05
+      ],
+      "message": "89 triangles of \"trousers.pelvis\" and \"trousers.torsoL\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.torsoR",
+      "other": "shirt.head",
+      "count": 79,
+      "at": [
+        0.18,
+        3.1,
+        -0.18
+      ],
+      "message": "79 triangles of \"shirt.torsoR\" and \"shirt.head\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "shirt.torsoL",
+      "other": "shirt.head",
+      "count": 76,
+      "at": [
+        -0.07,
+        3.1,
+        -0.13
+      ],
+      "message": "76 triangles of \"shirt.torsoL\" and \"shirt.head\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    },
+    {
+      "severity": "warn",
+      "kind": "zfight",
+      "part": "skin.torsoL",
+      "other": "skin.head",
+      "count": 50,
+      "at": [
+        -0.14,
+        3.09,
+        -0.15
+      ],
+      "message": "50 triangles of \"skin.torsoL\" and \"skin.head\" lie in the same plane and overlap: the surface will speckle. Cut the hole under the panel, or give the decal a lift above the surface."
+    }
+  ],
+  "unit": "person-sculpt-mid",
+  "bodyHeightCells": 3.74,
+  "checks": [
+    {
+      "name": "body height (soles to crown)",
+      "value": 1.872,
+      "unit": "m",
+      "ref": [
+        1.65,
+        1.9
+      ],
+      "ok": true,
+      "note": "without crest/plume"
+    },
+    {
+      "name": "crest/plume extra height",
+      "value": 0,
+      "unit": "m"
+    },
+    {
+      "name": "width (body incl. armour)",
+      "value": 0.736,
+      "unit": "m"
+    },
+    {
+      "name": "head height (incl. helmet) / body height",
+      "value": 0.181,
+      "unit": "frac",
+      "ref": [
+        0.12,
+        0.16
+      ],
+      "ok": false,
+      "note": "a bare head is ~0.13; helmets add a little"
+    },
+    {
+      "name": "head width (incl. helmet)",
+      "value": 0.31,
+      "unit": "m",
+      "ref": [
+        0.17,
+        0.27
+      ],
+      "ok": false,
+      "note": "real heads are ~0.15 wide, helmets ~0.22-0.25"
+    },
+    {
+      "name": "hip joint height (legL_u)",
+      "value": 0.485,
+      "unit": "frac of height",
+      "ref": [
+        0.46,
+        0.56
+      ],
+      "ok": true
+    },
+    {
+      "name": "knee height (legL_l)",
+      "value": 0.276,
+      "unit": "frac of height",
+      "ref": [
+        0.24,
+        0.32
+      ],
+      "ok": true
+    },
+    {
+      "name": "shoulder joint height (armL_u)",
+      "value": 0.792,
+      "unit": "frac of height",
+      "ref": [
+        0.78,
+        0.86
+      ],
+      "ok": true
+    },
+    {
+      "name": "elbow height (armL_l)",
+      "value": 0.61,
+      "unit": "frac of height",
+      "ref": [
+        0.6,
+        0.68
+      ],
+      "ok": true
+    },
+    {
+      "name": "neck/head pivot height (head)",
+      "value": 0.832,
+      "unit": "frac of height",
+      "ref": [
+        0.8,
+        0.88
+      ],
+      "ok": true
+    },
+    {
+      "name": "shoulder joint spacing",
+      "value": 0.36,
+      "unit": "m",
+      "ref": [
+        0.3,
+        0.42
+      ],
+      "ok": true
+    },
+    {
+      "name": "hip joint spacing",
+      "value": 0.2,
+      "unit": "m",
+      "ref": [
+        0.16,
+        0.26
+      ],
+      "ok": true
+    },
+    {
+      "name": "arm length (shoulder to lowest forearm part)",
+      "value": 0.544,
+      "unit": "m",
+      "ref": [
+        0.55,
+        0.78
+      ],
+      "ok": false
+    }
+  ],
+  "flags": [
+    "head height (incl. helmet) / body height = 0.181 frac (typical 0.12-0.16)",
+    "head width (incl. helmet) = 0.31 m (typical 0.17-0.27)",
+    "arm length (shoulder to lowest forearm part) = 0.544 m (typical 0.55-0.78)"
+  ],
+  "lint": {
+    "warnings": [],
+    "exposedEnds": 0
+  },
+  "parts": [
+    {
+      "part": "skin.torsoR",
+      "joint": "spine",
+      "centreHeightFrac": 0.82,
+      "w_m": 0.13,
+      "h_m": 0.09,
+      "d_m": 0.2,
+      "rotated": false
+    },
+    {
+      "part": "skin.torsoL",
+      "joint": "spine",
+      "centreHeightFrac": 0.82,
+      "w_m": 0.12,
+      "h_m": 0.09,
+      "d_m": 0.2,
+      "rotated": false
+    },
+    {
+      "part": "skin.head",
+      "joint": "head",
+      "centreHeightFrac": 0.83,
+      "w_m": 0.22,
+      "h_m": 0.04,
+      "d_m": 0.18,
+      "rotated": false
+    },
+    {
+      "part": "skin.armR_l",
+      "joint": "armR_l",
+      "centreHeightFrac": 0.52,
+      "w_m": 0.05,
+      "h_m": 0.05,
+      "d_m": 0.04,
+      "rotated": false
+    },
+    {
+      "part": "skin.armL_l",
+      "joint": "armL_l",
+      "centreHeightFrac": 0.52,
+      "w_m": 0.04,
+      "h_m": 0.05,
+      "d_m": 0.04,
+      "rotated": false
+    },
+    {
+      "part": "skin.legR_l",
+      "joint": "legR_l",
+      "centreHeightFrac": 0.08,
+      "w_m": 0.07,
+      "h_m": 0.12,
+      "d_m": 0.09,
+      "rotated": false
+    },
+    {
+      "part": "skin.legL_l",
+      "joint": "legL_l",
+      "centreHeightFrac": 0.08,
+      "w_m": 0.07,
+      "h_m": 0.12,
+      "d_m": 0.09,
+      "rotated": false
+    },
+    {
+      "part": "face.torsoR",
+      "joint": "spine",
+      "centreHeightFrac": 0.83,
+      "w_m": 0.15,
+      "h_m": 0.05,
+      "d_m": 0.19,
+      "rotated": false
+    },
+    {
+      "part": "face.torsoL",
+      "joint": "spine",
+      "centreHeightFrac": 0.83,
+      "w_m": 0.16,
+      "h_m": 0.05,
+      "d_m": 0.19,
+      "rotated": false
+    },
+    {
+      "part": "face.head",
+      "joint": "head",
+      "centreHeightFrac": 0.91,
+      "w_m": 0.28,
+      "h_m": 0.31,
+      "d_m": 0.21,
+      "rotated": false
+    },
+    {
+      "part": "face.jaw",
+      "joint": "jaw",
+      "centreHeightFrac": 0.88,
+      "w_m": 0.17,
+      "h_m": 0.11,
+      "d_m": 0.11,
+      "rotated": false
+    },
+    {
+      "part": "eyeWhite",
+      "joint": "eyeR",
+      "centreHeightFrac": 0.93,
+      "w_m": 0.02,
+      "h_m": 0.02,
+      "d_m": 0.02,
+      "rotated": false
+    },
+    {
+      "part": "eyeIris",
+      "joint": "eyeR",
+      "centreHeightFrac": 0.93,
+      "w_m": 0.01,
+      "h_m": 0.01,
+      "d_m": 0.01,
+      "rotated": false
+    },
+    {
+      "part": "eyePupil",
+      "joint": "eyeR",
+      "centreHeightFrac": 0.93,
+      "w_m": 0.01,
+      "h_m": 0,
+      "d_m": 0.01,
+      "rotated": false
+    },
+    {
+      "part": "skin.lidR",
+      "joint": "lidR",
+      "centreHeightFrac": 0.94,
+      "w_m": 0.03,
+      "h_m": 0.01,
+      "d_m": 0.03,
+      "rotated": false
+    },
+    {
+      "part": "eyeWhite",
+      "joint": "eyeL",
+      "centreHeightFrac": 0.93,
+      "w_m": 0.02,
+      "h_m": 0.02,
+      "d_m": 0.02,
+      "rotated": false
+    },
+    {
+      "part": "eyeIris",
+      "joint": "eyeL",
+      "centreHeightFrac": 0.93,
+      "w_m": 0.01,
+      "h_m": 0.01,
+      "d_m": 0.01,
+      "rotated": false
+    },
+    {
+      "part": "eyePupil",
+      "joint": "eyeL",
+      "centreHeightFrac": 0.93,
+      "w_m": 0.01,
+      "h_m": 0,
+      "d_m": 0.01,
+      "rotated": false
+    },
+    {
+      "part": "skin.lidL",
+      "joint": "lidL",
+      "centreHeightFrac": 0.94,
+      "w_m": 0.03,
+      "h_m": 0.01,
+      "d_m": 0.03,
+      "rotated": false
+    },
+    {
+      "part": "shirt.pelvis",
+      "joint": "pelvis",
+      "centreHeightFrac": 0.55,
+      "w_m": 0.35,
+      "h_m": 0.13,
+      "d_m": 0.26,
+      "rotated": false
+    },
+    {
+      "part": "shirt.torsoR",
+      "joint": "spine",
+      "centreHeightFrac": 0.7,
+      "w_m": 0.33,
+      "h_m": 0.53,
+      "d_m": 0.28,
+      "rotated": false
+    },
+    {
+      "part": "shirt.torsoL",
+      "joint": "spine",
+      "centreHeightFrac": 0.7,
+      "w_m": 0.33,
+      "h_m": 0.53,
+      "d_m": 0.28,
+      "rotated": false
+    },
+    {
+      "part": "shirt.head",
+      "joint": "head",
+      "centreHeightFrac": 0.83,
+      "w_m": 0.31,
+      "h_m": 0.03,
+      "d_m": 0.21,
+      "rotated": false
+    },
+    {
+      "part": "shirt.armR_u",
+      "joint": "armR_u",
+      "centreHeightFrac": 0.71,
+      "w_m": 0.18,
+      "h_m": 0.43,
+      "d_m": 0.18,
+      "rotated": false
+    },
+    {
+      "part": "shirt.armR_l",
+      "joint": "armR_l",
+      "centreHeightFrac": 0.57,
+      "w_m": 0.15,
+      "h_m": 0.2,
+      "d_m": 0.13,
+      "rotated": false
+    },
+    {
+      "part": "shirt.armL_u",
+      "joint": "armL_u",
+      "centreHeightFrac": 0.71,
+      "w_m": 0.18,
+      "h_m": 0.43,
+      "d_m": 0.18,
+      "rotated": false
+    },
+    {
+      "part": "shirt.armL_l",
+      "joint": "armL_l",
+      "centreHeightFrac": 0.57,
+      "w_m": 0.15,
+      "h_m": 0.21,
+      "d_m": 0.13,
+      "rotated": false
+    },
+    {
+      "part": "trousers.pelvis",
+      "joint": "pelvis",
+      "centreHeightFrac": 0.5,
+      "w_m": 0.38,
+      "h_m": 0.3,
+      "d_m": 0.25,
+      "rotated": false
+    },
+    {
+      "part": "trousers.torsoR",
+      "joint": "spine",
+      "centreHeightFrac": 0.57,
+      "w_m": 0.12,
+      "h_m": 0.03,
+      "d_m": 0.18,
+      "rotated": false
+    },
+    {
+      "part": "trousers.torsoL",
+      "joint": "spine",
+      "centreHeightFrac": 0.57,
+      "w_m": 0.13,
+      "h_m": 0.03,
+      "d_m": 0.18,
+      "rotated": false
+    },
+    {
+      "part": "trousers.legR_u",
+      "joint": "legR_u",
+      "centreHeightFrac": 0.38,
+      "w_m": 0.2,
+      "h_m": 0.42,
+      "d_m": 0.22,
+      "rotated": false
+    },
+    {
+      "part": "trousers.legR_l",
+      "joint": "legR_l",
+      "centreHeightFrac": 0.19,
+      "w_m": 0.16,
+      "h_m": 0.4,
+      "d_m": 0.19,
+      "rotated": false
+    },
+    {
+      "part": "trousers.legL_u",
+      "joint": "legL_u",
+      "centreHeightFrac": 0.38,
+      "w_m": 0.2,
+      "h_m": 0.42,
+      "d_m": 0.23,
+      "rotated": false
+    },
+    {
+      "part": "trousers.legL_l",
+      "joint": "legL_l",
+      "centreHeightFrac": 0.19,
+      "w_m": 0.15,
+      "h_m": 0.4,
+      "d_m": 0.19,
+      "rotated": false
+    },
+    {
+      "part": "hair",
+      "joint": "head",
+      "centreHeightFrac": 0.95,
+      "w_m": 0.19,
+      "h_m": 0.19,
+      "d_m": 0.17,
+      "rotated": false
+    },
+    {
+      "part": "hand",
+      "joint": "armR_l",
+      "centreHeightFrac": 0.48,
+      "w_m": 0.06,
+      "h_m": 0.24,
+      "d_m": 0.1,
+      "rotated": false
+    },
+    {
+      "part": "hand (mirror)",
+      "joint": "armL_l",
+      "centreHeightFrac": 0.48,
+      "w_m": 0.06,
+      "h_m": 0.24,
+      "d_m": 0.1,
+      "rotated": false
+    },
+    {
+      "part": "shoe",
+      "joint": "legR_l",
+      "centreHeightFrac": 0.05,
+      "w_m": 0.17,
+      "h_m": 0.18,
+      "d_m": 0.35,
+      "rotated": false
+    },
+    {
+      "part": "shoe (mirror)",
+      "joint": "legL_l",
+      "centreHeightFrac": 0.05,
+      "w_m": 0.17,
+      "h_m": 0.18,
+      "d_m": 0.35,
+      "rotated": false
+    }
+  ]
+}

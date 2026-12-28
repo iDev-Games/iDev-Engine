@@ -134,9 +134,19 @@ export class Npc {
     this.r = rng(persona.seed * 77 + 5);
   }
   private wantHome(env: NpcEnv) { return env.hour >= 19.5 || env.hour < 6.5 || env.weather > 0.65; }
+  private alertAt: [number, number] | null = null; private alertT = 0;
+  /** True while they are stopped and turned to something that startled them. */
+  get alerted(): boolean { return this.alertT > 0; }
+  /** Stop and turn to face a point for a few seconds (a gunshot, a car racing past), then carry on with whatever they were doing. Not while inside or in conversation. */
+  alert(x: number, z: number, seconds: number) { if (this.state === 'inside' || this.state === 'talk' || this.state === 'enter' || this.state === 'exit') return; this.alertAt = [x, z]; this.alertT = Math.max(this.alertT, seconds); }
   talk(on: boolean) { if (on) { if (this.state !== 'inside') this.state = 'talk'; } else if (this.state === 'talk') { this.state = 'idle'; this.timer = 4; } }
   update(dt: number, env: NpcEnv) {
     const home = this.wantHome(env);
+    if (this.alertT > 0 && this.alertAt && this.state !== 'talk' && this.state !== 'inside') {            // startled: stop, face it, then go on
+      this.alertT -= dt; this.face(this.alertAt[0], this.alertAt[1], dt, 7); this.speed01 = 0; this.y = env.ground(this.x, this.z);
+      if (this.alertT <= 0) this.alertAt = null;
+      return;
+    }
     if (this.state === 'talk') { this.face(env.player[0], env.player[1], dt, 4); this.speed01 = 0; this.y = env.ground(this.x, this.z); return; }
     if (this.state === 'inside') { if (!home) { this.state = 'exit'; this.x = this.doorIn[0]; this.z = this.doorIn[1]; env.door(true); this.target = this.doorOut; } return; }
     if (this.state === 'exit') { if (this.go(dt, env, 3.2)) { this.state = 'idle'; this.timer = 2 + this.r() * 4; env.door(false); } return this.settle(env); }

@@ -140,6 +140,9 @@ export interface TreeGeometry {
 
 interface Branch { pts: V3[]; r: number[]; level: number; len: number; leafy: boolean }
 
+/** The height of every species/seed/scale at full detail, so the cheaper LODs can be scaled to the same height (they grow fewer branches and come out shorter and narrower otherwise). */
+const fullHeights = new Map<string, number>();
+
 /** Grow a tree. The same species and seed always give the same tree. */
 export function generateTree(species: TreeSpecies | string, seed: number, o: TreeOptions = {}): TreeGeometry {
   const sp = typeof species === 'string' ? TREE_SPECIES[species] : species;
@@ -199,6 +202,7 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
   const barkA = hexRgb(sp.bark[0]), barkB = hexRgb(sp.bark[1]);
   for (const b of branches) {
     if (lod === 3 && b.level >= 1) continue;                   // a far tree is a trunk, its main limbs and blobs
+    if (lod === 1 && b.level >= sp.levels.length) continue;                    // at 72 to 170 cells the finest twigs are not worth a tube: the cards that sit on them are drawn
     if (lod === 2 && b.level >= Math.max(2, sp.levels.length - 1)) continue;   // a mid-distance tree draws no twig tubes, only the cards that sit on them
     const sides = Math.max(3, Math.round((sp.levels[Math.max(0, b.level - 1)]?.sides ?? 7) * (b.level === 0 ? 1.4 : 1) * (lod === 0 ? 1 : lod === 1 ? 0.7 : 0.5)));
     let nrmFrame: V3 = Math.abs(b.pts[1][1] - b.pts[0][1]) < 0.9 * Math.hypot(...sub(b.pts[1], b.pts[0])) ? [0, 1, 0] : [1, 0, 0];
@@ -213,6 +217,7 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
       // the trunk flares into roots at the base
       let rad = b.r[i];
       if (b.level === 0) { const q = i / (b.pts.length - 1); rad *= 1 + 0.9 * Math.pow(Math.max(0, 1 - q / 0.12), 2); }
+      if (b.level >= 1) rad = Math.max(rad, 0.03 * Math.min(1, sc + 0.4));      // a bough or twig never thins below about 6 cm across: tapering to nothing left the needle fans on the outer boughs hanging on an invisible stick (they read as floating)
       // the texture runs along the SURFACE: on the flare the radius grows fast, so count that too (else the grain turns sideways)
       if (i > 0) lenAcc += Math.hypot(Math.hypot(...sub(b.pts[i], b.pts[i - 1])), rad - prevRad);
       prevRad = rad;
@@ -246,7 +251,8 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
   for (const b of branches) for (const p of b.pts) crownR = Math.max(crownR, Math.hypot(p[0] - centre[0], (p[1] - centre[1]) * 0.8, p[2] - centre[2]));
 
   const lp: number[] = [], ln: number[] = [], lc: number[] = [], lu: number[] = [], li: number[] = [];
-  const cardScale = lod === 0 ? 1 : lod === 1 ? 1.25 : lod === 2 ? 2.3 : 1.6, densityK = lod === 0 ? 1 : lod === 1 ? 0.6 : lod === 2 ? 0.13 : 0.25;
+  // the cheaper LODs keep the CANOPY: fewer cards but bigger, and enough of them that the crown covers as much of the sky as the full tree does (the leaf area at LOD 1 and 2 was 28% and 11% of LOD 0: distant trees looked thin)
+  const cardScale = lod === 0 ? 1 : lod === 1 ? 1.35 : lod === 2 ? 2.6 : 1.6, densityK = lod === 0 ? 1 : lod === 1 ? 0.7 : lod === 2 ? 0.22 : 0.25;
   const palette = sp.leaf.colors.map(hexRgb);
   const addCard = (p: V3, axis: V3, size: number) => {
     const out = norm(sub(p, centre));
@@ -321,7 +327,17 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
     }
   }
   const leaves: GeometryData = { positions: lp, normals: ln, colors: lc, uvs: lu, indices: li };
-  return { trunk: trunkData, leaves, height: top, crownRadius: crownR, crownCentre: centre, triangles: (idx.length + li.length) / 3 };
+  // the same height at every level of detail: scale the whole tree (a tree with fewer branches grows shorter and narrower)
+  const fkey = (typeof species === 'string' ? species : sp.name ?? 'custom') + '|' + seed + '|' + sc;
+  let k = 1;
+  if (lod === 0) fullHeights.set(fkey, top);
+  else {
+    let ref = fullHeights.get(fkey);
+    if (ref === undefined) ref = generateTree(species, seed, { ...o, lod: 0 }).height;
+    k = Math.min(1.3, Math.max(1, ref / Math.max(top, 1e-3)));
+    if (k > 1.001) { for (const a of [trunkData.positions, leaves.positions]) for (let i = 0; i < a.length; i++) a[i] *= k; }
+  }
+  return { trunk: trunkData, leaves, height: top * k, crownRadius: crownR * k, crownCentre: [centre[0] * k, centre[1] * k, centre[2] * k], triangles: (idx.length + li.length) / 3 };
 }
 
 // =====================================================================================================================================================

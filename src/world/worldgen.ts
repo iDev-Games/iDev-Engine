@@ -35,7 +35,9 @@ export interface LakeSite { key: string; seed: number; x: number; z: number; /**
 export function lakeRadius(l: LakeSite, angle: number): number { return l.r * (1 + 0.2 * Math.sin(3 * angle + l.seed) + 0.1 * Math.sin(5 * angle + l.seed * 2.3) + 0.06 * Math.sin(8 * angle + l.seed * 0.7)); }
 /** A prop on the roadside or in a village: a fence or wall along `pts` (world x, z), or a lamp, sign or well at (x, z) turned by `yaw`. */
 export interface PropSite { key: string; kind: PropKind; seed: number; x: number; z: number; yaw: number; pts: P2[] }
-interface Region { rx: number; rz: number; roads: Road[]; rivers: RiverPlan[]; lakes: LakeSite[]; sites: P2[]; buildings: BuildingSite[]; props: PropSite[] }
+/** An abandoned concrete frame (`buildRuin(seed)`) standing alone in the country: `radius` is the plot it needs (the ground is levelled inside it). */
+export interface RuinSite { key: string; seed: number; x: number; y: number; z: number; yaw: number; radius: number }
+interface Region { rx: number; rz: number; roads: Road[]; rivers: RiverPlan[]; lakes: LakeSite[]; sites: P2[]; buildings: BuildingSite[]; props: PropSite[]; ruins: RuinSite[] }
 interface Sample { x: number; z: number; f: number; i: number; kind: 0 | 1 | 2 | 3; r?: number }
 interface Feature { kind: 0 | 1 | 2 | 3; lake?: LakeSite; road?: Road; river?: RiverPlan; pad?: { x: number; z: number; r: number; h: number; m: number }; region: string }
 
@@ -149,6 +151,13 @@ export class WorldGen {
     return Math.max(0, Math.min(1, e));
   }
 
+  /** True when the regions a `mask` / height sample at (x, z) needs already exist (all 3 x 3 round it): a far-away sample that would make regions (about 100 ms each, in one frame) can check this and skip. */
+  ready(x: number, z: number): boolean {
+    const [rx, rz] = this.regionOf(x, z);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (!this.regions.has(this.rkey(rx + dx, rz + dz))) return false;
+    return true;
+  }
+
   /** What plants should avoid: 255 on a road or in water (nothing grows), 128 on a verge or bank (no trees, grass ok), 0 elsewhere. */
   mask = (x: number, z: number): number => {
     const c = this.near(x, z);
@@ -230,6 +239,8 @@ export class WorldGen {
   lakes(): LakeSite[] { const out: LakeSite[] = []; for (const r of this.regions.values()) out.push(...r.lakes); return out; }
   /** The buildings of the regions that exist now (stable keys). */
   buildings(): BuildingSite[] { const out: BuildingSite[] = []; for (const r of this.regions.values()) out.push(...r.buildings); return out; }
+  /** The abandoned buildings of the regions that exist now (stable keys): rare landmarks, one in about every three regions, and always one a few hundred cells from the start. */
+  ruins(): RuinSite[] { const out: RuinSite[] = []; for (const r of this.regions.values()) out.push(...r.ruins); return out; }
   /** Roads and sites of the regions that exist now. */
   roads(): P2[][] { const out: P2[][] = []; for (const r of this.regions.values()) for (const rd of r.roads) out.push(rd.pts); return out; }
   sites(): P2[] { const out: P2[] = []; for (const r of this.regions.values()) out.push(...r.sites); return out; }
@@ -279,7 +290,7 @@ export class WorldGen {
     const bounds: [number, number, number, number] = [rx * R, rz * R, (rx + 1) * R, (rz + 1) * R];
     const ground = { heightAt: this.base };
     const hasStart = this.start[0] >= bounds[0] && this.start[0] < bounds[2] && this.start[1] >= bounds[1] && this.start[1] < bounds[3];
-    const reg: Region = { rx, rz, roads: [], rivers: [], lakes: [], sites: [], buildings: [], props: [] };
+    const reg: Region = { rx, rz, roads: [], rivers: [], lakes: [], sites: [], buildings: [], props: [], ruins: [] };
     this.regions.set(key, reg);
     const seedN = Math.floor(hash(rx, rz, s) * 1000) + 1;
     const extra = this.o.routeCost;
@@ -319,6 +330,7 @@ export class WorldGen {
     }
     this.placeLakes(reg, key);
     this.placeBuildings(reg, key);
+    this.placeRuins(reg, key, hasStart);
     this.placeProps(reg, key);
   }
 
@@ -408,6 +420,29 @@ export class WorldGen {
       let arr = this.grid.get(k);
       if (!arr) this.grid.set(k, arr = []);
       arr.push({ x: lake.x, z: lake.z, f: id, i: 0, kind: 3, r: reach });
+    }
+  }
+
+  /** Abandoned concrete frames: alone, away from roads, rivers, lakes and villages, on gentle ground (a hilltop is fine), the ground levelled under them. */
+  private placeRuins(reg: Region, key: string, hasStart: boolean) {
+    const R = this.o.region, s = this.seed, b0x = reg.rx * R, b0z = reg.rz * R, RR = 62;
+    if (!hasStart && hash(reg.rx, reg.rz, s + 601) > 0.33) return;
+    const roadPts: P2[] = [];
+    for (const rd of reg.roads) for (let i = 0; i < rd.pts.length; i += 2) roadPts.push(rd.pts[i]);
+    for (let a = 0; a < 80; a++) {
+      let x = b0x + 140 + hash(a, reg.rx * 3, s + 602) * (R - 280), z = b0z + 140 + hash(a, reg.rz * 3, s + 603) * (R - 280);
+      if (hasStart) { const an = hash(a, 5, s + 604) * Math.PI * 2, d = 300 + hash(a, 6, s + 605) * 220; x = this.start[0] + Math.cos(an) * d; z = this.start[1] + Math.sin(an) * d; if (x < b0x + 100 || z < b0z + 100 || x > b0x + R - 100 || z > b0z + R - 100) continue; }
+      else if (Math.hypot(x - this.start[0], z - this.start[1]) < 260) continue;
+      const e = 10, slope = Math.hypot(this.base(x + e, z) - this.base(x - e, z), this.base(x, z + e) - this.base(x, z - e)) / (2 * e);
+      if (slope > 0.1) continue;
+      let ok = true;
+      for (let k = 0; ok && k <= 8; k++) { const q = (k / 8) * Math.PI * 2, c = this.near(k === 8 ? x : x + Math.cos(q) * RR, k === 8 ? z : z + Math.sin(q) * RR); ok = !c.road && !c.river && !c.lake; }
+      for (const p of roadPts) if (ok && Math.hypot(p[0] - x, p[1] - z) < RR + 10) ok = false;
+      if (ok && reg.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < b.radius + RR + 10)) ok = false;
+      if (!ok) continue;
+      const site: RuinSite = { key: key + '#r' + reg.ruins.length, seed: Math.floor(hash(a, reg.rx + reg.rz * 7, s + 606) * 1e6) + 1, x, z, y: this.base(x, z), yaw: hash(a, 9, s + 607) * Math.PI * 2, radius: RR };
+      reg.ruins.push(site); this.addPad({ x, z, r: 46, h: site.y, m: RR }, key);
+      return;
     }
   }
 

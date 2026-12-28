@@ -348,7 +348,7 @@ export class Engine {
   private frame = (now: number) => {
     if (!this.running || this.disposed) return;
     this.budget.update((now - this.last) / 1000, this.time);
-    const dt = Math.min((now - this.last) / 1000, 0.1);
+    const dt = Math.max(0, Math.min((now - this.last) / 1000, 0.1));      // never negative: the first animation-frame timestamp can be OLDER than the time `start()` took (a long synchronous build in between), and a negative dt would run timers backwards (a fire-rate cooldown of 5 s)
     this.last = now;
     this.runFrame(dt, true);
     this.raf = requestAnimationFrame(this.frame);

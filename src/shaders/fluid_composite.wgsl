@@ -118,6 +118,54 @@ fn applyFog(col: vec3<f32>, dist: f32, rdn: vec3<f32>) -> vec3<f32> {
   return mix(col, fogCol, f);
 }
 
+/** Henyey-Greenstein phase function (forward scattering for g > 0), scaled so the isotropic value is about 1/(4 pi) * 4 pi. */
+fn hgPhase(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * c, 1.0e-3), 1.5); }
+
+/** Sunlight reaching a point in the air (one tap of the shadow map: the haze is soft anyway); 1 outside the map. */
+fn fogSun(p: vec3<f32>) -> f32 {
+  shadowTouch();
+  if (shadowU.params.z < 0.5) { return 1.0; }
+  let lp = shadowU.vp * vec4<f32>(p, 1.0);
+  let uv = vec2<f32>(lp.x * 0.5 + 0.5, 0.5 - lp.y * 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || lp.z > 1.0) { return 1.0; }
+  return textureSampleCompareLevel(shadowTex, shadowSamp, uv, lp.z - shadowU.params.x * 1.5);
+}
+
+/**
+ * VOLUMETRIC FOG with SUN SHAFTS: a march from the camera to the surface (or the range), 14 jittered steps. The air's density is `cam.fog.x * cam.atmos.z` per cell, thinning with height
+ * above the camera (`cam.fog.y`); each step adds sunlight that reached it through the shadow map (forward-scattering phase function) plus a sky-coloured ambient glow, and the light
+ * from behind is dimmed by what lies between (Beer-Lambert). Looking towards a low sun through trees this is what makes the shafts.
+ */
+fn volumetricFog(col: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
+  let dens = cam.fog.x * cam.atmos.z;
+  if (dens <= 0.0) { return col; }
+  let ray = camRay(pixelNdc(frag));
+  let maxT = min(dist, cam.fog.w);
+  let steps = 14;
+  let dt = maxT / f32(steps);
+  let jit = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715)) + fract(cam.misc.z * 7.13)));
+  let L = normalize(cam.sun.xyz);
+  let rl = length(ray);
+  let phase = hgPhase(dot(ray / rl, L), 0.55);
+  let sunE = cam.sunCol.xyz * cam.sun.w * (1.0 - 0.85 * cam.atmos.y) * cam.fog.z * 0.045;
+  let amb = cam.skyHor.xyz * 0.06;
+  var T = 1.0;
+  var S = vec3<f32>(0.0);
+  for (var i = 0; i < steps; i++) {
+    let t = (f32(i) + jit) * dt;
+    let P = cam.eye.xyz + ray * t;
+    let sigma = dens * exp(-max(P.y - (cam.eye.y - 8.0), 0.0) * cam.fog.y) * dt;
+    S += T * sigma * (fogSun(P) * phase * sunE + amb);
+    T *= exp(-sigma);
+  }
+  return col * T + S;
+}
+
+/** Everything the air does to the scene: aerial perspective, then the volumetric fog and shafts. */
+fn atmosphereFx(col: vec3<f32>, frag: vec2<f32>, dist: f32, rdn: vec3<f32>) -> vec3<f32> {
+  return volumetricFog(applyFog(col, dist, rdn), frag, dist);
+}
+
 /** Rain: streaks falling in screen space (three layers, nearer = bigger and brighter), brighter in front of dark things, only when it rains. */
 fn rainFx(col: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
   let rain = cam.atmos.w;
@@ -146,9 +194,9 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
   let rdn = normalize(camRay(pixelNdc(frag.xy)));
   let scene = dofScene(p, fxaaScene(p, dims), sd, dims) * sceneAO(p, sd, dims)
     + textureSampleLevel(bloomTex, bloomSamp, (vec2<f32>(p) + vec2<f32>(0.5)) / vec2<f32>(dims), 0.0).rgb;
-  if (cam.info.w > 0.5) { return vec4<f32>(tonemap(rainFx(applyFog(scene, sd, rdn), frag.xy, sd)), 1.0); }   // no fluid this frame
+  if (cam.info.w > 0.5) { return vec4<f32>(tonemap(rainFx(atmosphereFx(scene, frag.xy, sd, rdn), frag.xy, sd)), 1.0); }   // no fluid this frame
   let d = textureLoad(depthTex, p, 0).r;
-  if (d <= 0.0 || sd < d) { return vec4<f32>(tonemap(rainFx(applyFog(scene, sd, rdn), frag.xy, sd)), 1.0); }
+  if (d <= 0.0 || sd < d) { return vec4<f32>(tonemap(rainFx(atmosphereFx(scene, frag.xy, sd, rdn), frag.xy, sd)), 1.0); }
   // Normal from the smoothed depth (pick the smaller one-sided difference at edges).
   // Stencil width ~ one particle spacing in pixels, so lattice-scale depth lumps average out
   // instead of turning into noisy normals (and sparkly glints).
@@ -220,5 +268,5 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
   // Very thin spray is translucent.
   let alpha = smoothstep(0.0, 1.6, t);
-  return vec4<f32>(tonemap(rainFx(applyFog(mix(scene, col, alpha), d, rdn), frag.xy, d)), 1.0);
+  return vec4<f32>(tonemap(rainFx(atmosphereFx(mix(scene, col, alpha), frag.xy, d, rdn), frag.xy, d)), 1.0);
 }

@@ -14,3 +14,6 @@ tools/naga-check/target/
 # full-size recordings: keep out of git (README uses the *-readme.gif copies)
 public/img/castle.gif
 public/img/dam.gif
+
+# raw capture of the world demo flight (65 MB): the compressed engine-readme.gif / .webp are what ship
+public/img/engine4.gif
