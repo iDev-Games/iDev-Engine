@@ -20,6 +20,8 @@
  *
  * Common options:
  *   --url <http://...>   use an already running server instead of starting Vite
+ *   --static <dir>       serve PREBUILT pages from <dir> instead of starting Vite (what `npx idev-engine inspect|sound|...` does, with the package's dist-tools); with --pkg <dist-lib dir>
+ *                        the page's `import 'idev-engine'` resolves to the package, and the current folder is served under /__user/ (see inspect --model)
  *   --page <path>        HTML page to open (default app.html; e.g. examples/crowd.html)
  *   --size 1280x720      window size
  *   --browser <path>     browser executable (auto-detected on Windows/macOS/Linux)
@@ -28,9 +30,10 @@
  *   --script "<steps>"  real key and mouse input with timing, screenshots and checks ("wait 3000; hold W 2000; shot a.png"; `@file` reads a file); see tools/script.mjs
  */
 import { spawn } from 'node:child_process';
-import { existsSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { runInspect, inspectQuery } from './inspect.mjs';
@@ -98,11 +101,35 @@ async function waitHttp(url, ms = 20000) {
   throw new Error(`server did not start: ${url}`);
 }
 
+// ---- prebuilt pages (no Vite): the package's dist-tools, with `idev-engine` mapped to its dist-lib and your project under /__user/ ---------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.wav': 'audio/wav', '.map': 'application/json' };
+async function staticPages(dir, pkgLib) {
+  const site = resolve(dir), user = resolve(process.cwd());
+  const importMap = '<script type="importmap">' + JSON.stringify({ imports: pkgLib ? { 'idev-engine': '/__pkg/idev-engine.js', 'idev-engine/advanced': '/__pkg/advanced.js' } : {} }) + '</script>';
+  const server = createServer((req, rsp) => {
+    const url = decodeURIComponent((req.url || '/').split('?')[0]);
+    let f, rootDir;
+    if (url.startsWith('/__user/')) { rootDir = user; f = join(user, url.slice(8)); }
+    else if (url.startsWith('/__pkg/') && pkgLib) { rootDir = resolve(pkgLib); f = join(rootDir, url.slice(7)); }
+    else { rootDir = site; f = join(site, url === '/' ? 'app.html' : url); }
+    if (!resolve(f).startsWith(rootDir) || !existsSync(f) || statSync(f).isDirectory()) { rsp.writeHead(404); rsp.end('not found'); return; }
+    let body = readFileSync(f);
+    const type = MIME[extname(f)] || 'application/octet-stream';
+    if (extname(f) === '.html') body = Buffer.from(body.toString('utf8').replace('<head>', '<head>' + importMap));
+    rsp.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+    rsp.end(body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  children.push({ kill: () => server.close() });
+  return `http://127.0.0.1:${server.address().port}/`;
+}
+
 // ---- main -------------------------------------------------------------------------------
 async function main() {
   const port = 5100 + Math.floor(Math.random() * 400);
   const dbgPort = 9300 + Math.floor(Math.random() * 400);
   let base = opts.url;
+  if (!base && opts.static) base = await staticPages(String(opts.static), opts.pkg ? String(opts.pkg) : null);
   if (!base) {
     const vite = spawn(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
       cwd: root, stdio: 'ignore',
@@ -111,6 +138,7 @@ async function main() {
     base = `http://127.0.0.1:${port}/`;
     await waitHttp(base + 'app.html');
   }
+  if (!base.endsWith('/')) base += '/';
   const size = (opts.size || (cmd === 'inspect' ? '640x640' : '1280x720')).replace('x', ',');
   const profile = mkdtempSync(join(tmpdir(), 'idev-browser-'));
   profiles.push(profile);

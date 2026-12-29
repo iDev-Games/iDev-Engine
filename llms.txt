@@ -115,6 +115,7 @@ those today, say so to the user instead of faking it.
 |---|---|---|
 | Open a game, frame loop, camera | `Engine.create(canvas)`, `engine.onFrame`, `engine.start()` | `engine.status()` tells you if it is healthy |
 | A game with no particle physics | `Engine.create(canvas, { particles: false })` (tiny stub world, no particle work) | see docs/QUICKSTART.md |
+| A destructible / voxel game on the particle world | `world.addBody(vox, { color, reuse })`, `await world.remove(ids)`, `world.setOccupancy(new OccupancyGrid(size, origin))`, `engine.renderer.customDraws`, `engine.renderer.drawParticleSolids` | docs/guide ("EDITING THE PARTICLE WORLD") |
 | An animal or a jointed model in one call | `spawnAnimal('deer', x, z, { scene })` + `actor.update(dt, env)`; `makeRig(def, { scene })` + `rig.place(...)`, `rig.pose(...)` | `examples/quickstart.html` |
 | Your own 3D objects | `Mesh`, `InstancedMesh`, `Group`, `Material`, `PointLight`, `engine.scene` | PBR, shadows, picking `engine.pickMesh()` |
 | Models from files | `loadGLTF` + `AnimationMixer` | skins and animation work |
@@ -154,6 +155,7 @@ engine.start();
 
 ## Docs
 - [Quickstart](docs/QUICKSTART.md): units and conventions, a first game, `npx idev-engine`. Start here.
+- [Examples](docs/examples/INDEX.md): runnable programs against the public API (quickstart, physics, scene, materials, crowd, world, ...); `npx idev-engine inspect --model my-model.mjs` and `npx idev-engine sound` look at your models and sounds.
 - [Guide](docs/guide/INDEX.md): every subsystem, one topic per file - how to use it, how to look at it (headless GPU browser loop), measured numbers, gotchas (the repository and website also have it as one file, [AI guide](docs/AI_GUIDE.md)).
 - [Models](docs/MODELS.md): generated list of every unit, part, joint and animation clip.
 - [Documentation page](docs.html): install, quickstart, Engine API, crowds, ragdolls, procedural models.

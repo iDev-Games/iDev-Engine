@@ -23,7 +23,7 @@ const QUAD = array<vec2<f32>, 6>(
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> @builtin(position) vec4<f32> {
   let p = pos[ii];
-  if (bitcast<u32>(p.w) >= u32(light.params.w)) { return vec4<f32>(2.0, 2.0, 2.0, 1.0); }
+  if (bitcast<u32>(p.w) >= u32(light.params.w) || vel[ii].w < -1.5) { return vec4<f32>(2.0, 2.0, 2.0, 1.0); }   // water, or a dead particle
   let face = vi / 6u;
   let uv = QUAD[vi % 6u];
   // Axis-aligned for every particle: close enough for a shadow silhouette, and cheap.

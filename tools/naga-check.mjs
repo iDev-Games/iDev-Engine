@@ -32,6 +32,7 @@ const common = r('common.wgsl'), boat = r('boat.wgsl'), nb = r('grid_neighbors.w
 // [name, source, [[entry, stage, constants...]]]
 const MODULES = [
   ['sim', wg(common + '\n' + boat + '\n' + nb + '\n' + T9 + '\n' + r('sim.wgsl')), [['main', 'compute'], ['main', 'compute', 'BONDS=1', 'SLEEP=1'], ['main', 'compute', 'BONDS=1', 'SLEEP=0'], ['main', 'compute', 'BONDS=1', 'MIXED=1']]],
+  ['particle_edit', wg(r('particle_edit.wgsl')), [['removeA', 'compute'], ['removeB', 'compute'], ['place', 'compute']]],
   ['rigid_member', wg(common + '\n' + nb + '\n' + T9 + '\n' + r('rigid_member.wgsl')), [['main', 'compute']]],
   ['crowd_update', common + '\n' + nb + '\n' + r('terrain_height.wgsl') + '\n' + r('crowd_update.wgsl'), [['main', 'compute']]],
   ['crowd_ragdoll', r('terrain_height.wgsl') + '\n' + r('crowd_ragdoll.wgsl'), [['blast', 'compute'], ['spawn', 'compute'], ['step', 'compute'], ['emit', 'compute']]],

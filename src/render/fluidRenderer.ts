@@ -64,6 +64,12 @@ interface Targets {
   bgBloom: GPUBindGroup[];   // [0] sceneColor, [i] bloom[i-1] (used as the source of downsample i and upsample i-1)
 }
 
+/** A custom draw hook of the scene pass: see `FluidRenderer.customDraws`. */
+export interface CustomDraw {
+  draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
+  prepare?(encoder: GPUCommandEncoder): void;
+}
+
 /**
  * Screen-space fluid renderer:
  *   scene -> particle depth -> particle thickness -> bilateral depth blur -> shade.
@@ -77,7 +83,19 @@ export class FluidRenderer {
   /** Skinned render meshes that follow the physics (vehicles). While any exist the vehicle's physics cubes are hidden unless showNodes. */
   softMeshes: SoftMesh[] = [];
   /** Camera-facing impostor quads of far plants (`foliage/impostor.ts`: `ImpostorBatch`): drawn with the opaque scene, lit, shadowed and fogged like it. */
-  impostors: { draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void; prepare?(encoder: GPUCommandEncoder): void }[] = [];
+  impostors: CustomDraw[] = [];
+  /**
+   * YOUR OWN DRAWING in the opaque scene pass (same list as `impostors`): each entry's optional `prepare(encoder)` runs first (a compute pass, e.g. to choose what is visible) and
+   * `draw(pass, camBuf, shadows)` records draws into the scene render pass, which has the scene colour and depth targets (`rgba16float` colour, `r32float` linear depth) and a
+   * `depth32float` depth buffer. `camBuf` is the engine's camera uniform (the `Cam` struct of `shaders/fluid_common.wgsl`, bind it as group 0) and `shadows.bindGroup(pipeline)` the
+   * sun shadow group 1, so your geometry is lit and shadowed like the rest. This is how a voxel game draws its own chunk meshes with per-block colour, light and ambient occlusion. @experimental
+   */
+  get customDraws(): CustomDraw[] { return this.impostors; }
+  /**
+   * Draw the lit solid / grain particles of the particle world? `null` (default) = automatic: yes unless the world is water. Set `false` when you draw the blocks yourself
+   * (`customDraws`) and use the particle world only for the physics, or `true` to force them. @experimental
+   */
+  drawParticleSolids: boolean | null = null;
   /** General-purpose meshes (see render/sceneMesh.ts); `Engine` sets this. Drawn with the crowds, shadowed and fogged like them. */
   meshPass: {
     hasContent(): boolean;
@@ -339,7 +357,7 @@ export class FluidRenderer {
     ];
     this.bgDepth = d.createBindGroup({ layout: this.pDepth.getBindGroupLayout(0), entries: partEntries });
     this.bgThick = d.createBindGroup({ layout: this.pThick.getBindGroupLayout(0), entries: partEntries });
-    this.bgSolid = d.createBindGroup({ layout: this.pSolid.getBindGroupLayout(0), entries: partEntries });
+    this.bgSolid = d.createBindGroup({ layout: this.pSolid.getBindGroupLayout(0), entries: [...partEntries, { binding: 3, resource: { buffer: this.world.colors } }] });
     this.pShadowSolid = await d.createRenderPipelineAsync({
       label: 'shadowSolid', layout: 'auto',
       vertex: { module: shadowSolidMod, entryPoint: 'vs' },

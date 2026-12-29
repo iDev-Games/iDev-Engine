@@ -11,6 +11,7 @@ For an AI assistant (or a person) starting a game with `npm i idev-engine`. Read
 | Length | **1 unit = 0.5 m** (the engine calls it a "cell"). A person's eye is 3.4 high, a car is about 9 long. Models, terrain, physics and the camera all use it. |
 | Axes | **Y is up**, right-handed. Yaw 0 looks along **+Z**; the camera's right-hand side is then **-X**. `heading` of an animal or crowd member: radians about Y, 0 faces +Z. |
 | Angles | Radians. Rotations are quaternions `[x, y, z, w]`; `Object3D.setEuler(x, y, z)` and `eulerQuat(x, y, z)` turn Euler angles (X then Y then Z) into one. |
+| **Field of view** | **Radians almost everywhere, degrees in ONE place.** `engine.camera.fov` (`OrbitCamera`, default 50 degrees = `50 * Math.PI / 180`), `camera.override = { eye, target, fov }`, `perspective(fovY, ...)`, `rasterize(def, { fov })` (0 = orthographic) and every `angle` of a light or joint are RADIANS. `FpsController.fov` is in **DEGREES** (default 72; it converts for you: `fps.fov = 72 - 20 * aim`). Vertical field of view in all cases. |
 | Matrices | Column-major 4x4 (`Float32Array(16)`, translation in 12..14), like WebGL / glTF. |
 | Time | Seconds. `engine.onFrame((dt, t) => ...)`: `dt` is capped at 0.1 s. Physics runs on a fixed 1/60 s tick. |
 | Gravity | -19.62 units/s^2 in the rigid-body world (= 9.81 m/s^2). The first-person controller uses 38 for a snappier jump. |
@@ -103,8 +104,23 @@ check on `window` (for example `window.__game = { engine, score }`). The engine 
 your game is ready instead of guessing a delay: `--ready "!!window.__game"` (it waits for that, then `--wait` more milliseconds, default 3000). `perf` runs at the display's refresh rate, so 60 fps is its ceiling: it
 tells you the game keeps up, not how much headroom it has; for that read `engine.status()` or GPU timings in an `eval`.
 
-The richer tools (model inspector with proportions, sound lab with spectrograms, tours with baselines, timelapse of the day, live modelling
-sessions) live in the repository's `tools/` folder and need its demo pages: clone https://github.com/iDev-Games/iDev-Engine to use them.
+The MODELLER and SOUND tools run from the package too, on prebuilt pages (nothing to clone):
+
+```
+npx idev-engine inspect --model my-model.mjs --views front,q1,head --out sheet.png   # contact sheet + proportions of YOUR model
+npx idev-engine inspect --unit lowpoly-deer                                          # or a built-in unit (ids in docs/MODELS.md)
+npx idev-engine sound --list                                                         # the sound catalogue
+npx idev-engine sound gunshot --out gunshot.png                                      # metrics, lint, a spectrogram picture and a wav
+npx idev-engine sound --play "s => s.explosion()" --out boom.png                     # any sound you can write
+npx idev-engine sound --from recording.wav --name coin                               # turn a recording into synth code
+```
+
+`my-model.mjs` is an ES module whose default export is a `ModelDef`, a function returning one, or `{ model, lowModel?, clips? }`; it may
+`import { lowPolyPerson, LowPoly } from 'idev-engine'` (the command maps that name to the package). Plain JavaScript only (compile TypeScript first, or
+write it as `.mjs`). The inspector's proportion checks compare against a human body, so for an animal or a prop read the pictures and ignore the CHECK flags.
+Everything prints one JSON object and writes its pictures next to where you run it: look at them. `inspect`, `sound`, `fit`, `trace` and `landmarks` are
+available; the tools that drive the repository's demo pages (`tour`, `timelapse`, `budget`, live sessions) still need a clone of https://github.com/iDev-Games/iDev-Engine.
+Runnable examples are in `docs/examples/` (see its INDEX.md): copy a page and its script into a Vite project.
 
 ## 5. Gotchas that cost time
 
@@ -122,4 +138,4 @@ sessions) live in the repository's `tools/` folder and need its demo pages: clon
 
 [guide/INDEX.md](guide/INDEX.md) lists every topic file with what it covers. Good first ones: "Using the library" (meshes, materials, lights, glTF, rigid bodies,
 input, UI, audio, terrain), "Life" (people and animals), "Buildings you can walk into", "Foliage", "Endless world and day/night", and
-[MODELS.md](MODELS.md) for the ready-made units, parts, joints and animation clips. All public names are exported from the package root.
+[examples/INDEX.md](examples/INDEX.md) for runnable programs and [MODELS.md](MODELS.md) for the ready-made units, parts, joints and animation clips. All public names are exported from the package root.

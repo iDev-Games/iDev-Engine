@@ -5,7 +5,7 @@
  */
 
 // ---- renderer internals ------------------------------------------------------------------------------
-export { FluidRenderer } from './render/fluidRenderer';
+export { FluidRenderer, type CustomDraw } from './render/fluidRenderer';
 export { ParticleRenderer } from './render/renderer';
 export { GpuTimer } from './core/timer';
 export { Boat } from './physics/boat';

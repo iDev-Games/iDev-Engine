@@ -10,6 +10,16 @@
 @group(0) @binding(6) var<storage, read_write> bonds: array<u32>;   // [id * BOND_SLOTS + k] = partner id | NONE
 @group(0) @binding(7) var<storage, read> idMap: array<u32>;          // particle id -> current sorted index
 @group(0) @binding(8) var<storage, read_write> sleepBuf: array<u32>;  // per solid id: calm-substep counter, >= SLEEP_FRAMES = asleep
+// STATIC BLOCKS (`world.setOccupancy`): a 3D texture of occupied unit cells (r8uint, non-zero = solid) that solids, debris and grains collide with like cubes, so
+// blocks knocked out from under a wall or roof land on real blocks instead of only the heightfield. occ.on.x = 1 when a grid is set; occ.origin = the cell of texel (0,0,0).
+struct OccU { origin: vec4<i32>, size: vec4<i32>, on: vec4<f32> };
+@group(0) @binding(12) var<uniform> occ: OccU;
+@group(0) @binding(13) var occTex: texture_3d<u32>;
+fn occAt(c: vec3<i32>) -> bool {
+  let l = c - occ.origin.xyz;
+  if (any(l < vec3<i32>(0)) || any(l >= occ.size.xyz)) { return false; }
+  return textureLoad(occTex, vec3<u32>(l), 0).r != 0u;
+}
 // Water surface height per 2 x 2 cell column, u32(height * 16): 64 x 64 columns, written by water_top.wgsl (mixed worlds).
 @group(0) @binding(11) var<uniform> wtop: array<vec4<u32>, 1024>;
 fn waterTopAt(x: f32, z: f32) -> f32 {
@@ -61,6 +71,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let fric = params.sim2.z;
   let maxSpeed = params.sim2.w;
 
+  if (sortedVel[i].w < -1.5) {   // a DEAD particle (`world.remove`): parked, skipped by everything
+    pos[i] = sortedPos[i];
+    vel[i] = sortedVel[i];
+    return;
+  }
   let pw0 = sortedPos[i];
   if (MIXED && !isSolidId(bitcast<u32>(pw0.w))) { return; }   // water: moved by the PBF kernels
   // Pinned solids (the foundation of a dam, set with `Voxels.pinned`): sleepBuf holds 0xffffffff, the particle never moves.
@@ -264,6 +279,46 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (p.z < lo.z) { p.z = lo.z; v.z = abs(v.z) * rest; }
     if (p.z > hi.z) { p.z = hi.z; v.z = -abs(v.z) * rest; }
     if (p.y > hi.y) { p.y = hi.y; v.y = -abs(v.y) * rest; }
+  }
+  // Static blocks: push the particle (a sphere of radius 0.5) out of every occupied unit cell around it, like a cube collider.
+  if (occ.on.x > 0.5) {
+    let c0 = vec3<i32>(floor(p));
+    for (var oz = -1; oz <= 1; oz++) {
+      for (var oy = -1; oy <= 1; oy++) {
+        for (var ox = -1; ox <= 1; ox++) {
+          let c = c0 + vec3<i32>(ox, oy, oz);
+          if (!occAt(c)) { continue; }
+          let lo = vec3<f32>(c);
+          let q = clamp(p, lo, lo + vec3<f32>(1.0));
+          let dq = p - q;
+          let d2 = dot(dq, dq);
+          if (d2 >= 0.25) { continue; }
+          var nn: vec3<f32>;
+          var pen: f32;
+          if (d2 > 1e-8) {
+            let dl = sqrt(d2);
+            nn = dq / dl;
+            pen = 0.5 - dl;
+          } else {   // the centre is inside the cell: leave through the nearest face
+            let toLo = p - lo;
+            let toHi = lo + vec3<f32>(1.0) - p;
+            let m = min(min(min(toLo.x, toLo.y), min(toLo.z, toHi.x)), min(toHi.y, toHi.z));
+            nn = vec3<f32>(0.0);
+            if (m == toLo.x) { nn.x = -1.0; } else if (m == toHi.x) { nn.x = 1.0; } else if (m == toLo.y) { nn.y = -1.0; } else if (m == toHi.y) { nn.y = 1.0; } else if (m == toLo.z) { nn.z = -1.0; } else { nn.z = 1.0; }
+            pen = m + 0.5;
+          }
+          p += nn * pen;
+          let vn = dot(v, nn);
+          if (vn < 0.0) {
+            v -= nn * vn * (1.0 + select(rest, 0.0, status > 1.0));
+            let vt = v - nn * dot(v, nn);
+            let spt = length(vt);
+            let dmax = fric * (-vn);
+            if (spt <= dmax) { v -= vt; } else { v -= vt / spt * dmax; }
+          }
+        }
+      }
+    }
   }
   // Ground: the terrain surface (height + slope), or the plane y = 0.5 above the floor without a terrain.
   let gnd = terrainHeight(p.x, p.z) + 0.5;

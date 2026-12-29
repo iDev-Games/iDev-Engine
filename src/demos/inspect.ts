@@ -1,5 +1,5 @@
 import { Crowd, STATE } from '../crowd/crowd';
-import { UNITS, findUnit } from '../modeling/registry';
+import { UNITS, EXTRA_MODELS, findUnit, type UnitSpec } from '../modeling/registry';
 import { lintModel, lintSmoothness, lintSurfaces } from '../modeling/lint';
 import { rasterize } from '../modeling/raster';
 import { buildModel, type ModelDef, type BuiltModel } from '../modeling/model';
@@ -18,6 +18,24 @@ import type { OrbitCamera } from '../render/camera';
 
 const ORIGIN: [number, number] = [64, 64];
 const ROOT_Y = 0;
+
+/**
+ * Look at YOUR model: `?demo=inspect&model=<url of an ES module>` (the `idev-engine inspect --model file.mjs` command serves your file and does this). The module's default export (or `model`) is a
+ * `ModelDef`, or a function returning one (it may be async), or an object `{ model, lowModel?, clips? }`. It is registered as the unit `user-model` (what `?unit=user-model` and the tools then use).
+ * The module may `import ... from 'idev-engine'` (the command maps that name to the package). Returns the unit id.
+ */
+export async function loadUserModel(url: string): Promise<string> {
+  const mod = await import(/* @vite-ignore */ url);
+  let v = mod.default ?? mod.model ?? mod.def;
+  if (typeof v === 'function') v = await v();
+  if (!v) throw new Error(`loadUserModel: ${url} has no default export (or "model") that is a ModelDef, a function returning one, or { model, lowModel?, clips? }`);
+  const model = v.model ?? v, clips = v.clips ?? mod.clips ?? [];
+  if (!model.parts || !model.joints) throw new Error(`loadUserModel: ${url} did not produce a ModelDef (it needs "parts" and "joints")`);
+  const spec: UnitSpec = { id: 'user-model', era: 'modern', role: 'Your model, loaded from ' + url, model, lowModel: v.lowModel ?? model, clips };
+  const at = EXTRA_MODELS.findIndex((u) => u.id === spec.id);
+  if (at >= 0) EXTRA_MODELS[at] = spec; else EXTRA_MODELS.push(spec);
+  return spec.id;
+}
 
 export interface InspectView { yaw: number; pitch: number; dist: number; ty: number; fov?: number; label: string; /** Where the camera looks in x and z, relative to the model origin (default 0: models are centred; a long gun whose origin is its grip is not). */ tx?: number; tz?: number }
 

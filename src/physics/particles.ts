@@ -10,6 +10,8 @@ import simWgsl from '../shaders/sim.wgsl?raw';
 import waterTopWgsl from '../shaders/water_top.wgsl?raw';
 import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
 import { TerrainGpu } from './terrainGpu';
+import { OccupancyGpu, type OccupancyGrid } from './occupancy';
+import particleEditWgsl from '../shaders/particle_edit.wgsl?raw';
 import type { Terrain } from '../render/terrain';
 
 /** The terrain-height snippet with its two bindings moved to 9 / 10 (the sim and rigid-member kernels already use 0-8). */
@@ -45,6 +47,15 @@ const BOND_OFFSETS: [number, number, number][] = (() => {
 })();
 /** Particle budget for bonded solids (bond buffer = 72 B per particle). */
 const BOND_MAX_PARTICLES = 700_000;
+
+/**
+ * Pack a per-particle colour for `ParticleWorld.addBody({ color })` / `setColors`: `hex` is `0xRRGGBB` (sRGB) and `ao` (0..1, default 1) a baked ambient occlusion that darkens
+ * the cube's faces (bake your own light into the colour: multiply it by the light level). The result is never 0, which would mean "no colour". @experimental
+ */
+export function packParticleColor(hex: number, ao = 1): number {
+  const r = (hex >> 16) & 255, g = (hex >> 8) & 255, b = hex & 255, a = 1 + Math.round(Math.max(0, Math.min(1, ao)) * 254);
+  return ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
+}
 /** Must match SLEEP_FRAMES in sim.wgsl: consecutive calm substeps before a bonded particle falls asleep. */
 const SLEEP_FRAMES = 24;
 
@@ -177,6 +188,8 @@ export class ParticleWorld {
   private counts: GPUBuffer;
   private offsets: GPUBuffer;
   private blockSums: GPUBuffer;
+  /** Per-particle colour by permanent id (packed, see `packParticleColor`; 0 = the procedural stone / rubble / sand). Read by the solid renderer. */
+  readonly colors: GPUBuffer;
   private numCells: number;
   private restDensity = latticeRestDensity();
   /** Depth the pool would have if it lay flat across the tank (used to float the boat at rest level). */
@@ -312,7 +325,7 @@ export class ParticleWorld {
       pass.end();
       this.device.queue.submit([enc.finish()]);
       const r = new Uint32Array(await readBuffer(this.device, this.meterOut, 16));
-      return { bondsAlive: r[0] / 2, free: r[1] };
+      return { bondsAlive: r[0] / 2, free: Math.max(0, r[1] - this.freeIds.length) };   // dead (removed) particles have no bonds either: not debris
     } finally {
       this.meterBusy = false;
     }
@@ -357,6 +370,11 @@ export class ParticleWorld {
   /** Remove all particles (used by model/animation preview scenes that only show crowds). */
   clearParticles() {
     this.count = 0;
+    this.freeIds = [];
+    this.idMapStale = true;
+    const ec = this.device.createCommandEncoder({ label: 'clearColors' });
+    ec.clearBuffer(this.colors);
+    this.device.queue.submit([ec.finish()]);
     this.solidCount = 0;
     this.nSolidMixed = 0;
     this.castleBounds = null;
@@ -400,7 +418,11 @@ export class ParticleWorld {
   ) {
     this.settings = settingsFor(material);
     this.grid = maxGrid;
-    const maxCells = maxGrid[0] * maxGrid[1] * maxGrid[2];
+    // The sparse grid (the default for solid worlds) needs regions * 64 cell counters PLUS regions hash keys in the same buffers, with regions the power of two at or above capacity / 32:
+    // above 262 144 particles that is 16 384 * 65 cells, more than the default 128 x 64 x 128 grid volume (the old size was 64 KB short: a GPU error every frame).
+    let sparseRegions = 256;
+    while (sparseRegions < capacity / 32) sparseRegions *= 2;
+    const maxCells = Math.max(maxGrid[0] * maxGrid[1] * maxGrid[2], sparseRegions * 65);
     this.numCells = maxCells;
     const S = GPUBufferUsage.STORAGE;
     const mk = (size: number, extra = 0, label = '') =>
@@ -414,6 +436,7 @@ export class ParticleWorld {
     this.lambda = mk(capacity * 4, 0, 'lambda');
     this.xsphAcc = mk(vec4s, 0, 'xsphAcc');
     this.idMap = mk(capacity * 4, 0, 'idMap');
+    this.colors = mk(capacity * 4, GPUBufferUsage.COPY_DST, 'colors');
     this.sleepBuf = mk(Math.min(capacity, BOND_MAX_PARTICLES) * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'sleep');
     this.rayBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'ray' });
     this.pickOut = mk(16, GPUBufferUsage.COPY_SRC, 'pickOut');
@@ -475,6 +498,19 @@ export class ParticleWorld {
     return replaced;
   }
 
+  /** Static blocks on the GPU (`setOccupancy`). */
+  occupancyGpu!: OccupancyGpu;
+
+  /**
+   * Make solids, debris and grains collide with a grid of static unit blocks (`OccupancyGrid`) as well as the ground: blocks knocked out from under a wall or roof land on real
+   * blocks, in caves and on floors, not only on the heightfield. Pass null to remove it. The grid covers a window of the world (`grid.origin`, `grid.size`); update it with
+   * `grid.set` / `grid.fillBox` and `grid.flush()` whenever the blocks change. Rigid chunks (clusters promoted to rigid bodies) still use only the ground. @experimental
+   */
+  setOccupancy(g: OccupancyGrid | null) {
+    const replaced = this.occupancyGpu.set(g);
+    if (replaced) this.makeSimBindGroups();
+  }
+
   private makeSimBindGroups() {
     const bg = (p: GPUComputePipeline, bufs: GPUBuffer[]) =>
       this.device.createBindGroup({
@@ -483,6 +519,8 @@ export class ParticleWorld {
           ...[this.params, ...bufs, this.terrainGpu.uniform].map((buffer, binding) => ({ binding, resource: { buffer } })),
           { binding: 10, resource: this.terrainGpu.view },
           { binding: 11, resource: { buffer: this.waterTop } },
+          { binding: 12, resource: { buffer: this.occupancyGpu.uniform } },
+          { binding: 13, resource: this.occupancyGpu.view },
         ],
       });
     const simBufs = [this.sortedPos, this.sortedVel, this.offsets, this.pos, this.vel, this.bonds, this.idMap, this.sleepBuf];
@@ -498,6 +536,7 @@ export class ParticleWorld {
 
   private async buildPipelines() {
     this.terrainGpu = new TerrainGpu(this.device);
+    this.occupancyGpu = new OccupancyGpu(this.device);
     this.waterTop = this.device.createBuffer({ size: 4096 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'waterTop' });
     const mkPipe = (
       code: string,
@@ -762,33 +801,48 @@ export class ParticleWorld {
     this.initialBonds = 0;
     this.pendingBodies = [];
     let regions = 256;
-    while (regions < maxParticles / 32) regions *= 2;
+    while (regions < Math.min(maxParticles, this.capacity) / 32) regions *= 2;   // never more than the buffers were sized for
     this.sparseSlots = regions;
     this.numCells = regions * 64;
   }
 
   /**
-   * Append a bonded body (integer lattice cells, any coordinates) to the running world: positions, bonds between neighbouring
-   * cells, sleep state and initial velocity are uploaded and the particle count grows. Returns the new particle ids
-   * (first .. first + count - 1), or null when the world is full. Combine with `queuePromotion` to make it a rigid body.
+   * Add a bonded body (integer lattice cells, any coordinates) to the running world: positions, bonds between neighbouring
+   * cells, sleep state, colour and initial velocity are uploaded and the particle count grows. Returns the new particle ids
+   * (`ids`; `first` .. `first + count - 1` unless `reuse` filled free ids), or null when the world is full. Combine with `queuePromotion` to make it a rigid body.
+   *
+   * `opts.color`: a colour for the particles (see `packParticleColor`): one value for all (`0xff8800` or a packed colour), an array with one packed colour per cell, or a function of the
+   * cell `(x, y, z, i) => hex | packed`. Without it they use the procedural stone / rubble / sand look.
+   * `opts.reuse`: first fill the ids freed by `remove` (the new particles then do NOT have consecutive ids: use `ids`), so a world that adds and removes blocks does not run out of ids.
    */
   addBody(
     vox: { x: Int32Array; y: Int32Array; z: Int32Array; count: number },
-    opts: { asleep?: boolean; vel?: (x: number, y: number, z: number) => [number, number, number] } = {},
-  ): { first: number; count: number } | null {
+    opts: { asleep?: boolean; vel?: (x: number, y: number, z: number) => [number, number, number]; color?: number | ArrayLike<number> | ((x: number, y: number, z: number, i: number) => number); reuse?: boolean } = {},
+  ): { first: number; count: number; ids: Uint32Array } | null {
     const n = vox.count;
+    const limit = Math.min(this.capacity, BOND_MAX_PARTICLES);
+    const nReuse = opts.reuse ? Math.min(this.freeIds.length, n) : 0;
     const first = this.count;
-    if (n === 0 || first + n > Math.min(this.capacity, BOND_MAX_PARTICLES)) return null;
+    if (n === 0 || first + (n - nReuse) > limit) return null;
+    if (nReuse > 0) this.syncIdMap();
+    const idList = new Uint32Array(n);
+    for (let i = 0; i < n; i++) idList[i] = i < nReuse ? this.freeIds[this.freeIds.length - 1 - i] : first + (i - nReuse);
     const data = new Float32Array(n * 4);
-    const ids = new Uint32Array(data.buffer);
+    const dataIds = new Uint32Array(data.buffer);
     const vel = new Float32Array(n * 4);
     const key = (x: number, y: number, z: number) => ((x + 4096) * 8192 + (y + 4096)) * 8192 + (z + 4096);
     const index = new Map<number, number>();
+    const colors = new Uint32Array(n);
+    const c = opts.color;
     for (let i = 0; i < n; i++) {
       data[i * 4] = vox.x[i] + 0.5; data[i * 4 + 1] = vox.y[i] + 0.5; data[i * 4 + 2] = vox.z[i] + 0.5;
-      ids[i * 4 + 3] = first + i;
+      dataIds[i * 4 + 3] = idList[i];
       index.set(key(vox.x[i], vox.y[i], vox.z[i]), i);
       if (opts.vel) { const v = opts.vel(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]); vel[i * 4] = v[0]; vel[i * 4 + 1] = v[1]; vel[i * 4 + 2] = v[2]; }
+      if (c !== undefined) {
+        const v = typeof c === 'number' ? c : typeof c === 'function' ? c(vox.x[i], vox.y[i], vox.z[i], i) : c[i];
+        colors[i] = v <= 0xffffff ? packParticleColor(v) : v >>> 0;
+      }
     }
     const bonds = new Uint32Array(n * BOND_SLOTS).fill(BOND_NONE);
     let nBonds = 0;
@@ -796,19 +850,134 @@ export class ParticleWorld {
       for (let k = 0; k < BOND_SLOTS; k++) {
         const o = BOND_OFFSETS[k];
         const j = index.get(key(vox.x[i] + o[0], vox.y[i] + o[1], vox.z[i] + o[2]));
-        if (j !== undefined) { bonds[i * BOND_SLOTS + k] = first + j; nBonds++; }
+        if (j !== undefined) { bonds[i * BOND_SLOTS + k] = idList[j]; nBonds++; }
       }
     }
     const q = this.device.queue;
-    q.writeBuffer(this.pos, first * 16, data);
-    q.writeBuffer(this.vel, first * 16, vel);
-    q.writeBuffer(this.bonds, first * BOND_SLOTS * 4, bonds);
-    q.writeBuffer(this.sleepBuf, first * 4, new Uint32Array(n).fill(opts.asleep ? SLEEP_FRAMES : 0));
-    this.count += n;
+    const sleepV = opts.asleep ? SLEEP_FRAMES : 0;
+    const nApp = n - nReuse;
+    if (nApp > 0) {
+      q.writeBuffer(this.pos, first * 16, data, nReuse * 4, nApp * 4);
+      q.writeBuffer(this.vel, first * 16, vel, nReuse * 4, nApp * 4);
+      q.writeBuffer(this.bonds, first * BOND_SLOTS * 4, bonds, nReuse * BOND_SLOTS, nApp * BOND_SLOTS);
+      q.writeBuffer(this.sleepBuf, first * 4, new Uint32Array(nApp).fill(sleepV));
+      q.writeBuffer(this.colors, first * 4, colors, nReuse, nApp);
+      this.idMapStale = true;
+    }
+    if (nReuse > 0) {
+      // the reused ids are DEAD slots: a kernel writes the new particles into them (the CPU does not know where in `pos` they live)
+      const stride = 32, st = new Uint32Array(nReuse * stride), stf = new Float32Array(st.buffer);
+      for (let k = 0; k < nReuse; k++) {
+        const b = k * stride;
+        st[b] = idList[k];
+        for (let e = 0; e < 4; e++) { stf[b + 1 + e] = data[k * 4 + e]; stf[b + 5 + e] = vel[k * 4 + e]; }
+        st[b + 4] = dataIds[k * 4 + 3];
+        st[b + 9] = colors[k]; st[b + 10] = sleepV;
+        for (let sl = 0; sl < BOND_SLOTS; sl++) st[b + 11 + sl] = bonds[k * BOND_SLOTS + sl];
+      }
+      this.freeIds.length -= nReuse;
+      this.runEdit('place', st, nReuse);
+    }
+    this.count += nApp;
     this.solidCount = this.count;
     this.initialBonds += nBonds / 2;
-    return { first, count: n };
+    return { first: nReuse > 0 ? idList[0] : first, count: n, ids: idList };
   }
+
+  // ---------------------------------------------------------------------------------------------------------------- removing and recolouring particles
+  /** Ids freed by `remove` that `addBody(..., { reuse: true })` fills first. */
+  private freeIds: number[] = [];
+  /** True while the id map (id -> index in `pos`) may not match `pos` (particles were added or the world was reset since the last sort). */
+  private idMapStale = true;
+  private editBGL: GPUBindGroupLayout | null = null;
+  private pEdit: { removeA: GPUComputePipeline; removeB: GPUComputePipeline; place: GPUComputePipeline } | null = null;
+
+  /** Particles that are alive: `count` minus the dead ones waiting for reuse. */
+  get liveCount(): number { return this.count - this.freeIds.length; }
+  /** How many removed particles' ids are waiting for `addBody(..., { reuse: true })`. */
+  get freeCount(): number { return this.freeIds.length; }
+
+  /** Sort once so the id map matches `pos`, and bring `pos` / `vel` into the sorted order (what the frame loop does anyway, needed when particles were just added). */
+  private syncIdMap() {
+    if (!this.idMapStale || this.count === 0) { this.idMapStale = false; return; }
+    const groups = Math.ceil(this.count / WG), cellGroups = Math.ceil(this.numCells / SCAN_WG);
+    const e1 = this.device.createCommandEncoder({ label: 'syncIdMap' });
+    this.encodeSort(e1, undefined, -1, groups, cellGroups);
+    e1.copyBufferToBuffer(this.sortedPos, 0, this.pos, 0, this.count * 16);
+    e1.copyBufferToBuffer(this.sortedVel, 0, this.vel, 0, this.count * 16);
+    this.device.queue.submit([e1.finish()]);
+    this.idMapStale = false;
+  }
+
+  private editPipelines() {
+    if (this.pEdit) return this.pEdit;
+    const mod = this.device.createShaderModule({ label: 'particleEdit', code: particleEditWgsl.replaceAll('@workgroup_size(64)', `@workgroup_size(${WG})`) });
+    // one explicit layout for all three entry points (each uses a different subset of the bindings, which 'auto' layouts would not share)
+    const C = GPUShaderStage.COMPUTE;
+    this.editBGL = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: C, buffer: { type: 'storage' } }, { binding: 2, visibility: C, buffer: { type: 'storage' } }, { binding: 3, visibility: C, buffer: { type: 'storage' } },
+        { binding: 4, visibility: C, buffer: { type: 'read-only-storage' } },
+        { binding: 5, visibility: C, buffer: { type: 'storage' } }, { binding: 6, visibility: C, buffer: { type: 'storage' } }, { binding: 7, visibility: C, buffer: { type: 'storage' } },
+      ],
+    });
+    const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.editBGL] });
+    const mk = (entryPoint: string) => this.device.createComputePipeline({ label: entryPoint, layout, compute: { module: mod, entryPoint } });
+    this.pEdit = { removeA: mk('removeA'), removeB: mk('removeB'), place: mk('place') };
+    return this.pEdit;
+  }
+
+  /** Run the edit kernels over `entries` staged entries; returns the (still mapped-able) stage buffer so a caller can read verdicts back. */
+  private runEdit(kind: 'remove' | 'place', stage: Uint32Array, entries: number): GPUBuffer {
+    const pe = this.editPipelines(), d = this.device;
+    const buf = d.createBuffer({ size: Math.max(16, stage.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, label: 'editStage' });
+    d.queue.writeBuffer(buf, 0, stage as unknown as GPUAllowSharedBufferSource);
+    const u = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'editU' });
+    d.queue.writeBuffer(u, 0, new Uint32Array([entries, this.count, Math.min(this.capacity, BOND_MAX_PARTICLES), 0]));
+    const bg = d.createBindGroup({
+      layout: this.editBGL!,
+      entries: [u, this.pos, this.vel, this.bonds, this.idMap, this.sleepBuf, this.colors, buf].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    });
+    const bgFor = (_p: GPUComputePipeline) => bg;
+    const enc = d.createCommandEncoder({ label: 'particleEdit' });
+    const pass = enc.beginComputePass({ label: kind });
+    const groups = Math.ceil(entries / WG);
+    for (const p of kind === 'remove' ? [pe.removeA, pe.removeB] : [pe.place]) { pass.setPipeline(p); pass.setBindGroup(0, bgFor(p)); pass.dispatchWorkgroups(groups); }
+    pass.end();
+    d.queue.submit([enc.finish()]);
+    return buf;
+  }
+
+  /**
+   * REMOVE particles from the running world: each becomes dead (its bonds are cut at both ends, it is parked out of the way, skipped by the solver, the renderer and the shadow
+   * pass) and its id is kept for `addBody(vox, { reuse: true })`. The returned promise resolves with the ids that WERE removed; an id is skipped when it is not a solid particle, is
+   * already dead, or belongs to a rigid chunk (a promoted cluster: wait for the chunk to break, or do not promote it). Works on solid worlds (`world.initEmptySolid`); water particles
+   * cannot be removed. Dead particles still sit in `count` and cost a little in the sort (not in the solver): `liveCount` is what is alive. @experimental
+   */
+  async remove(ids: ArrayLike<number>): Promise<number[]> {
+    const n = ids.length;
+    if (n === 0 || !this.isDestructible) return [];
+    this.syncIdMap();
+    const st = new Uint32Array(n * 2);
+    for (let i = 0; i < n; i++) st[i] = ids[i] < this.solidCount ? ids[i] >>> 0 : 0xffffffff;   // water ids (mixed worlds) are not removable
+    const buf = this.runEdit('remove', st, n);
+    const back = new Uint32Array(await readBuffer(this.device, buf, n * 8));
+    buf.destroy();
+    const removed: number[] = [], seen = new Set<number>();
+    for (let i = 0; i < n; i++) if (back[n + i] === 1 && !seen.has(st[i])) { seen.add(st[i]); removed.push(st[i]); }
+    for (const id of removed) this.freeIds.push(id);
+    return removed;
+  }
+
+  /** Set the colour of `colors.length` consecutive particle ids starting at `first` (packed with `packParticleColor`, or 0 for the procedural look). */
+  setColors(first: number, colors: ArrayLike<number>): void {
+    const a = new Uint32Array(colors.length);
+    for (let i = 0; i < a.length; i++) { const v = colors[i]; a[i] = v <= 0xffffff && v !== 0 ? packParticleColor(v) : v >>> 0; }
+    this.device.queue.writeBuffer(this.colors, first * 4, a);
+  }
+  /** Set one particle's colour (`0xRRGGBB`, or a packed colour; 0 restores the procedural look). */
+  setColor(id: number, color: number): void { this.setColors(id, [color]); }
 
   /**
    * Turn groups of particles (already added with `addBody`) into rigid bodies at the start of the next frame (the id map must
@@ -850,7 +1019,7 @@ export class ParticleWorld {
     return {
       bondsInitial: this.initialBonds, bondsAlive: alive,
       brokenPct: +(100 * (1 - alive / Math.max(1, this.initialBonds))).toFixed(2),
-      freeParticles: free, maxY: +maxY.toFixed(2), particles: nSolid,
+      freeParticles: Math.max(0, free - this.freeIds.length), maxY: +maxY.toFixed(2), particles: nSolid,
     };
   }
 
@@ -942,6 +1111,7 @@ export class ParticleWorld {
   ) {
     const groups = Math.ceil(this.count / WG);
     const cellGroups = Math.ceil(this.numCells / SCAN_WG);
+    this.occupancyGpu.sync();
     if (this.pendingBodies.length > 0) {
       // Runtime bodies: sort once so the id map knows the new particles, bring pos / vel into that order, then promote.
       const list = this.pendingBodies;
@@ -952,6 +1122,7 @@ export class ParticleWorld {
       e1.copyBufferToBuffer(this.sortedVel, 0, this.vel, 0, this.count * 16);
       this.device.queue.submit([e1.finish()]);
       for (const b of list) this.rigid.promoteGroups(b.groups, b.grip, b.base);
+      this.idMapStale = false;
     }
     if (this.blastPending && this.isDestructible) {
       this.blastPending = false;
@@ -965,6 +1136,7 @@ export class ParticleWorld {
       if (mode !== 'sim') this.encodeSort(encoder, timer, s === 0 ? sortSlot : -1, groups, cellGroups);
       if (mode !== 'sort') this.encodeSim(encoder, timer, s === 0 ? simSlot : -1, groups);
     }
+    if (mode !== 'sim') this.idMapStale = false;   // every substep sorted: the id map matches `pos` again
   }
 
   private encodeSim(encoder: GPUCommandEncoder, timer: GpuTimer | undefined, slot: number, groups: number) {

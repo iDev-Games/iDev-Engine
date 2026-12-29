@@ -412,7 +412,7 @@ export class Engine {
     for (const m of this.mixers) m.update(dt);
     for (const l of this.listeners) l(dt, this.time);
     if (render) {
-      this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.world.settings.material !== 'water' });
+      this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.fluid.drawParticleSolids ?? this.world.settings.material !== 'water' });
       this.timer.encodeResolve(encoder);
     }
     this.device.queue.submit([encoder.finish()]);

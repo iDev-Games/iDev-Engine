@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.2
+
+From the second report of the first outside game (a voxel game that used the particle world for debris):
+
+- Fixed: a solid world of more than 262,144 particles raised a GPU error every frame (the sparse grid's buffers were 64 KB short above that; the game had capped itself at 200,000). `initEmptySolid` also clamps to the world capacity.
+- `await world.remove(ids)`: remove particles from a running solid world (bonds cut, parked, skipped by solver, renderer and shadows, ids freed). `world.liveCount`, `world.freeCount`; `addBody(vox, { reuse: true })` fills the freed ids and returns `ids`.
+- Per-particle colour: `addBody(vox, { color })`, `world.setColors`, `world.setColor`, `packParticleColor(hex, ao)`. A colour replaces the procedural stone look and can carry baked ambient occlusion.
+- Static blocks for the solver: `world.setOccupancy(new OccupancyGrid(size, origin))`. Debris, rubble and grains collide with real unit blocks (caves, floors, under roofs), not only the heightfield.
+- The two seams the game had to find in the bundle are now public and documented: `engine.renderer.customDraws` (your own drawing in the scene pass, with a compute `prepare`) and `engine.renderer.drawParticleSolids` (draw none of the particle world's cubes).
+- Smoke tests "capacity: ..." and "particle world editing: ...".
+- The modeller and sound tools now work from the npm package: `npx idev-engine inspect --model my-model.mjs` (a contact sheet and proportions of YOUR model), `sound` (measure, lint, spectrogram, recording to code), `fit`, `trace`, `landmarks`, on prebuilt pages (`dist-tools`). Your model module may `import ... from 'idev-engine'`.
+- The examples ship in the package as `docs/examples/` with their imports pointing at `idev-engine` (copy a page and a script into a Vite project), with an index.
+- QUICKSTART: field of view units (radians everywhere, degrees only in `FpsController.fov`).
+
 ## 0.8.1
 
 From the first outside game built on the package (an AI coding session that had to write its own harness and grep a 389 KB guide):

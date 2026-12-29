@@ -13,7 +13,7 @@ import { GpuTimer } from './core/timer';
 import { Siege } from './battle/siege';
 import { VehicleRig } from './vehicle/rig';
 import { Ragdoll } from './demos/ragdoll';
-import { Inspector } from './demos/inspect';
+import { Inspector, loadUserModel } from './demos/inspect';
 import { SoftMesh } from './render/softMesh';
 import { castleModel } from './modeling/castle';
 
@@ -303,6 +303,8 @@ async function main() {
       world.clearParticles();
       boat.enabled = false;
       toolsEl.style.display = 'none';
+      const own = query.get('model');   // ?model=<module url>: your own ModelDef (idev-engine inspect --model file.mjs)
+      if (own) query.set('unit', await loadUserModel(own));
       inspector = await Inspector.create(device, world, fluid, camera, query);
       return;
     }

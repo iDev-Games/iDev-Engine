@@ -5,6 +5,9 @@
 // Everything is procedural; PBR-lit; shares sky / depth / water refraction with the rest of the scene.
 @group(0) @binding(1) var<storage, read> pos: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> vel: array<vec4<f32>>;
+// Per-particle colour by permanent id (`world.setColors`, `addBody(..., { color })`): bytes R, G, B and A, where A = 0 means "no colour: the procedural stone / rubble / sand"
+// and A = 1 + 254 x ambient occlusion otherwise (255 = unoccluded). The colour is sRGB.
+@group(0) @binding(3) var<storage, read> colors: array<u32>;
 
 struct VSOut {
   @builtin(position) clip: vec4<f32>,
@@ -16,6 +19,7 @@ struct VSOut {
   @location(5) @interpolate(flat) face: u32,
   @location(6) @interpolate(flat) speed: f32,
   @location(7) @interpolate(flat) cls: f32,           // 0 stone, 1 vehicle body paint, 2 tyre
+  @location(8) @interpolate(flat) tint: vec4<f32>,    // custom colour (linear) in rgb, ambient occlusion in w; w = -1 when the particle has none
 };
 
 // Cube face basis: n = outward normal, t x b = n (so triangles wind counter-clockwise seen from outside).
@@ -52,7 +56,13 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VSOut
   if (bitcast<u32>(p.w) >= u32(cam.misc.x)) {   // water particle: drawn by the fluid passes
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.worldPos = p.xyz; o.normal = vec3<f32>(0.0, 1.0, 0.0); o.uv = vec2<f32>(0.0);
-    o.idHash = 0.0; o.status = 0.0; o.face = 0u; o.speed = 0.0; o.cls = 0.0;
+    o.idHash = 0.0; o.status = 0.0; o.face = 0u; o.speed = 0.0; o.cls = 0.0; o.tint = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    return o;
+  }
+  if (v.w < -1.5) {                              // a dead particle (`world.remove`)
+    o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.worldPos = p.xyz; o.normal = vec3<f32>(0.0, 1.0, 0.0); o.uv = vec2<f32>(0.0);
+    o.idHash = 0.0; o.status = 0.0; o.face = 0u; o.speed = 0.0; o.cls = 0.0; o.tint = vec4<f32>(0.0, 0.0, 0.0, -1.0);
     return o;
   }
   let face = vi / 6u;
@@ -77,6 +87,13 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VSOut
   o.face = face;
   o.speed = length(v.xyz);
   let pid = bitcast<u32>(p.w);
+  let cp = colors[pid];
+  let ca = cp >> 24u;
+  o.tint = vec4<f32>(-1.0);
+  if (ca > 0u) {
+    let srgb = vec3<f32>(f32(cp & 255u), f32((cp >> 8u) & 255u), f32((cp >> 16u) & 255u)) / 255.0;
+    o.tint = vec4<f32>(pow(srgb, vec3<f32>(2.2)), f32(ca - 1u) / 254.0);
+  }
   o.cls = 0.0;
   if (cam.veh.w > 0.5 && v.w > 1.15) { o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0); }   // a skinned mesh (castle) stands in for every BONDED node
   if (cam.misc.w > 0.5 && pid >= u32(cam.misc.w)) {
@@ -187,6 +204,11 @@ fn fs(in: VSOut) -> Out {
     albedo = mix(vec3<f32>(0.52, 0.41, 0.24), vec3<f32>(0.66, 0.54, 0.32), in.idHash) * (0.9 + 0.2 * vnoise3(wp * 9.0));
     ao = 0.75 + 0.25 * smoothstep(0.0, 0.2, edge);
     rough = 0.98;
+  }
+  // A custom per-particle colour replaces the stone / rock / sand tone (the block bevel, joint and edge darkening in `ao` still shape it) and brings its own ambient occlusion.
+  if (in.tint.w >= 0.0) {
+    albedo = in.tint.rgb * (0.93 + 0.14 * in.idHash);
+    ao *= in.tint.w;
   }
   // Fast-moving debris is dusted with pale powder.
   albedo = mix(albedo, vec3<f32>(0.60, 0.56, 0.50), 0.30 * smoothstep(10.0, 35.0, in.speed) * select(1.0, 0.0, in.cls > 0.5));

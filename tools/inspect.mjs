@@ -13,13 +13,14 @@
  * Outputs: the contact sheet (--out), `<out>.proportions.json` and, with --ref, `<out>.ref.png`. Prints one JSON object.
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, relative } from 'node:path';
 import { runRefs } from './refcompare.mjs';
 
 const DEFAULT_VIEWS = 'front,back,left,right,q1,q2,q3,top,head,torso,legs,hands';
 
 export function inspectQuery(opts) {
   const q = new URLSearchParams({ demo: 'inspect', unit: String(opts.unit || 'legionary') });
+  if (opts.model) { q.set('model', '/__user/' + relative(process.cwd(), resolve(String(opts.model))).split(String.fromCharCode(92)).join('/')); q.set('unit', 'user-model'); }   // YOUR model (needs --static: the page then loads it from your folder)
   if (opts.clip) q.set('clip', String(opts.clip));
   if (opts.phase !== undefined) q.set('phase', String(opts.phase));
   if (opts.hide) q.set('hide', String(opts.hide));
@@ -61,7 +62,7 @@ export async function runInspect({ opts, evalJs, send, sleep, out }) {
   await evalJs('window.__imgs = []');
   for (const t of tiles) await evalJs(`window.__imgs.push(${JSON.stringify('data:image/png;base64,' + t.data)})`);
   const cols = Number(opts.cols || 4), tile = Number(opts.tile || 420);
-  const title = `${opts.unit || 'legionary'}  clip=${opts.clip || 'idle'}${opts.hide ? '  hide=' + opts.hide : ''}${opts.only ? '  only=' + opts.only : ''}`;
+  const title = `${opts.model ? String(opts.model) : (opts.unit || 'legionary')}  clip=${opts.clip || 'idle'}${opts.hide ? '  hide=' + opts.hide : ''}${opts.only ? '  only=' + opts.only : ''}`;
   const sheet = await evalJs(`(async()=>{
     const labels=${JSON.stringify(tiles.map((t) => t.label))}, cols=${cols}, T=${tile}, rows=Math.ceil(labels.length/cols), top=34;
     const im0=await new Promise(r=>{const x=new Image(); x.onload=()=>r(x); x.src=window.__imgs[0];}); const TH=Math.round(T*im0.height/im0.width);

@@ -9,6 +9,13 @@
  *                                                                         whether the game keeps up, not how much headroom it has (for headroom use the engine's own `engine.status()` / GPU timer in an eval)
  *   npx idev-engine doctor                                               is there a browser, does it have WebGPU?
  *
+ * The MODELLER and SOUND tools of the repository also run from the package (prebuilt pages, nothing to clone): each prints one JSON object and writes pictures next to where you run it.
+ *   npx idev-engine inspect --model my-model.mjs [--views front,q1,head] [--out sheet.png]   contact sheet + proportions of YOUR model (an ES module: default export a ModelDef, or a function returning one;
+ *                                         it may `import { lowPoly... } from 'idev-engine'`); or a built-in unit: --unit lowpoly-deer (ids in docs/MODELS.md)
+ *   npx idev-engine sound [name] [--play "s => s.gunshot()"] [--ref real.wav]   measure a sound, lint it against its kind, write a spectrogram picture and a wav; no name = the catalogue
+ *   npx idev-engine sound --from recording.wav --name coin   fit a recording to a synth recipe and write TypeScript
+ *   npx idev-engine fit | trace | landmarks    fit a parametric model to silhouettes, trace a model from a reference sheet, compare a face profile (see docs/guide/ and `idev.mjs` header)
+ *
  * <target> is one of
  *   http://localhost:5173/        a URL (your dev server is already running)
  *   .  or  ./my-game              a folder with a Vite project: the Vite dev server of the project is started (and stopped when done); use --page game.html for a page other than index.html
@@ -21,7 +28,7 @@
  * Exit code 0 = ran, 2 = bad usage, 4 = a script `check` failed, 1 = something broke. `errors` in the JSON is what the page logged as errors: read it first, then LOOK at the picture.
  * No dependencies: Node 22+ (WebSocket built in), or Node 18+ with the `ws` package installed (the engine depends on it).
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -43,8 +50,15 @@ for (let i = 0; i < argv.length; i++) {
     if (next === undefined || next.startsWith('--')) opts[k] = true; else { opts[k] = next; i++; }
   } else positional.push(argv[i]);
 }
+const TOOL_COMMANDS = ['inspect', 'sound', 'fit', 'trace', 'landmarks'];
+if (TOOL_COMMANDS.includes(cmd)) {
+  // the repository's modeller and sound tools, run on the prebuilt pages in dist-tools with `idev-engine` mapped to dist-lib
+  const pkg = join(here, '..');
+  const r = spawnSync(process.execPath, [join(pkg, 'tools', 'idev.mjs'), cmd, ...argv, '--static', join(pkg, 'dist-tools'), '--pkg', join(pkg, 'dist-lib')], { stdio: 'inherit' });
+  process.exit(r.status ?? 1);
+}
 if (!['shot', 'eval', 'perf', 'doctor'].includes(cmd)) {
-  console.error('usage: idev-engine <shot|eval|perf|doctor> <url | folder | page.html> [options]   (see the top of bin/idev-engine.mjs or docs/QUICKSTART.md)');
+  console.error('usage: idev-engine <shot|eval|perf|doctor> <url | folder | page.html> [options]   |   idev-engine <inspect|sound|fit|trace|landmarks> [options]   (see the top of bin/idev-engine.mjs or docs/QUICKSTART.md)');
   process.exit(2);
 }
 
