@@ -65,6 +65,16 @@ engine.start();
 `engine.onFrame(...)` for your logic -> `engine.start()`. Anything you add to the scene that is a `Mesh`, `InstancedMesh`, `Group`, `PointLight`
 or `Terrain` is drawn, shadowed and picked (`engine.pickMesh(x, y)`, `engine.raycast(o, d)`).
 
+## Modelling: the conventions people get wrong
+
+- A model is `{ name, joints: [{ name, parent?, offset: [x, y, z] }], parts: [{ name, joint, shape, size, pos?, rot?, color }] }`. Parents come before children; `offset` is relative to the parent joint. A wrong field throws an error that names it.
+- `size` is the FULL size in cells (a sphere of `size: [2, 2, 2]` has radius 1). Cylinders, cones and capsules stand along **Y**.
+- `shape: 'lathe'` spins `profile: [[radius, y], ...]` round **Y**, listed from either end; faces point outward (`inside: true` for a lining). `PolyMesh.lathe` takes the same pairs.
+- `torusGeometry` already lies **flat** (in the XZ plane): do not rotate it to make a ring on the floor.
+- **Check the shape before you look at it in the game:** `npx idev-engine inspect --model my-model.mjs --views ortho` draws front, side and top to one scale with the dimensions.
+- **Model to blocks:** `const c = voxelizeModel(model, { scale: 4, origin: [x, y, z], solid: true }); world.addBody(c, { color: c.color });` (cells must be 0 to 255; `solid` fills the inside).
+- Smooth sculpted shapes: the `sdf` export (`sdf.sphere`, `sdf.capsule`, `sdf.smoothUnion`, ... then `new Geometry(sdf.meshSdf(shape, { min, max, cell }))`).
+
 ## 3. The pieces you will want
 
 | I want | Use |

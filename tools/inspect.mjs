@@ -34,6 +34,15 @@ export async function runInspect({ opts, evalJs, send, sleep, out }) {
   mkdirSync(dirname(outFile), { recursive: true });
   const shoot = async () => (await send('Page.captureScreenshot', { format: 'png' })).data;
   if (!opts.fast) await sleep(1500);       // `fast` (live session): the caller already waited for rendered frames
+  if (opts.views === 'ortho') {            // front, side and top to one scale with dimensions, drawn by the CPU rasteriser
+    const o = await evalJs('__engine.inspect().orthoSheet()');
+    if (!o || o.__error) { out.error = o?.__error ?? 'orthoSheet failed'; return; }
+    writeFileSync(outFile, Buffer.from(o.png.split(',')[1], 'base64'));
+    delete o.png;
+    out.sheet = outFile;
+    out.dimensions = o;
+    return;
+  }
   const tiles = [];
   let legend = [];
   await evalJs('__engine.inspect().setInfo(false)');                 // the info panel is for people at the viewer, not for the contact sheet

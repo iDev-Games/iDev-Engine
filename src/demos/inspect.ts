@@ -2,7 +2,7 @@ import { Crowd, STATE } from '../crowd/crowd';
 import { UNITS, EXTRA_MODELS, findUnit, type UnitSpec } from '../modeling/registry';
 import { lintModel, lintSmoothness, lintSurfaces } from '../modeling/lint';
 import { rasterize } from '../modeling/raster';
-import { buildModel, type ModelDef, type BuiltModel } from '../modeling/model';
+import { buildModel, type ModelDef, type BuiltModel, buildRestModel } from '../modeling/model';
 import type { ParticleWorld } from '../physics/particles';
 import type { FluidRenderer } from '../render/fluidRenderer';
 import type { OrbitCamera } from '../render/camera';
@@ -278,6 +278,59 @@ export class Inspector {
     c.width = r.width; c.height = r.height;
     c.getContext('2d')!.putImageData(new ImageData(r.rgba, r.width, r.height), 0, 0);
     return c.toDataURL('image/png');
+  }
+
+  /**
+   * FRONT, SIDE and TOP of the model, orthographic and to ONE common scale, with its width, height and depth written on them and a grid line every cell (heavier at the model's origin):
+   * the quickest way to check a shape you wrote in code. Returns the sheet as a PNG data URL and the measurements (cells; 1 cell = 0.5 m). `inspect --views ortho` calls it.
+   */
+  orthoSheet(px = 420): { png: string; size: [number, number, number]; metres: [number, number, number]; min: [number, number, number]; max: [number, number, number] } {
+    const b = buildRestModel(this.def), f = new Float32Array(b.vertices);
+    const min: [number, number, number] = [1e9, 1e9, 1e9], max: [number, number, number] = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < b.vertexCount; i++) for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], f[i * 8 + a]); max[a] = Math.max(max[a], f[i * 8 + a]); }
+    const size = [0, 1, 2].map((a) => max[a] - min[a]) as [number, number, number];
+    const k = px / (Math.max(...size) || 1);                     // pixels per cell, the same in all three panels
+    const pad = 46, gap = 16, round = (v: number) => +v.toFixed(2);
+    // across / up: which model axis runs to the right and upwards on screen, and its direction
+    const views = [
+      { title: 'front (looking along -Z)', yaw: 0, pitch: 0, across: 0, ax: 1, up: 1, uy: 1 },
+      { title: 'side (front +Z to the right)', yaw: -Math.PI / 2, pitch: 0, across: 2, ax: 1, up: 1, uy: 1 },
+      { title: 'top (front +Z at the bottom)', yaw: 0, pitch: Math.PI / 2 - 1e-4, across: 0, ax: 1, up: 2, uy: -1 },
+    ];
+    const panels = views.map((v) => ({ v, w: Math.max(1, Math.round(size[v.across] * k)), h: Math.max(1, Math.round(size[v.up] * k)) }));
+    const c = document.createElement('canvas');
+    c.width = panels.reduce((n, p) => n + Math.max(p.w, 180) + pad + gap, gap);
+    c.height = Math.max(...panels.map((p) => p.h)) + pad * 2 + 24;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#5b6270'; g.fillRect(0, 0, c.width, c.height);
+    let left = gap;
+    const floor = c.height - pad;
+    for (const p of panels) {
+      const { v, w, h } = p, x0 = left + pad, y0 = floor - h;
+      const axis = 'XYZ';
+      g.font = 'bold 13px system-ui'; g.fillStyle = '#fff'; g.fillText(v.title, x0, 18);
+      // grid: one line per cell (every 5 or 10 cells for big models), the origin line heavier
+      const step = k >= 8 ? 1 : k >= 1.6 ? 5 : 10;
+      const X = (m: number) => x0 + (m - min[v.across]) * k;
+      const Y = (m: number) => (v.uy > 0 ? floor - (m - min[v.up]) * k : y0 + (m - min[v.up]) * k);
+      const line = (x1: number, y1: number, x2: number, y2: number, style: string) => { g.strokeStyle = style; g.beginPath(); g.moveTo(Math.round(x1) + 0.5, Math.round(y1) + 0.5); g.lineTo(Math.round(x2) + 0.5, Math.round(y2) + 0.5); g.stroke(); };
+      for (let m = Math.ceil(min[v.across] / step) * step; m <= max[v.across]; m += step) line(X(m), y0, X(m), floor, m === 0 ? '#c3cad8' : '#707887');
+      for (let m = Math.ceil(min[v.up] / step) * step; m <= max[v.up]; m += step) line(x0, Y(m), x0 + w, Y(m), m === 0 ? '#c3cad8' : '#707887');
+      // the model: the rasteriser fits its longer side to `size - 8` pixels and centres it across, resting on the bottom
+      const side = Math.max(w, h) + 8, r = rasterize(this.def, { yaw: v.yaw, pitch: v.pitch }, side);
+      const tmp = document.createElement('canvas'); tmp.width = r.width; tmp.height = r.height;
+      tmp.getContext('2d')!.putImageData(new ImageData(r.rgba, r.width, r.height), 0, 0);
+      const [bx0, by0, bx1, by1] = r.bbox;
+      g.drawImage(tmp, bx0, by0, bx1 - bx0 + 1, by1 - by0 + 1, x0, y0, w, h);
+      // dimensions
+      g.font = '12px system-ui'; g.fillStyle = '#ffd66b';
+      line(x0, floor + 10, x0 + w, floor + 10, '#ffd66b'); line(x0, floor + 6, x0, floor + 14, '#ffd66b'); line(x0 + w, floor + 6, x0 + w, floor + 14, '#ffd66b');
+      g.textAlign = 'center'; g.fillText(`${axis[v.across]} ${round(size[v.across])} (${round(size[v.across] / 2)} m)`, x0 + w / 2, floor + 28); g.textAlign = 'left';
+      line(x0 - 10, y0, x0 - 10, floor, '#ffd66b'); line(x0 - 14, y0, x0 - 6, y0, '#ffd66b'); line(x0 - 14, floor, x0 - 6, floor, '#ffd66b');
+      g.save(); g.translate(x0 - 18, y0 + h / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.fillText(`${axis[v.up]} ${round(size[v.up])} (${round(size[v.up] / 2)} m)`, 0, 0); g.restore();
+      left += Math.max(w, 180) + pad + gap;
+    }
+    return { png: c.toDataURL('image/png'), size: size.map(round) as [number, number, number], metres: size.map((v) => round(v / 2)) as [number, number, number], min: min.map(round) as [number, number, number], max: max.map(round) as [number, number, number] };
   }
 
   /** 0 = normal world, 1 = studio, 2 = key (flat backdrop, for silhouettes). */

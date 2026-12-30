@@ -400,7 +400,7 @@ export const LEGIONARY: ModelDef = (() => {
     { name: 'mouth', shape: 'box', size: [0.09, 0.016, 0.02], pos: [0, 0.1, 0.135], joint: 'head', color: 0x7a3b30, rough: 0.6 },
     { name: 'beard', shape: 'sphere', size: [0.25, 0.13, 0.2], pos: [0, 0.06, 0.07], joint: 'head', color: 0x7a5c44, pattern: 'leather', rough: 0.85, segments: 10 },
     { name: 'helmDome', shape: 'lathe', profile: bowl, size: [1, 1, 1.12], segments: 18, pos: [0, 0, -0.02], joint: 'head', color: STEEL, metal: 0.92, rough: 0.3 },
-    { name: 'helmInner', shape: 'lathe', profile: inner, size: [1, 1, 1.12], segments: 18, pos: [0, 0, -0.02], joint: 'head', color: 0x4a4e54, metal: 0.7, rough: 0.5 },
+    { name: 'helmInner', shape: 'lathe', inside: true, profile: inner, size: [1, 1, 1.12], segments: 18, pos: [0, 0, -0.02], joint: 'head', color: 0x4a4e54, metal: 0.7, rough: 0.5 },
     { name: 'browBand', shape: 'lathe', profile: [[0.272, 0.405], [0.279, 0.395], [0.279, 0.335], [0.272, 0.325]], size: [1, 1, 1.12], segments: 18, pos: [0, 0, -0.02], joint: 'head', color: BRASS, metal: 0.92, rough: 0.3 },
     { name: 'helmKnob', shape: 'sphere', size: [0.07, 0.05, 0.07], pos: [0, 0.535, -0.02], joint: 'head', color: BRASS, metal: 0.92, rough: 0.3, segments: 8 },
     { name: 'helmRib', shape: 'arc', size: [0.5, 0.03, 0.02], bend: 2.4, pos: [0, 0.44, -0.02], rot: [-1.2, 1.5708, 0], joint: 'head', color: BRASS, metal: 0.9, rough: 0.35 },

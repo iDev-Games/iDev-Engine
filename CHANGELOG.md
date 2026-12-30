@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.3
+
+Modelling and hooks, from the second outside game:
+
+- A `lathe` part's profile can be listed from either end (it used to build inside out, silently, when listed bottom up). Use `inside: true` for inward faces. If you listed a profile bottom up ON PURPOSE to face inward, add it.
+- Model mistakes throw errors that name the model, joint or part and say what was expected.
+- `idev-engine inspect --views ortho`: front, side and top to one scale with dimensions.
+- `voxelizeModel` returns each cell's `color` and takes `solid: true`, so a model goes straight into the particle world with `world.addBody(cells, { color: cells.color })`.
+- `import { sdf } from 'idev-engine'`: the signed-distance modelling tools.
+- `renderer.customDraws` entries can have `compute(encoder)` and `drawShadow(pass, light)`.
+- QUICKSTART: a "Modelling: the conventions people get wrong" section.
+
 ## 0.8.2
 
 From the second report of the first outside game (a voxel game that used the particle world for debris):

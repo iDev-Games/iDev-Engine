@@ -66,6 +66,10 @@ interface Targets {
 
 /** A custom draw hook of the scene pass: see `FluidRenderer.customDraws`. */
 export interface CustomDraw {
+  /** Your compute passes: encoded every frame AFTER the particle world's simulation and BEFORE the shadow pass and everything drawn. */
+  compute?(encoder: GPUCommandEncoder): void;
+  /** Depth-only draw into the sun's shadow map (`depth32float`; `light` is the light's uniform: its first field is the view-projection `mat4x4<f32>`). Not called on frames the shadow map is reused. */
+  drawShadow?(pass: GPURenderPassEncoder, light: GPUBuffer): void;
   draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
   prepare?(encoder: GPUCommandEncoder): void;
 }
@@ -515,6 +519,7 @@ export class FluidRenderer {
 
     // Cull + LOD-sort every army for this camera (feeds both the shadow pass and the scene pass).
     for (const crowd of this.crowds) crowd.cull(encoder, viewProj, eye);
+    for (const im of this.impostors) im.compute?.(encoder);
     for (const sm of this.softMeshes) sm.skin(encoder);
     this.meshPass?.prepare(viewProj, eye);   // scene-graph world matrices, frustum culling, transparent sorting
 
@@ -531,6 +536,7 @@ export class FluidRenderer {
       }
       for (const crowd of this.crowds) crowd.drawShadow(sp, this.shadows.uniform);
       for (const sm of this.softMeshes) sm.drawShadow(sp, this.shadows.uniform);
+      for (const im of this.impostors) im.drawShadow?.(sp, this.shadows.uniform);
       this.meshPass?.drawShadow(sp, this.shadows.uniform);
       sp.end();
     }

@@ -67,11 +67,13 @@ export interface Part {
    */
   bend?: number;
   /**
-   * lathe: a surface of revolution about Y, built at final size from [radius, y] points listed from the TOP downwards
-   * (like a turned part). Normals are smoothed across gentle corners and creased across sharp ones. Use size [1, 1, k]
+   * lathe: a surface of revolution about Y, built at final size from [radius, y] points listed from one end to the other (top down or bottom up:
+   * the faces point OUTWARD either way; set `inside: true` for an inner shell such as the lining of a helmet, whose faces point in). Normals are smoothed across gentle corners and creased across sharp ones. Use size [1, 1, k]
    * for k = depth / width of an elliptical cross-section (1 = round).
    */
   profile?: [number, number][];
+  /** lathe: the faces point INWARD, towards the axis (an inner lining). Default false. */
+  inside?: boolean;
   /**
    * loft: a closed solid built from RINGS OF EXPLICIT VERTICES (final units, relative to `pos`). Every ring has the same number of points
    * (listed in the same direction, e.g. clockwise seen from above); consecutive rings are stitched with quads and both ends are capped.
@@ -360,8 +362,13 @@ function arcMesh(size: Vec3, segments: number, bend: number): Tri[] {
   return tris;
 }
 
-/** Surface of revolution from a [radius, y] profile listed top -> bottom, creased where the profile turns sharply. */
-function latheMesh(profile: [number, number][], segments: number, zScale: number): Tri[] {
+/** Surface of revolution from a [radius, y] profile, creased where the profile turns sharply. Faces point outward unless `inside`. */
+function latheMesh(given: [number, number][], segments: number, zScale: number, inside = false): Tri[] {
+  // the winding below is right for a profile that runs clockwise in the (radius, y) half-plane once closed along the axis (top -> down); the signed area says which way this one runs
+  const loop: [number, number][] = [...given, [0, given[given.length - 1][1]], [0, given[0][1]]];
+  let area = 0;
+  for (let i = 0; i < loop.length; i++) { const [x0, y0] = loop[i], [x1, y1] = loop[(i + 1) % loop.length]; area += x0 * y1 - x1 * y0; }
+  const profile = (area > 1e-9) !== inside ? [...given].reverse() : given;
   const segN: [number, number][] = [];
   for (let i = 0; i < profile.length - 1; i++) {
     const dr = profile[i + 1][0] - profile[i][0], dy = profile[i + 1][1] - profile[i][1];
@@ -510,7 +517,7 @@ function meshFor(part: Part): Mesh {
       const tris = part.shape === 'loft' ? loftMesh(part.rings ?? [], part.openStart ?? false, part.openEnd ?? false, part.holes, !!part.smooth) : freeMesh(part.verts ?? [], part.faces ?? [], part.colors, part.normals);
       return { tris: part.smooth ? smoothNormals(tris, ((part.creaseAngle ?? 40) * Math.PI) / 180).filter((t) => !t.hole) : tris, scaled: true };
     }
-    case 'lathe': return { tris: latheMesh(part.profile ?? [[0.5, 0.5], [0.5, -0.5]], seg, part.size[2] / (part.size[0] || 1)), scaled: true };
+    case 'lathe': return { tris: latheMesh(part.profile ?? [[0.5, 0.5], [0.5, -0.5]], seg, part.size[2] / (part.size[0] || 1), part.inside), scaled: true };
     default: {
       const smooth = part.smooth ?? (part.shape === 'sphere');
       return { tris: unitMesh(part.shape, seg, smooth), scaled: false };
@@ -518,8 +525,40 @@ function meshFor(part: Part): Mesh {
   }
 }
 
+const SHAPES: readonly Shape[] = ['box', 'cylinder', 'sphere', 'cone', 'wedge', 'capsule', 'frustum', 'arc', 'lathe', 'loft', 'mesh'];
+
+/** Fail with a message that names the model, the joint or part, what was expected and what was given (a wrong field must never make a silently wrong model). */
+function checkModel(def: ModelDef): void {
+  const show = (v: unknown) => (v === undefined ? 'nothing' : JSON.stringify(v)?.slice(0, 60) ?? String(v));
+  const is3 = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n));
+  const fail = (what: string): never => { throw new Error(`Model "${def?.name ?? '?'}": ${what}`); };
+  if (!def || !Array.isArray(def.joints) || !def.joints.length || !Array.isArray(def.parts)) fail('a model is { name, joints: [at least a root], parts: [] }');
+  const names = new Set<string>();
+  def.joints.forEach((j, i) => {
+    if (typeof j.name !== 'string' || !j.name) fail(`joint ${i} needs a name`);
+    if (names.has(j.name)) fail(`two joints are called "${j.name}"`);
+    names.add(j.name);
+    if (!is3(j.offset)) fail(`joint "${j.name}" needs offset: [x, y, z] (its position relative to the parent joint), got ${show(j.offset)}`);
+    if (j.parent !== undefined && typeof j.parent !== 'string') fail(`joint "${j.name}" parent must be the NAME of an earlier joint, got ${show(j.parent)}`);
+  });
+  def.parts.forEach((p, i) => {
+    const at = `part "${p.name ?? i}"`;
+    if (!SHAPES.includes(p.shape)) fail(`${at} has shape ${show(p.shape)}; the shapes are ${SHAPES.join(', ')}`);
+    if (!names.has(p.joint)) fail(`${at} uses unknown joint ${show(p.joint)}; the joints are ${[...names].join(', ')}`);
+    if (p.shape !== 'loft' && p.shape !== 'mesh' && !is3(p.size)) fail(`${at} (${p.shape}) needs size: [x, y, z], got ${show(p.size)}`);
+    if (p.pos !== undefined && !is3(p.pos)) fail(`${at} pos must be [x, y, z], got ${show(p.pos)}`);
+    if (p.rot !== undefined && !is3(p.rot)) fail(`${at} rot must be [x, y, z] in radians, got ${show(p.rot)}`);
+    if (!Number.isFinite(p.color) && !(p.shape === 'mesh' && p.colors?.length)) fail(`${at} needs color: 0xRRGGBB, got ${show(p.color)}`);
+    if (p.shape === 'lathe' && p.profile !== undefined && !(Array.isArray(p.profile) && p.profile.length >= 2 && p.profile.every((q) => Array.isArray(q) && q.length === 2 && q.every((n) => Number.isFinite(n)) && q[0] >= 0)))
+      fail(`${at} profile must be at least two [radius, y] pairs with radius >= 0, got ${show(p.profile)}`);
+    if (p.shape === 'loft' && !(Array.isArray(p.rings) && p.rings.length >= 2)) fail(`${at} (loft) needs rings: at least two rings of [x, y, z] points`);
+    if (p.shape === 'mesh' && !(Array.isArray(p.verts) && Array.isArray(p.faces))) fail(`${at} (mesh) needs verts: [[x, y, z]] and faces: [[vertex indices]]`);
+  });
+}
+
 /** Build GPU-ready mesh + skeleton data from a model description. */
 export function buildModel(def: ModelDef, opts: { weld?: boolean } = {}): BuiltModel {
+  checkModel(def);
   const jointIndex = new Map<string, number>();
   def.joints.forEach((j, i) => jointIndex.set(j.name, i));
   const skeleton = new Float32Array(def.joints.length * 4);

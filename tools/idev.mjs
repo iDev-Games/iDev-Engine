@@ -112,6 +112,7 @@ async function staticPages(dir, pkgLib) {
     if (url.startsWith('/__user/')) { rootDir = user; f = join(user, url.slice(8)); }
     else if (url.startsWith('/__pkg/') && pkgLib) { rootDir = resolve(pkgLib); f = join(rootDir, url.slice(7)); }
     else { rootDir = site; f = join(site, url === '/' ? 'app.html' : url); }
+    if (/^\/(img\/|favicon)/.test(url) && !existsSync(f)) { rsp.writeHead(204); rsp.end(); return; }   // the pages' icons are the website's: a 404 would show up in `errors`
     if (!resolve(f).startsWith(rootDir) || !existsSync(f) || statSync(f).isDirectory()) { rsp.writeHead(404); rsp.end('not found'); return; }
     let body = readFileSync(f);
     const type = MIME[extname(f)] || 'application/octet-stream';

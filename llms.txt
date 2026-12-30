@@ -116,6 +116,7 @@ those today, say so to the user instead of faking it.
 | Open a game, frame loop, camera | `Engine.create(canvas)`, `engine.onFrame`, `engine.start()` | `engine.status()` tells you if it is healthy |
 | A game with no particle physics | `Engine.create(canvas, { particles: false })` (tiny stub world, no particle work) | see docs/QUICKSTART.md |
 | A destructible / voxel game on the particle world | `world.addBody(vox, { color, reuse })`, `await world.remove(ids)`, `world.setOccupancy(new OccupancyGrid(size, origin))`, `engine.renderer.customDraws`, `engine.renderer.drawParticleSolids` | docs/guide ("EDITING THE PARTICLE WORLD") |
+| Check a model you wrote / turn it into blocks | `npx idev-engine inspect --model m.mjs --views ortho`; `voxelizeModel(def, { scale, origin, solid })` then `world.addBody(c, { color: c.color })` | docs/QUICKSTART.md "Modelling" |
 | An animal or a jointed model in one call | `spawnAnimal('deer', x, z, { scene })` + `actor.update(dt, env)`; `makeRig(def, { scene })` + `rig.place(...)`, `rig.pose(...)` | `examples/quickstart.html` |
 | Your own 3D objects | `Mesh`, `InstancedMesh`, `Group`, `Material`, `PointLight`, `engine.scene` | PBR, shadows, picking `engine.pickMesh()` |
 | Models from files | `loadGLTF` + `AnimationMixer` | skins and animation work |

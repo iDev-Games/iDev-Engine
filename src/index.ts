@@ -107,6 +107,8 @@ export {
   type ModelDef, type Part, type JointDef, type BuiltModel, type Shape, type Pattern, type Vec3,
 } from './modeling/model';
 export { voxelizeModel, type VoxelSet, type VoxelizeOptions } from './modeling/voxelize';
+/** Signed-distance shapes and their mesher, for smooth sculpted forms: `sdf.meshSdf(sdf.smoothUnion(sdf.sphere(...), sdf.capsule(...)), {...})` -> `new Geometry(mesh)`. @experimental */
+export * as sdf from './modeling/sdf';
 export type { Blend } from './modeling/model';
 export { LowPoly, ringPoints, ringZ, ringX, rounded, kOf, iNear, sharpIndices, subdivideRings, type Section, type PartOptions, type SubdivideOptions } from './modeling/lowpoly';
 export { lintModel, lintSurfaces, lintSmoothness, type LintIssue, type SurfaceIssue, type SmoothIssue } from './modeling/lint';
