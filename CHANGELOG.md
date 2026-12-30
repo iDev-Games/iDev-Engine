@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.5
+
+Game basics the second outside game had to build itself:
+
+- Test mode: `engine.autoplay({ bot, probe, check, seed })` plays the game in fixed steps without a human, records a state trace and stops at the first exception, NaN, failed check or GPU error. Virtual input: `input.hold`, `input.setAxis`, `input.releaseAll`.
+- Music from patterns: `engine.audio.playSong(song)` with chords, 16th-note pattern tracks and layers that follow `intensity`. No audio files; renders offline for `idev sound`.
+- Volumes: `audio.setVolume('master' | 'sfx' | 'music', v)`.
+- `FollowCamera`: third person, look input, settles behind the target, does not go through walls.
+- `ui.menu` works with keyboard and gamepad (`onBack`, `ui.menuOpen`). Note: the newest menu now takes arrows, W/S, Enter, Space, Escape and the pad.
+
 ## 0.8.4
 
 Particle ownership, the most asked-for feature of the second outside game:

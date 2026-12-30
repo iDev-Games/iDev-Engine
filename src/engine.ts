@@ -16,6 +16,7 @@ import { Effects } from './render/effects';
 import { UI } from './ui/ui';
 import { Input } from './input/input';
 import { Clock, Scenes } from './game/kit';
+import { autoplay, type AutoplayOptions, type AutoplayResult } from './game/testmode';
 import { Sfx } from './audio/sfx';
 import { hideLoading } from './core/loading';
 import type { AnimationMixer } from './render/animation';
@@ -369,6 +370,31 @@ export class Engine {
   step(dt = 1 / 60, count = 1) {
     if (this.disposed || this.lostInfo) return;
     for (let i = 0; i < count; i++) this.runFrame(dt, i === count - 1);
+  }
+
+  /**
+   * TEST MODE: play without a human in fixed steps. `bot` presses buttons (`engine.input.hold` / `setAxis`), `probe` records state, `check` stops the run when something is
+   * wrong; exceptions, NaN in the probe and GPU errors stop it too. The frame loop is stopped while it runs and restarted after. CPU game logic repeats for the same `seed` if it
+   * uses `engine.random()` (not `Math.random`); the GPU simulation and read-backs are not guaranteed bit for bit. Returns plain data (`idev-engine eval` prints it). @experimental
+   */
+  async autoplay(o: AutoplayOptions = {}): Promise<AutoplayResult> {
+    const was = this.running;
+    this.stop();
+    void this.input;
+    try {
+      return await autoplay({
+        step: (dt, render) => { if (this.disposed || this.lostInfo) throw new Error(this.lostInfo ? 'GPU device lost: ' + this.lostInfo.message : 'the engine was disposed'); this.runFrame(dt, render); },
+        wait: async (gpu) => {
+          if (gpu) await this.device.queue.onSubmittedWorkDone();
+          await new Promise<void>((r) => { const m = new MessageChannel(); m.port1.onmessage = () => { m.port1.close(); r(); }; m.port2.postMessage(0); });   // a task, without setTimeout's 4 ms
+        },
+        seed: (n) => this.seed(n),
+        errors: () => this.errors,
+        releaseInput: () => this.inputInst?.releaseAll(),
+      }, o);
+    } finally {
+      if (was) this.start();
+    }
   }
 
   private seeded: (() => number) | null = null;

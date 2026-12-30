@@ -2,6 +2,7 @@
  * Procedural sound effects: everything is synthesised with Web Audio at runtime - no audio files, nothing to
  * download. The AudioContext can only start after a user gesture, so it is created lazily on the first one.
  */
+import { MusicPlayer, type Song } from './music';
 import { layoutSpeech, type Syllable } from './speech';
 import type { SoundRecipe } from './recipe';
 type V3 = [number, number, number];
@@ -168,13 +169,46 @@ export class Sfx {
     n.connect(fl).connect(this.env(c, t, peak, attack, decay)).connect(dst);
   }
 
+  // ------------------------------------------------------------------------------------------------------------------ volumes and songs
+  private levels = { master: 1, sfx: 1, music: 1 };
+  private main?: GainNode;
+  private musicBus?: GainNode;
+  /** `master` (the effects bus: what every sound connects to) and `musicBus` both go through `main` into the soft clipper. */
+  private buildBuses(c: BaseAudioContext) {
+    const out = Sfx.buildMaster(c);
+    this.main = c.createGain(); this.main.gain.value = this.levels.master; this.main.connect(out);
+    this.master = c.createGain(); this.master.gain.value = this.levels.sfx; this.master.connect(this.main);
+    this.musicBus = c.createGain(); this.musicBus.gain.value = this.levels.music; this.musicBus.connect(this.main);
+  }
+  /** Set a volume, 0..1 (more boosts): `'master'` everything, `'sfx'` effects and voices, `'music'` songs and music files. Kept until changed, also before audio has started. */
+  setVolume(which: 'master' | 'sfx' | 'music', value: number): void {
+    const v = Math.max(0, Math.min(2, Number.isFinite(value) ? value : 1));
+    this.levels[which] = v;
+    const node = which === 'master' ? this.main : which === 'sfx' ? this.master : this.musicBus;
+    if (node && this.ctx) node.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);
+  }
+  getVolume(which: 'master' | 'sfx' | 'music'): number { return this.levels[which]; }
+
+  /**
+   * Play a song made of patterns (see `Song` in `music.ts`): no files, tracks come in as the returned player's `intensity` rises. Before the first click or key press it waits and
+   * starts by itself. `volume` is this song's own level (the `'music'` volume applies on top). Offline (`render`, `idev sound --play`) it fills the whole render. @experimental
+   */
+  playSong(song: Song, o: { volume?: number; fade?: number; intensity?: number } = {}): MusicPlayer {
+    const offline = this.offline, mine = offline ? { ctx: this.ctx!, bus: this.master!, noise: this.noise!, offline: true } : null;
+    const player = new MusicPlayer(offline && o.intensity !== undefined ? { ...song, tracks: song.tracks.filter((t) => (t.from ?? 0) <= o.intensity!).map((t) => ({ ...t, from: 0 })) } : song,
+      () => mine ?? (this.ctx && this.musicBus && this.noise && !this.offline ? { ctx: this.ctx, bus: this.musicBus, noise: this.noise, offline: false } : null), o.volume ?? 0.6, o.fade ?? 1);
+    if (o.intensity !== undefined && !offline) player.intensity = o.intensity;
+    this.ensure();
+    return player;
+  }
+
   private ensure(): AudioContext | undefined {
     if (this.muted || !this.gesture) return undefined;
     if (!this.ctx) {
       const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return undefined;
       this.ctx = new AC();
-      this.master = Sfx.buildMaster(this.ctx);
+      this.buildBuses(this.ctx);
       queueMicrotask(() => this.setListener(this.listenerPose.p, this.listenerPose.f, this.listenerPose.u));
       this.noise = Sfx.makeNoise(this.ctx, Math.random);
     }
@@ -271,7 +305,7 @@ export class Sfx {
     this.stopMusic(fade);
     const src = c.createBufferSource(); src.buffer = buf; src.loop = loop;
     const gain = c.createGain(); gain.gain.value = 0.0001;
-    src.connect(gain).connect(this.master); src.start();
+    src.connect(gain).connect(this.musicBus ?? this.master); src.start();
     gain.gain.setTargetAtTime(volume, c.currentTime, Math.max(0.01, fade / 3));
     this.musicNode = { src, gain };
   }
@@ -289,7 +323,7 @@ export class Sfx {
   get musicPlaying(): boolean { return this.musicNode !== null || this.pendingMusic !== null; }
 
   // ------------------------------------------------------------------------------------------------------------------ rendering to samples (so a sound can be measured)
-  private static readonly STATE_KEYS = ['ctx', 'master', 'noise', 'motor', 'rumble', 'windBed', 'rainBed', 'tyreBed', 'staticBed', 'droneVoice', 'gesture', 'muted', 'offline', 'musicNode', 'fx', 'shapers', 'talk'] as const;
+  private static readonly STATE_KEYS = ['ctx', 'master', 'noise', 'motor', 'rumble', 'windBed', 'rainBed', 'tyreBed', 'staticBed', 'droneVoice', 'gesture', 'muted', 'offline', 'musicNode', 'fx', 'shapers', 'talk', 'main', 'musicBus'] as const;
   private swapState(next: Record<string, unknown>): Record<string, unknown> {
     const me = this as unknown as Record<string, unknown>, prev: Record<string, unknown> = {};
     for (const k of Sfx.STATE_KEYS) { prev[k] = me[k]; me[k] = next[k]; }

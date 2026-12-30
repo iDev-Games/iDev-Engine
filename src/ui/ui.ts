@@ -57,6 +57,7 @@ const CSS = `
 .idev-ui .bar > div { height: 100%; width: 100%; transition: width .12s; }
 .idev-ui .btn { pointer-events: auto; cursor: pointer; font: 600 16px system-ui, sans-serif; color: #fff; background: rgba(20,32,46,.88); border: 1px solid #36506b; border-radius: 9px; padding: 10px 18px; }
 .idev-ui .btn:hover { border-color: #6aa5d6; background: rgba(32,52,74,.92); }
+.idev-ui .btn.sel { border-color: #ffd66b; background: rgba(62,78,52,.95); box-shadow: 0 0 0 2px rgba(255,214,107,.45); }
 .idev-ui .panel { pointer-events: auto; background: rgba(8,12,18,.82); border: 1px solid #28384b; border-radius: 14px; padding: 18px 22px; display: flex; flex-direction: column; gap: 10px; min-width: 220px; backdrop-filter: blur(6px); }
 .idev-ui .panel h2 { margin: 0 0 4px; font-size: 22px; }
 .idev-ui .toast { left: 50%; transform: translateX(-50%); background: rgba(8,12,18,.84); border: 1px solid #36506b; border-radius: 10px; padding: 10px 18px; font-weight: 600; transition: opacity .4s, transform .4s; }
@@ -87,6 +88,10 @@ export class UI {
   readonly root: HTMLDivElement;
   private labels = new Set<Label>();
   private floats: { el: HTMLElement; pos: V3; vy: number; age: number; life: number }[] = [];
+
+  private menus: { buttons: HTMLButtonElement[]; index: number; onBack?: () => void; fresh: boolean; stick: number }[] = [];
+  /** Is a menu on screen? Ignore game input (jump, fire) while this is true: the same buttons drive the menu. */
+  get menuOpen(): boolean { return this.menus.length > 0; }
 
   constructor(private engine: Engine) {
     if (!document.getElementById('idev-ui-style')) {
@@ -128,12 +133,42 @@ export class UI {
     return new Widget(el, () => {});
   }
 
-  /** A menu: a title and a column of buttons in the middle of the screen. Remove it with `.remove()`. */
-  menu(title: string, items: { label: string; onClick: () => void }[], o: { anchor?: Anchor; x?: number; y?: number } = {}): Widget {
+  /**
+   * A menu: a title and a column of buttons in the middle of the screen. Remove it with `.remove()`. The newest menu is driven by the mouse, the keyboard (arrows or W/S, Enter or
+   * Space, Escape) and a gamepad (d-pad or left stick, A, B): Escape / B call `onBack`.
+   */
+  menu(title: string, items: { label: string; onClick: () => void }[], o: { anchor?: Anchor; x?: number; y?: number; onBack?: () => void } = {}): Widget {
+    void this.engine.input;   // made now, so it is read every frame from the next one
     const el = this.add('div', 'panel'); const h = document.createElement('h2'); h.textContent = title; el.appendChild(h);
-    for (const it of items) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = it.label; b.addEventListener('click', it.onClick); el.appendChild(b); }
+    const entry = { buttons: [] as HTMLButtonElement[], index: 0, onBack: o.onBack, fresh: true, stick: 0 };
+    for (const it of items) {
+      const b = document.createElement('button'); b.className = 'btn'; b.textContent = it.label;
+      b.addEventListener('click', () => { b.blur(); it.onClick(); });   // blur: or Space would click the focused button a second time
+      b.addEventListener('pointerenter', () => this.select(entry, entry.buttons.indexOf(b)));
+      entry.buttons.push(b); el.appendChild(b);
+    }
     place(el, o.anchor ?? 'center', o.x ?? 0, o.y ?? 0);
-    return new Widget(el, () => {});
+    this.menus.push(entry);
+    this.select(entry, 0);
+    return new Widget(el, () => { this.menus = this.menus.filter((m) => m !== entry); });
+  }
+
+  private select(m: { buttons: HTMLButtonElement[]; index: number }, i: number) {
+    m.index = (i + m.buttons.length) % Math.max(1, m.buttons.length);
+    m.buttons.forEach((b, k) => b.classList.toggle('sel', k === m.index));
+  }
+
+  private driveMenu() {
+    const m = this.menus[this.menus.length - 1];
+    if (!m) return;
+    if (m.fresh) { m.fresh = false; return; }          // the press that opened it must not also choose
+    const input = this.engine.input, y = input.axis('move.y'), stick = y > 0.6 ? 1 : y < -0.6 ? -1 : 0;
+    const moved = stick !== m.stick ? stick : 0;
+    m.stick = stick;
+    if (input.pressed('ui.up') || (moved === 1 && !input.down('ui.up'))) this.select(m, m.index - 1);
+    else if (input.pressed('ui.down') || (moved === -1 && !input.down('ui.down'))) this.select(m, m.index + 1);
+    if (input.pressed('ui.ok')) m.buttons[m.index]?.click();
+    else if (input.pressed('ui.back')) m.onBack?.();
   }
 
   /** A message that fades after `ms` (default 2500). */
@@ -170,9 +205,10 @@ export class UI {
   }
 
   /** Remove everything this UI added. */
-  dispose() { this.root.remove(); this.labels.clear(); this.floats = []; }
+  dispose() { this.root.remove(); this.labels.clear(); this.floats = []; this.menus = []; }
 
   private update(dt: number) {
+    this.driveMenu();
     if (this.labels.size === 0 && this.floats.length === 0) return;
     const eye = this.engine.camera.matrices(this.engine.canvas.clientWidth / Math.max(1, this.engine.canvas.clientHeight)).eye;
     for (const l of this.labels) {

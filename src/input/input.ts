@@ -56,6 +56,10 @@ export class Input {
     this.bind('fire', 'mouse0', 'pad:rt', 'touch:fire');
     this.bind('sprint', 'shift', 'pad:ls');
     this.bind('brake', ' ', 'pad:x');
+    this.bind('ui.up', 'arrowup', 'w', 'pad:up');
+    this.bind('ui.down', 'arrowdown', 's', 'pad:down');
+    this.bind('ui.ok', 'enter', ' ', 'pad:a', 'touch:a');
+    this.bind('ui.back', 'escape', 'pad:b', 'touch:b');
     this.touch = 'auto';
   }
 
@@ -67,6 +71,15 @@ export class Input {
     this.axes.set(name, { neg: (o.neg ?? []).map((s) => s.toLowerCase()), pos: (o.pos ?? []).map((s) => s.toLowerCase()), pad: o.pad, touch: o.touch, invert: o.invert });
     return this;
   }
+
+  private virtual = new Map<string, boolean>();
+  private virtualAxis = new Map<string, number>();
+  /** Press or let go of a button by name from code (a bot, a test, a cutscene): it reads as `down` / `pressed` on the following frames until you let go. */
+  hold(name: string, down = true): void { if (down) this.virtual.set(name, true); else this.virtual.delete(name); }
+  /** Set an axis from code, -1..1; 0 lets go. A real device pushing harder wins. */
+  setAxis(name: string, value: number): void { if (value) this.virtualAxis.set(name, value); else this.virtualAxis.delete(name); }
+  /** Let go of everything held from code. */
+  releaseAll(): void { this.virtual.clear(); this.virtualAxis.clear(); }
 
   /** Is the button held this frame? */
   down(name: string): boolean { return this.now.get(name) ?? false; }
@@ -129,12 +142,14 @@ export class Input {
   update() {
     this.prev = this.now; this.now = new Map();
     const pad = this.pad();
-    for (const [name, srcs] of this.buttons) this.now.set(name, srcs.some((s) => this.source(s, pad)));
+    for (const [name, srcs] of this.buttons) this.now.set(name, this.virtual.has(name) || srcs.some((s) => this.source(s, pad)));
+    for (const name of this.virtual.keys()) this.now.set(name, true);
     for (const [name, a] of this.axes) {
       let v = (a.pos.some((s) => this.source(s, pad)) ? 1 : 0) - (a.neg.some((s) => this.source(s, pad)) ? 1 : 0);
       const cand = [v];
       if (a.pad) cand.push((a.invert ? -1 : 1) * this.padAxis(a.pad, pad));
       if (a.touch) cand.push(a.touch === 'stick.x' ? this.touchAxis.sx : a.touch === 'stick.y' ? -this.touchAxis.sy : 0);
+      cand.push(this.virtualAxis.get(name) ?? 0);
       v = cand.reduce((m, c) => (Math.abs(c) > Math.abs(m) ? c : m), 0);
       this.axisNow.set(name, Math.max(-1, Math.min(1, v)));
     }
