@@ -35,6 +35,11 @@ export interface TerrainOptions {
   edgeBlend?: number;
   /** Colours by terrain type (sRGB hex). */
   palette?: Partial<TerrainPalette>;
+  /**
+   * Ground lower than this share of the height range is sand (default 0.12: the bottom 12%; 0 = no sand). The range is measured from the heights, or `range` when given,
+   * so changing `range` moves the sand line. `terrain.paint` and `tint` still lay sand-coloured ground wherever you ask.
+   */
+  sandLevel?: number;
   /** Cast shadows from hills onto the ground (default true). */
   castShadow?: boolean;
   /** Level of detail: far chunks use every 2nd / 4th height sample (default true). `distances` are the cell distances where level 1 and 2 start. */
@@ -116,6 +121,7 @@ export class Terrain extends Group {
   private splat = false;
   private range: [number, number] | null = null;
   private fixedRange: [number, number] | null = null;
+  private sandLevel = 0.12;
   private tintFn: ((x: number, z: number) => [number, number] | null) | null = null;
   private sampler: ((x: number, z: number) => number) | null = null;
   /** Edited chunks that scrolled out of the window (world chunk key -> heights and paint), restored when they come back. */
@@ -145,7 +151,7 @@ export class Terrain extends Group {
     this.lodOn = opts.lod !== false;
     this.lodDistances = (typeof opts.lod === 'object' && opts.lod.distances) || [110, 260];
     this.tile = opts.detailTile ?? 12;
-    this.persistEdits = opts.persist !== false; this.fixedRange = opts.range ?? null; this.tintFn = opts.tint ?? null; this.sampler = opts.sample ?? null;
+    this.persistEdits = opts.persist !== false; this.fixedRange = opts.range ?? null; this.sandLevel = opts.sandLevel ?? 0.12; this.tintFn = opts.tint ?? null; this.sampler = opts.sample ?? null;
     this.material = new Material({ color: 0xffffff, roughness: 0.96, metalness: 0 });
     this.buildAll();
   }
@@ -637,7 +643,7 @@ export class Terrain extends Group {
       col = mix(col, cDirt, dirtW);        // worn dirt patches
       // low ground is sandy, except in the border band where the terrain melts into the grassy plain
       const edge = this.edgeBlend > 0 ? Math.min(Math.min(ix, iz, r - 1 - ix, r - 1 - iz) / (r - 1) / this.edgeBlend, 1) : 1;
-      const sandW = (0.12 - alt) * 14 * edge;
+      const sandW = this.sandLevel > 0 ? (this.sandLevel - alt) * 14 * edge : 0;
       col = mix(col, cSand, sandW);
       const rockW = (slope - 0.16) * 9 + (n2 - 0.5) * 0.6;
       col = mix(col, cRock, rockW);    // steep faces

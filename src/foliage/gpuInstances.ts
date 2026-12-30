@@ -59,7 +59,7 @@ export class GpuInstancePlacer {
   /** One candidate list per variant. */
   readonly cands: CandidateBuffer[];
   private groups: Group[] = [];
-  private scratch = new Float32Array(44);
+  private scratch = new Float32Array(48);
   constructor(private device: GPUDevice, variants: number) {
     this.cands = Array.from({ length: variants }, () => new CandidateBuffer(device));
   }
@@ -80,12 +80,13 @@ export class GpuInstancePlacer {
   }
   /** Every frame, per group: the camera, the frustum planes (or null), the radius band, the edge fades, the plant's bounding radius at scale 1, the quality and the LOD switches (`below`: the apparent distance where the level below hands over to this one, 0 = none; `above`: where this hands over to the next, 0 = none). */
   setCull(g: number, x: number, z: number, planes: ArrayLike<number> | null, inner: number, outer: number, edgeFade: number, innerFade: number, radius: number, quality: number,
-    below: number, above: number, fade: number, bias: number): void {
+    below: number, above: number, fade: number, bias: number, clear?: ArrayLike<number>): void {
     const gr = this.groups[g], u = this.scratch;
     u.fill(0);
     u[0] = x; u[1] = z;
     for (let k = 0; k < 6; k++) for (let j = 0; j < 4; j++) u[4 + k * 4 + j] = planes ? planes[k * 4 + j] : (j === 3 ? 1 : 0);
     u.set([inner, outer, edgeFade, innerFade, gr.variant, this.cands[gr.variant].candidatesUsed, radius, quality, 2, below, above, fade, bias, gr.cap, 0, 0], 28);
+    if (clear) { u[2] = clear[4]; u[44] = clear[0]; u[45] = clear[1]; u[46] = clear[2]; u[47] = clear[3]; }
     cullPool(this.device).write(gr.slot, u);
   }
   /** Registered in `FluidRenderer.impostors`: it draws nothing itself, its `prepare` runs the compute passes before the scene pass. */

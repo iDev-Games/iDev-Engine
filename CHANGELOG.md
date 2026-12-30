@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.7
+
+From a strategy game built on the engine:
+
+- Fixed: far trees (impostors) ignored the material's `color`.
+- Fixed: `cylinderGeometry` was lit inside out (side triangles wound backwards). Cylinders and cones look brighter on their sunlit side.
+- `crowd.dispose()` / `engine.removeCrowd(crowd)`: remove an army and free its memory, so one engine serves every battle.
+- `FoliageField.clearing`: hide plants round a point or along a line (keep trees out of the camera's way) without removing them.
+- `TerrainOptions.sandLevel`: how much of the low ground is sand (0 = none).
+- `RigRagdoll` ragdolls for four-legged rigs: `QUADRUPED_BONES`; `RigBone` takes `from` / `end` for any shape.
+- `HUMAN_JOINTS` is exported from the main package (it was only in `idev-engine/advanced`).
+- Console warnings for silent traps: far trees without TAA, ragdolls on a skeleton without them, particles that do not fit.
+
 ## 0.8.6
 
 Fixes and requests from the second outside game:

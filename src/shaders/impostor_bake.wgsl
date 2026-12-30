@@ -4,6 +4,7 @@
 struct Bake {
   vp: mat4x4<f32>,
   params: vec4<f32>,       // x = alpha cutoff, y = 1 when a texture is bound
+  color: vec4<f32>,        // the material colour (linear): multiplies the surface colour, as the mesh shader does
 };
 @group(0) @binding(0) var<uniform> U: Bake;
 @group(0) @binding(1) var tex: texture_2d<f32>;
@@ -39,7 +40,7 @@ struct FOut { @location(0) albedo: vec4<f32>, @location(1) nd: vec4<f32> };
 
 @fragment
 fn fs(in: VSOut) -> FOut {
-  var a = in.col;
+  var a = in.col * U.color.rgb;
   if (U.params.y > 0.5) {
     let t = textureSampleLevel(tex, samp, in.uv, 0.0);
     if (t.a < U.params.x) { discard; }

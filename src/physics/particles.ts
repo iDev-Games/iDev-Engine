@@ -1,3 +1,4 @@
+import { warnOnce } from '../core/warn';
 import commonWgsl from '../shaders/common.wgsl?raw';
 import { readBuffer, readBuffers } from '../core/readback';
 import pbfCommonWgsl from '../shaders/pbf_common.wgsl?raw';
@@ -903,7 +904,10 @@ export class ParticleWorld {
     const limit = Math.min(this.capacity, BOND_MAX_PARTICLES);
     const nReuse = opts.reuse ? Math.min(this.freeIds.length, n) : 0;
     const first = this.count;
-    if (n === 0 || first + (n - nReuse) > limit) return null;
+    if (n === 0 || first + (n - nReuse) > limit) {
+      if (n > 0) warnOnce('particles-full', `addBody did nothing: ${n} particles do not fit (room for ${limit}, ${first} used). Raise maxParticles in Engine.create${limit <= 64 ? ' (particles: false gives a world with room for only 64)' : ''}.`);
+      return null;
+    }
     if (nReuse > 0) this.syncIdMap();
     const idList = new Uint32Array(n);
     for (let i = 0; i < n; i++) idList[i] = i < nReuse ? this.freeIds[this.freeIds.length - 1 - i] : first + (i - nReuse);

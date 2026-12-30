@@ -233,7 +233,7 @@ export function cylinderGeometry(radiusTop = 0.5, radiusBottom = 0.5, height = 1
       positions.push(c * r, y, s * r); normals.push(c / nl, slope / nl, s / nl); uvs.push(u, v);
     }
   }
-  for (let i = 0; i < segments; i++) { const a = i * 2; indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  for (let i = 0; i < segments; i++) { const a = i * 2; indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }      // counter-clockwise from outside, or the shader reads them as back faces and lights them inside out
   if (caps) {
     for (const [r, y, ny] of [[radiusTop, height / 2, 1], [radiusBottom, -height / 2, -1]] as const) {
       if (r <= 0) continue;

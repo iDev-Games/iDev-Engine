@@ -2,12 +2,13 @@
 // distance band (hand-over radius in, edge out), the scale fade at both edges, thinning by quality and the view frustum; the ones that stay are appended to the instance list that
 // the draw reads (`impostor.wgsl`), and the draw call itself takes its instance count from `args` (drawIndirect), so the CPU never touches a visible plant.
 struct Cull {
-  eye: vec4<f32>,                    // x, y = the camera's x and z
+  eye: vec4<f32>,                    // x, y = the camera's x and z; z = radius of the clearing (0 = none)
   planes: array<vec4<f32>, 6>,       // the view frustum planes (inside = positive)
   a: vec4<f32>,                      // x = inner radius, y = outer radius, z = edge fade fraction, w = inner fade fraction
   b: vec4<f32>,                      // x = variant, y = candidate count, z = bounding radius of a plant at scale 1 (m), w = quality 0..1
   c: vec4<f32>,                      // x = mode (0 = a far field of impostors only, 1 = the impostor level of a field that also has meshes, 2 = a MESH level: 32-float instances), y = the mesh -> impostor switch size (mode 2: the switch from the level below, 0 = none), z = half-width of the cross-fade (fraction) (mode 2: the switch to the level above, 0 = none), w = lodBias (mode 2: half-width of the cross-fade)
   d: vec4<f32>,                      // mode 1: x = smallest apparent distance drawn here, y = the largest (a second tier takes over); mode 2: y = capacity
+  e: vec4<f32>,                      // the clearing: a line from (x, y) to (z, w) on the ground, nothing drawn within eye.z of it
 };
 @group(0) @binding(0) var<uniform> U: Cull;
 @group(0) @binding(1) var<storage, read> cand: array<vec4<f32>>;               // 4 vec4 per candidate: (pos, variant) (a axis, width) (up axis, height) (b axis, 0)
@@ -36,6 +37,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   if (inner > 0.0 && U.a.w > 0.0) {
     let g = clamp((dist - inner) / (inner * U.a.w), 0.0, 1.0);
+    s = s * g * g * (3.0 - 2.0 * g);
+  }
+  if (U.eye.z > 0.0) {
+    let ab = U.e.zw - U.e.xy;
+    let ap = c0.xz - U.e.xy;
+    let t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    let g = clamp((length(ap - ab * t) - U.eye.z) / (U.eye.z * 0.25), 0.0, 1.0);
     s = s * g * g * (3.0 - 2.0 * g);
   }
   if (s < 0.03) { return; }

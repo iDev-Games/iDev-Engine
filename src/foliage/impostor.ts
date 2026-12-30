@@ -14,6 +14,7 @@
 import type { Geometry } from '../render/geometry';
 import type { Material } from '../render/material';
 import type { ShadowMap } from '../render/shadows';
+import { hexToLinear } from '../render/material';
 import bakeWgsl from '../shaders/impostor_bake.wgsl?raw';
 import impostorWgsl from '../shaders/impostor.wgsl?raw';
 import cullWgsl from '../shaders/impostor_cull.wgsl?raw';
@@ -89,7 +90,7 @@ function pipes(device: GPUDevice) {
   const bakeMod = device.createShaderModule({ label: 'impostorBake', code: bakeWgsl });
   const bakeBGL = device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 80 } },
+      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 96 } },
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
     ],
@@ -142,7 +143,7 @@ export class ImpostorAtlas {
     let radius = 1e-3;
     for (const p of parts) { const a = p.geometry.positions; for (let i = 0; i < a.length; i += 3) radius = Math.max(radius, Math.hypot(a[i] - centre[0], a[i + 1] - centre[1], a[i + 2] - centre[2])); }
     radius *= 1.02;
-    const mk = (format: GPUTextureFormat, label: string) => device.createTexture({ label, size: [size, size], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    const mk = (format: GPUTextureFormat, label: string) => device.createTexture({ label, size: [size, size], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
     const atlas = new ImpostorAtlas(mk('rgba8unorm-srgb', 'impostorColour'), mk('rgba8unorm', 'impostorNormal'), N, T);
     atlas.centre = centre; atlas.radius = radius;
     const depth = device.createTexture({ label: 'impostorBakeDepth', size: [size, size], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
@@ -161,14 +162,14 @@ export class ImpostorAtlas {
       return {
         g, count: g.indices.length,
         pos: buf(g.positions, GPUBufferUsage.VERTEX), nrm: buf(g.normals, GPUBufferUsage.VERTEX), uv: buf(g.uvs.length >= vc * 2 ? g.uvs : new Float32Array(vc * 2), GPUBufferUsage.VERTEX), col: buf(colors, GPUBufferUsage.VERTEX),
-        idx: buf(g.indices, GPUBufferUsage.INDEX), cutoff: m.alphaCutoff > 0 ? m.alphaCutoff : 0.5, hasTex: m.map ? 1 : 0,
-        bg: device.createBindGroup({ layout: bakeBGL, entries: [{ binding: 0, resource: { buffer: ubuf, size: 80 } }, { binding: 1, resource: tex }, { binding: 2, resource: sampler }] }),
+        idx: buf(g.indices, GPUBufferUsage.INDEX), cutoff: m.alphaCutoff > 0 ? m.alphaCutoff : 0.5, hasTex: m.map ? 1 : 0, color: hexToLinear(m.color),
+        bg: device.createBindGroup({ layout: bakeBGL, entries: [{ binding: 0, resource: { buffer: ubuf, size: 96 } }, { binding: 1, resource: tex }, { binding: 2, resource: sampler }] }),
         slot0: pi * frames,
       };
     });
     // one orthographic camera per frame: it looks at the centre from direction d (towards the camera), 2 radii away; depth 0 = nearest .. 1 = furthest of the sphere
     const dirs: V3[] = [];
-    const u = new Float32Array(20);
+    const u = new Float32Array(24);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const d = octDecode([i / (N - 1), j / (N - 1)]);
       dirs.push(d);
@@ -178,6 +179,7 @@ export class ImpostorAtlas {
         -dot(R, centre) / r, -dot(U, centre) / r, (r + dot(d, centre)) / (2 * r), 1], 0);
       for (let pi = 0; pi < parts.length; pi++) {
         u[16] = gp[pi].cutoff; u[17] = gp[pi].hasTex; u[18] = 0; u[19] = 0;
+        u.set(gp[pi].color, 20);
         device.queue.writeBuffer(ubuf, (pi * frames + j * N + i) * SLOT, u);
       }
     }
@@ -256,9 +258,13 @@ export class ImpostorBatch {
   private bg?: { cam: GPUBuffer; group: GPUBindGroup };
   /** GPU placement state (see `enableGpu`). */
   private g?: { cand: GPUBuffer; candCap: number; args: GPUBuffer; slot: number; group?: GPUBindGroup; count: number; instCap: number };
-  private scratch = new Float32Array(44);
+  private scratch = new Float32Array(48);
   /** True when the GPU decides which plants are drawn (`enableGpu`): `data` / `count` are not used then. */
   get gpuPlaced(): boolean { return !!this.g; }
+  /** The views are picked per pixel with noise that temporal anti-aliasing averages out: the renderer warns once when `taa` is off. */
+  readonly needsTaa = true;
+  /** How many plants there are to draw (with GPU placement: candidates, not the visible ones). */
+  get size(): number { return this.g ? this.g.count : this.count; }
 
   constructor(private device: GPUDevice, readonly atlas: ImpostorAtlas, readonly capacity: number) {
     this.data = new Float32Array(capacity * 16);
@@ -322,13 +328,14 @@ export class ImpostorBatch {
   setCandidates(data: Float32Array, count: number): void { this.resetCandidates(); this.appendCandidates(data, count); }
   /** Every frame: the camera (x, z), the frustum planes (6 x [nx, ny, nz, d] or null), the radius band, the edge fades, which variant this batch is, a plant's bounding radius at scale 1, the quality. */
   setCull(x: number, z: number, planes: ArrayLike<number> | null, inner: number, outer: number, edgeFade: number, innerFade: number, variant: number, radius: number, quality: number,
-    lod?: { from: number; fade: number; bias: number; effMin: number; effMax: number }): void {
+    lod?: { from: number; fade: number; bias: number; effMin: number; effMax: number }, clear?: ArrayLike<number>): void {
     const g = this.g!, u = this.scratch;
     u.fill(0);
     u[0] = x; u[1] = z;
     for (let k = 0; k < 6; k++) for (let j = 0; j < 4; j++) u[4 + k * 4 + j] = planes ? planes[k * 4 + j] : (j === 3 ? 1 : 0);
     u.set([inner, outer, edgeFade, innerFade, variant, g.count, radius, quality], 28);
     if (lod) u.set([1, lod.from, lod.fade, lod.bias, lod.effMin, lod.effMax, 0, 0], 36);
+    if (clear) { u[2] = clear[4]; u[44] = clear[0]; u[45] = clear[1]; u[46] = clear[2]; u[47] = clear[3]; }
     cullPool(this.device).write(g.slot, u);
   }
   /** The compute pass that chooses the visible plants (run before the scene pass reads them). */

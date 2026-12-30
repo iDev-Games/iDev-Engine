@@ -53,7 +53,7 @@ export { WorldQuery, type WorldHit, type RaySource } from './world/query';
 export { Batch, type Box } from './world/buildings';
 export { blendPoses, eulerQuat, RigAnimator, solveTwoBone, type AnimLayer } from './render/rigAnim';
 export { recolor, dressPerson, socket, modelSockets, useSockets, PERSON_SOCKETS, type SocketTable } from './render/rigTools';
-export { RigRagdoll, PERSON_BONES, type RigBone, type RigRagdollOptions } from './render/rigRagdoll';
+export { RigRagdoll, PERSON_BONES, QUADRUPED_BONES, type RigBone, type RigRagdollOptions } from './render/rigRagdoll';
 export { meshCollider, type MeshColliderOptions, type MeshColliderResult } from './physics/meshCollider';
 export { CharacterController, type CharacterOptions } from './physics/character';
 export { Vehicle, type VehicleOptions } from './physics/vehicle';
@@ -160,3 +160,6 @@ export { generateRock, generateBush, flowerPatch, reedClump, lilyPad, mushroomCl
 export { barkTextures, type BarkKind } from './foliage/bark';
 export { FoliageField, type Ground, type FoliagePart, type FoliageVariant, type FoliageOptions } from './foliage/field';
 export { fbm, valueNoise, hash2, rng } from './foliage/noise';
+
+/** The human skeleton every built-in soldier and person shares: a `UnitSpec` of your own gets GPU ragdolls when its joints are exactly these (names and order). */
+export { HUMAN_JOINTS } from './modeling/humanoid';

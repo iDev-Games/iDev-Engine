@@ -118,6 +118,13 @@ export class FoliageField {
   lodBias = 1;
   /** 0..1: draw this fraction of the candidates (the first ones of every cell) and shorten the range a little. Set it from a frame budget. */
   quality = 1;
+  /**
+   * HIDE plants near a point or along a line without removing them: none are drawn within `radius` (cells) of (x, z), or of the line from (x, z) to (toX, toZ) when those are
+   * given, and they grow back over the next quarter of the radius. Set it every frame to keep the view clear, e.g. from the camera to the unit it follows; null shows everything.
+   * Only drawing changes: `near()` still returns them (their colliders stay), and their shadows go with them. `remove` is the permanent one.
+   */
+  clearing: { x: number; z: number; radius: number; toX?: number; toZ?: number } | null = null;
+  private clearKey = '';
   private groups: { variant: number; lod: number; parts: InstancedMesh[]; cap: number }[] = [];
   /** The impostor batch of every variant (when `impostor` is set) and how many were placed this update. */
   imps: (ImpostorBatch | null)[] = [];
@@ -340,19 +347,25 @@ export class FoliageField {
       this.candidates = live;
     }
     const q = Math.min(1, Math.max(0.05, this.quality)), R = o.qualityRadius === false ? o.radius : o.radius * (0.55 + 0.45 * q);
-    const planes = viewProj ? frustumPlanesOf(viewProj) : null, ph = o.plantHeight ?? 4;
+    const planes = viewProj ? frustumPlanesOf(viewProj) : null, ph = o.plantHeight ?? 4, clear = this.clearArgs();
     if (this.placer) {
       // every mesh level of every variant: drawn between the apparent distance where the level below hands over and where it hands over to the next one
       const lodsD = o.lodDistances ?? [], fwm = o.fadeWidth ?? 0.12;
       this.groups.forEach((g, gi) => this.placer!.setCull(this.placerGroups[gi], cx, cz, planes, o.innerRadius ?? 0, R, o.edgeFade ?? 0.2, o.innerFade ?? 0.15, ph * 0.6, this.quality,
-        g.lod > 0 ? lodsD[g.lod - 1] : 0, g.lod < lodsD.length ? lodsD[g.lod] : 0, fwm, this.lodBias));
+        g.lod > 0 ? lodsD[g.lod - 1] : 0, g.lod < lodsD.length ? lodsD[g.lod] : 0, fwm, this.lodBias, clear));
       return;
     }
-    if (!this.gpuNear) { this.imps.forEach((bt, vi) => { if (bt) bt.setCull(cx, cz, planes, o.innerRadius ?? 0, R, o.edgeFade ?? 0.2, o.innerFade ?? 0.15, vi, ph * 0.6, this.quality); }); return; }
+    if (!this.gpuNear) { this.imps.forEach((bt, vi) => { if (bt) bt.setCull(cx, cz, planes, o.innerRadius ?? 0, R, o.edgeFade ?? 0.2, o.innerFade ?? 0.15, vi, ph * 0.6, this.quality, undefined, clear); }); return; }
     // the impostor level(s) of a field with meshes: the first batch draws from the mesh -> impostor switch (with the cross-fade) up to the second tier's distance, the second batch beyond it
     const from = o.impostor!.from, fw = o.fadeWidth ?? 0.12, t2 = o.impostor!.tier2?.from ?? Infinity, bias = this.lodBias;
-    this.imps.forEach((bt, vi) => { if (bt) bt.setCull(cx, cz, planes, o.innerRadius ?? 0, R, o.edgeFade ?? 0.2, o.innerFade ?? 0.15, vi, ph * 0.6, this.quality, { from, fade: fw, bias, effMin: from * (1 - fw), effMax: t2 }); });
-    this.imps2.forEach((bt, vi) => { if (bt) bt.setCull(cx, cz, planes, o.innerRadius ?? 0, R, o.edgeFade ?? 0.2, o.innerFade ?? 0.15, vi, ph * 0.6, this.quality, { from, fade: 0, bias, effMin: t2, effMax: Infinity }); });
+    this.imps.forEach((bt, vi) => { if (bt) bt.setCull(cx, cz, planes, o.innerRadius ?? 0, R, o.edgeFade ?? 0.2, o.innerFade ?? 0.15, vi, ph * 0.6, this.quality, { from, fade: fw, bias, effMin: from * (1 - fw), effMax: t2 }, clear); });
+    this.imps2.forEach((bt, vi) => { if (bt) bt.setCull(cx, cz, planes, o.innerRadius ?? 0, R, o.edgeFade ?? 0.2, o.innerFade ?? 0.15, vi, ph * 0.6, this.quality, { from, fade: 0, bias, effMin: t2, effMax: Infinity }, clear); });
+  }
+
+  /** `clearing` as [from x, from z, to x, to z, radius] (radius 0 = none). */
+  private clearArgs(): number[] {
+    const c = this.clearing;
+    return c && c.radius > 0 ? [c.x, c.z, c.toX ?? c.x, c.toZ ?? c.z, c.radius] : [0, 0, 0, 0, 0];
   }
 
   /**
@@ -394,12 +407,14 @@ export class FoliageField {
     if (this.gpuMode) { const g0 = performance.now(); this.gpuUpdate(cx, cz, viewProj, built > 0 || first); const gd = performance.now() - g0; this.timing.pack += gd; if (gd > this.timing.packMax) this.timing.packMax = gd; if (!this.gpuNear) return; }
     let moved = built > 0 || this.dirty || this.pending || this.quality !== this.lastQ;
     if (viewProj) for (let i = 0; i < 16; i++) if (Math.abs(viewProj[i] - this.lastView[i]) > 1e-4) { moved = true; break; }
-    if (!moved) return;
+    const clear = this.clearArgs(), clearKey = clear.join(), cleared = clearKey !== this.clearKey;
+    if (!moved && !cleared) return;
     // 3. re-place the plants (the expensive part: not more often than minInterval, except for a refresh)
-    if (o.minInterval && !this.dirty && !first && performance.now() - this.lastBuild < o.minInterval) return;
+    if (o.minInterval && !this.dirty && !first && !cleared && performance.now() - this.lastBuild < o.minInterval) return;
     this.lastBuild = performance.now();
     if (viewProj) for (let i = 0; i < 16; i++) this.lastView[i] = viewProj[i];
     this.lastQ = this.quality;
+    this.clearKey = clearKey;
     this.dirty = false;
     this.candidates = 0;
     for (const c of this.cells.values()) this.candidates += c.n;
@@ -428,7 +443,13 @@ export class FoliageField {
         const b = i * STRIDE, x = c.data[b], y = c.data[b + 1], z = c.data[b + 2], ddx = x - cx, ddz = z - cz, dist = Math.sqrt(ddx * ddx + ddz * ddz);
         if (dist > Rc) continue;
         if (dist < inner) continue;
-        const ef = o.edgeFade ?? 0.2, inf = o.innerFade ?? 0.15, fade = ef <= 0 || dist < R * (1 - ef) ? 1 : 1 - (dist - R * (1 - ef)) / (R * ef), fi = inner > 0 && inf > 0 ? Math.min(1, (dist - inner) / (inner * inf)) : 1, s0 = fade * fade * (3 - 2 * fade), s = s0 * fi * fi * (3 - 2 * fi);
+        let open = 1;                                                       // `clearing`: the same rule as impostor_cull.wgsl
+        if (clear[4] > 0) {
+          const sx = clear[2] - clear[0], sz = clear[3] - clear[1], t = Math.min(1, Math.max(0, ((x - clear[0]) * sx + (z - clear[1]) * sz) / Math.max(sx * sx + sz * sz, 1e-6)));
+          const g = Math.min(1, Math.max(0, (Math.hypot(x - clear[0] - sx * t, z - clear[1] - sz * t) - clear[4]) / (clear[4] * 0.25)));
+          open = g * g * (3 - 2 * g);
+        }
+        const ef = o.edgeFade ?? 0.2, inf = o.innerFade ?? 0.15, fade = ef <= 0 || dist < R * (1 - ef) ? 1 : 1 - (dist - R * (1 - ef)) / (R * ef), fi = inner > 0 && inf > 0 ? Math.min(1, (dist - inner) / (inner * inf)) : 1, s0 = fade * fade * (3 - 2 * fade), s = s0 * fi * fi * (3 - 2 * fi) * open;
         if (s < 0.03) continue;
         const v = c.data[b + 9];
         const meshLv = this.variants[v].lods.length, lv = meshLv + (this.imps[v] ? 1 : 0) + (this.imps2[v] ? 1 : 0);          // the impostor is the level after the last mesh LOD

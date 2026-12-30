@@ -44,6 +44,9 @@ export class CrowdRagdolls {
   }
   private specBufs: GPUBuffer[];
 
+  /** Free the buffers (called by `crowd.dispose()`). */
+  dispose(): void { for (const b of [this.params, this.ctl, this.rag, ...this.specBufs]) b.destroy(); }
+
   private terrain!: TerrainGpu;
   private bgl!: GPUBindGroupLayout;
 

@@ -22,6 +22,10 @@ export interface RigBone {
   to?: string;
   /** Without `to`: how far it reaches along the joint's local -y... or +y when `up` (a head), as a fraction of the joint's own offset length (legs, arms) or a fixed length. */
   extend?: number;
+  /** Where the capsule starts, in the joint's own space at rig scale 1 (default: the joint). With `end` it lays a capsule any way you like, e.g. along an animal's body. */
+  from?: V3;
+  /** Where the capsule ends, in the joint's own space at rig scale 1 (instead of `to` / `extend`). */
+  end?: V3;
   /** Extend upwards (head) instead of down the limb. */
   up?: boolean;
   /** Capsule radius, in the same cells as the model at scale 1 (multiplied by the rig scale). */
@@ -34,6 +38,24 @@ export interface RigBone {
   /** A hinge instead of a ball joint to the parent bone: [min, max] radians of bend about the joint's local x (knees [0, 2.4], elbows [-2.4, 0]). */
   hinge?: [number, number];
 }
+
+/**
+ * The bones of a FOUR-LEGGED rig with the joint names of `lowPolyDeer` (body, neck, head, legFL_u / legFL_l, legFR_*, legBL_*, legBR_*), sized for the deer. A horse or dog of your
+ * own that uses these names works too: `scale` follows the length of its upper front leg. For other names or proportions, copy the list and change it.
+ */
+export const QUADRUPED_BONES: RigBone[] = [
+  { joint: 'body', from: [0, 0, -1.2], end: [0, 0.1, 1.0], radius: 0.62, weight: 45 },
+  { joint: 'neck', to: 'head', radius: 0.26, weight: 8, swing: 0.7, twist: 0.3 },
+  { joint: 'head', end: [0, -0.1, 0.8], radius: 0.26, weight: 5, swing: 0.6, twist: 0.4 },
+  { joint: 'legFL_u', to: 'legFL_l', radius: 0.17, weight: 5, swing: 1.1, twist: 0.3 },
+  { joint: 'legFL_l', extend: 0.95, radius: 0.11, weight: 2.5, hinge: [0, 2.2] },
+  { joint: 'legFR_u', to: 'legFR_l', radius: 0.17, weight: 5, swing: 1.1, twist: 0.3 },
+  { joint: 'legFR_l', extend: 0.95, radius: 0.11, weight: 2.5, hinge: [0, 2.2] },
+  { joint: 'legBL_u', to: 'legBL_l', radius: 0.2, weight: 6, swing: 1.1, twist: 0.3 },
+  { joint: 'legBL_l', extend: 0.95, radius: 0.11, weight: 2.5, hinge: [-2.2, 0] },
+  { joint: 'legBR_u', to: 'legBR_l', radius: 0.2, weight: 6, swing: 1.1, twist: 0.3 },
+  { joint: 'legBR_l', extend: 0.95, radius: 0.11, weight: 2.5, hinge: [-2.2, 0] },
+];
 
 /** The bones of a `lowPolyPerson` / villager rig (a humanoid with 13 joints), parents first. */
 export const PERSON_BONES: RigBone[] = [
@@ -93,14 +115,18 @@ export class RigRagdoll {
     const wp = (n: Object3D): V3 => [n.worldMatrix[12], n.worldMatrix[13], n.worldMatrix[14]];
     // rig size: the leg's own offset length against the humanoid 0.85
     const leg = nodes['legL_l'] ?? nodes['legR_l'];
-    const scale = o.scale ?? (leg ? Math.hypot(leg.position[0], leg.position[1], leg.position[2]) / 0.85 : 1);
+    const foreleg = nodes['legFL_l'];
+    const scale = o.scale ?? (leg ? Math.hypot(leg.position[0], leg.position[1], leg.position[2]) / 0.85 : foreleg ? Math.hypot(foreleg.position[0], foreleg.position[1], foreleg.position[2]) / 0.8 : 1);
     // body shapes first (mass needs the volumes)
     const raw = specs.map((spec) => {
       const node = nodes[spec.joint];
       if (!node) throw new Error(`RigRagdoll: no joint "${spec.joint}" (joints: ${Object.keys(nodes).join(', ')})`);
-      const a = wp(node), q = wquat(node);
+      const at = wp(node), q = wquat(node);
+      const local = (v: V3): V3 => { const r = qrot(q, [v[0] * scale, v[1] * scale, v[2] * scale]); return [at[0] + r[0], at[1] + r[1], at[2] + r[2]]; };
+      const a = spec.from ? local(spec.from) : at;
       let e: V3;
-      if (spec.to) { const t = nodes[spec.to]; if (!t) throw new Error(`RigRagdoll: no joint "${spec.to}"`); e = wp(t); }
+      if (spec.end) e = local(spec.end);
+      else if (spec.to) { const t = nodes[spec.to]; if (!t) throw new Error(`RigRagdoll: no joint "${spec.to}"`); e = wp(t); }
       else {
         const own = Math.hypot(node.position[0], node.position[1], node.position[2]) || 1;
         const len = (spec.extend ?? 0.5) * (spec.up ? scale : own);
@@ -109,7 +135,7 @@ export class RigRagdoll {
       const d = sub(e, a), len = Math.max(Math.hypot(d[0], d[1], d[2]), 1e-4), r = spec.radius * scale;
       const hh = Math.max(0, len / 2 - r);
       const vol = Math.PI * r * r * 2 * hh + 4 / 3 * Math.PI * r * r * r;
-      return { spec, node, a, d, len, r, hh, q, vol };
+      return { spec, node, at, a, d, len, r, hh, q, vol };
     });
     const totalW = specs.reduce((s, b) => s + b.weight, 0), mass = o.mass ?? 70;
     for (let i = 0; i < raw.length; i++) {
@@ -120,7 +146,7 @@ export class RigRagdoll {
         shape: { type: 'capsule', radius: b.r, halfHeight: b.hh }, mass: mass * b.spec.weight / totalW, position: c, quaternion: bq, velocity: o.velocity ? [...o.velocity] as V3 : undefined,
         friction: o.friction ?? 0.7, restitution: o.restitution ?? 0.05, linearDamping: 0.05, angularDamping: 0.3, group, mask: ~group, userData: o.userData ?? this, canSleep: true,
       });
-      const anchor = qrot(qconj(bq), sub(b.a, c));
+      const anchor = qrot(qconj(bq), sub(b.at, c));
       const parentName = b.node.parent ? Object.keys(nodes).find((k) => nodes[k] === b.node.parent) : undefined;
       const parent = raw.findIndex((x, k) => k < i && x.spec.joint === parentName);
       this.bones.push({ spec: b.spec, node: b.node, body, rel: qmul(qconj(bq), b.q), anchor, parent });

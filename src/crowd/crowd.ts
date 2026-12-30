@@ -19,6 +19,7 @@ import { packClips, MAX_CLIPS, MAX_JOINTS, type ClipDef } from '../animation/cli
 import type { ParticleWorld } from '../physics/particles';
 import type { ShadowMap } from '../render/shadows';
 import { CrowdRagdolls } from './ragdolls';
+import { warnOnce } from '../core/warn';
 import { HUMAN_JOINTS } from '../modeling/humanoid';
 
 /** Soldier states (shared with crowd_update.wgsl). */
@@ -134,6 +135,31 @@ export class Crowd {
   private bgWire?: { cam: GPUBuffer; groups: GPUBindGroup[] };
   private bgShadow?: { light: GPUBuffer; groups: GPUBindGroup[] };
 
+  private buffers: GPUBuffer[] = [];
+  private own(b: GPUBuffer): GPUBuffer { this.buffers.push(b); return b; }
+  private disposed = false;
+  /** Set by `engine.addCrowd`: takes this crowd out of the engine's list. */
+  onDispose: (() => void) | null = null;
+
+  /**
+   * Remove the army: it stops updating and drawing at once, and its GPU buffers are freed after the current frame is submitted (so it is safe to call from `onFrame`).
+   * The crowd cannot be used again; make a new one with `engine.addCrowd`. Safe to call twice.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.count = 0;
+    this.onDispose?.();
+    this.onDispose = null;
+    queueMicrotask(() => {
+      for (const b of this.buffers) b.destroy();
+      this.buffers = [];
+      this.flowTex.destroy();
+      this.ragdolls?.dispose();
+      this.ragdolls = null;
+    });
+  }
+
   private constructor(
     private device: GPUDevice,
     private world: ParticleWorld,
@@ -151,7 +177,7 @@ export class Crowd {
     const m = this.models[0];
     // Visible lists are bound with a per-LOD offset, which must be 256-byte aligned: pad capacity to 64 soldiers.
     this.capPad = Math.ceil(capacity / 64) * 64;
-    const mk = (size: number, usage: number, label: string) => device.createBuffer({ size: Math.max(16, size), usage, label });
+    const mk = (size: number, usage: number, label: string) => this.own(device.createBuffer({ size: Math.max(16, size), usage, label }));
     const S = GPUBufferUsage.STORAGE;
     this.soldiers = mk(capacity * SOLDIER_FLOATS * 4, S | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'soldiers');
     this.jointMats = mk(capacity * m.jointNames.length * 48, S, 'jointMats');
@@ -199,7 +225,7 @@ export class Crowd {
     if (this.clips.length > MAX_CLIPS) throw new Error('too many clips');
     const { table, freqs, keyTable } = packClips(m.jointNames, this.clips);
     const mkStorage = (data: Float32Array<ArrayBuffer>, label: string) => {
-      const b = d.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label });
+      const b = this.own(d.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label }));
       d.queue.writeBuffer(b, 0, data);
       return b;
     };
@@ -299,6 +325,7 @@ export class Crowd {
 
   /** Replace the army with these soldiers (all on the GPU afterwards). */
   spawn(list: SoldierInit[]) {
+    if (this.disposed) return;
     const n = Math.min(list.length, this.capacity);
     this.count = n;
     const buf = new ArrayBuffer(Math.max(1, n) * SOLDIER_FLOATS * 4);
@@ -381,17 +408,23 @@ export class Crowd {
    * (`strength` = speed in cells/s at the centre, falling off to 0 at the edge; `up` = extra upward speed). Takes effect on the next tick.
    */
   blast(center: [number, number, number], radius: number, strength = 14, up = 7) {
+    if (!this.ragdolls) this.noRagdolls('blast');
     this.ragdolls?.blast(center, radius, strength, up);
   }
 
   /** Turn one soldier into a ragdoll with this initial velocity (cells/s). */
   knock(index: number, velocity: [number, number, number]) {
-    if (!this.ragdolls) return;
+    if (!this.ragdolls) { this.noRagdolls('knock'); return; }
     const b = index * SOLDIER_FLOATS * 4;
     const st = new Uint32Array([STATE.dead]);
     this.device.queue.writeBuffer(this.soldiers, b + 6 * 4, st);
     this.device.queue.writeBuffer(this.soldiers, b + 9 * 4, new Uint32Array([RAGDOLL_MARK, 4]));            // clipA = pending, clipB = die
     this.device.queue.writeBuffer(this.soldiers, b + 12 * 4, new Float32Array([velocity[0], velocity[2], velocity[1]]));   // tx, tz, speedMul = x, z, y
+  }
+
+  private noRagdolls(what: string): void {
+    if (this.disposed) return;
+    warnOnce('crowd-ragdolls', `crowd.${what}() did nothing: GPU ragdolls need a unit whose joints are exactly HUMAN_JOINTS (names and order). This one has: ${this.model.jointNames.join(', ')}. For other shapes use RigRagdoll on a CPU rig.`);
   }
 
   /** Ragdoll statistics (slow readback): allocated slots, how many are still moving. */
@@ -441,11 +474,11 @@ export class Crowd {
       const seen = new Set<number>(), out: number[] = [], idx = mdl.indices, nv = mdl.vertexCount;
       const add = (a: number, b: number) => { const lo = Math.min(a, b), hi = Math.max(a, b), key = lo * nv + hi; if (!seen.has(key)) { seen.add(key); out.push(lo, hi); } };
       for (let t = 0; t + 2 < idx.length; t += 3) { add(idx[t], idx[t + 1]); add(idx[t + 1], idx[t + 2]); add(idx[t + 2], idx[t]); }
-      const ib = d.createBuffer({ size: Math.max(16, out.length * 4), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, label: 'crowdWireIndices' });
+      const ib = this.own(d.createBuffer({ size: Math.max(16, out.length * 4), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, label: 'crowdWireIndices' }));
       d.queue.writeBuffer(ib, 0, new Uint32Array(out));
       this.wireIndexBufs[i] = ib; this.wireCounts[i] = out.length;
     });
-    this.argsWire = d.createBuffer({ size: 80, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST, label: 'crowdArgsWire' });
+    this.argsWire = this.own(d.createBuffer({ size: 80, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST, label: 'crowdArgsWire' }));
     this.pWire = d.createRenderPipeline({
       label: 'crowdWire',
       layout: 'auto',

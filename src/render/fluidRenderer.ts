@@ -13,6 +13,7 @@ import particlesWgsl from '../shaders/fluid_particles.wgsl?raw';
 import blurWgsl from '../shaders/fluid_blur.wgsl?raw';
 import compositeWgsl from '../shaders/fluid_composite.wgsl?raw';
 import taaWgsl from '../shaders/taa.wgsl?raw';
+import { warnOnce } from '../core/warn';
 import type { Environment } from './environment';
 import bloomWgsl from '../shaders/bloom.wgsl?raw';
 import type { OrbitCamera } from './camera';
@@ -198,6 +199,7 @@ export class FluidRenderer {
    */
   taa = false;
   private taaUsed = false;
+  private noTaaFrames = 0;
   /**
    * Depth of field (default off, `null`): the scene blurs away from the `focus` distance (cells from the camera). `aperture` is the
    * largest blur radius in pixels (default 10), `range` the half-width of the sharp zone around the focus in cells (default 4).
@@ -476,6 +478,13 @@ export class FluidRenderer {
     const thickScale = 1 / ((4 / 3) * Math.PI * s.radius ** 3);
     const c = this.camData;
     const useTaa = this.taa && !mode.water;
+    // far trees shimmer and look speckled without TAA. Wait a second first: a game may switch it on after its first frames
+    if (useTaa) this.noTaaFrames = 0;
+    else if (this.impostors.some((i) => { const b = i as { needsTaa?: boolean; size?: number }; return !!b.needsTaa && !!b.size; }) && ++this.noTaaFrames === 60) {
+      warnOnce('impostor-taa', mode.water
+        ? 'far trees (impostors) need temporal anti-aliasing, and it is off while the world material is water or mixed: they will look speckled. Use mesh LODs for the far plants in this scene.'
+        : 'far trees (impostors) need temporal anti-aliasing: set engine.renderer.taa = true, or they look speckled and shimmer.');
+    }
     this.taaUsed = useTaa;
     if (useTaa) {                                                            // sub-pixel jitter (Halton 2, 3) so successive frames sample different positions
       const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };

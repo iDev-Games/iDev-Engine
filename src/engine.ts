@@ -271,8 +271,12 @@ export class Engine {
     if (!spec) throw new Error(`Unknown unit "${unit}". Available: ${UNITS.map((u) => u.id).join(', ')}`);
     const crowd = await Crowd.create(this.device, this.world, spec.model, spec.lowModel, spec.clips, capacity, opts);
     this.crowds.push(crowd);
+    crowd.onDispose = () => { const i = this.crowds.indexOf(crowd); if (i >= 0) this.crowds.splice(i, 1); };     // (the renderer shares this array)
     return crowd;
   }
+
+  /** Remove a crowd made with `addCrowd` and free its memory (`crowd.dispose()`): what a game with one engine and many battles needs between them. */
+  removeCrowd(crowd: Crowd): void { crowd.dispose(); }
 
   private computes: ((encoder: GPUCommandEncoder, dt: number, time: number) => void)[] = [];
   /**
