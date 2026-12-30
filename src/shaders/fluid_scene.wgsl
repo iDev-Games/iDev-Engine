@@ -85,7 +85,7 @@ fn fs_scene(@builtin(position) frag: vec4<f32>) -> SceneOut {
         let diff = max(dot(n, sun), 0.0);
         let v = -rdn;
         let rr = reflect(-v, n);
-        let fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        let fres = 0.04 + 0.96 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
         let amb = mix(vec3<f32>(0.05, 0.06, 0.08), vec3<f32>(0.10, 0.16, 0.26), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
         boatCol = albedo * (amb + 0.95 * diff) + sky(rr) * fres * glossy;
         boatCol += vec3<f32>(1.0, 0.9, 0.75) * pow(max(dot(rr, sun), 0.0), 60.0) * 0.5 * glossy;

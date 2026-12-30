@@ -274,6 +274,17 @@ export class Engine {
     return crowd;
   }
 
+  private computes: ((encoder: GPUCommandEncoder, dt: number, time: number) => void)[] = [];
+  /**
+   * YOUR OWN GPU PASSES in the simulation: `cb(encoder, dt, time)` is called in every frame that advanced the simulation, AFTER the particle world's solver and BEFORE your
+   * `onFrame` callbacks and drawing, also under `step` and `autoplay` (which do not draw every step). `dt` is the simulated time of this frame. Get the particle buffers from
+   * `engine.world.gpuBuffers()`; write uniforms with `device.queue.writeBuffer` inside the callback. Not called while paused. Returns an unsubscribe function. @experimental
+   */
+  onCompute(cb: (encoder: GPUCommandEncoder, dt: number, time: number) => void): () => void {
+    this.computes.push(cb);
+    return () => { this.computes = this.computes.filter((c) => c !== cb); };
+  }
+
   /** Call `cb(dtSeconds, simTime)` every rendered frame (before drawing). Returns an unsubscribe function. */
   onFrame(cb: (dt: number, time: number) => void): () => void {
     this.listeners.push(cb);
@@ -431,6 +442,7 @@ export class Engine {
       for (const c of this.crowds) c.update(encoder, simDt, this.time);
     }
     if (this.acc > this.tick * 2) this.acc = 0;
+    if (ticks) for (const c of this.computes) c(encoder, ticks * this.tick * this.world.settings.timeScale, this.time);
     for (const c of this.crowds) c.pose(encoder);
     this.inputInst?.update();
     this.clock.update(dt);

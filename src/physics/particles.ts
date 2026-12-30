@@ -11,7 +11,9 @@ import waterTopWgsl from '../shaders/water_top.wgsl?raw';
 import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
 import { TerrainGpu } from './terrainGpu';
 import { OccupancyGpu, type OccupancyGrid } from './occupancy';
-import { ParticleOwnership } from './ownership';
+import { ParticleOwnership, MAX_TOTAL_PARTS } from './ownership';
+import { packParticleColor } from './particleColor';
+export { packParticleColor };
 import particleQueryWgsl from '../shaders/particle_query.wgsl?raw';
 import particleEditWgsl from '../shaders/particle_edit.wgsl?raw';
 import type { Terrain } from '../render/terrain';
@@ -50,14 +52,6 @@ const BOND_OFFSETS: [number, number, number][] = (() => {
 /** Particle budget for bonded solids (bond buffer = 72 B per particle). */
 const BOND_MAX_PARTICLES = 700_000;
 
-/**
- * Pack a per-particle colour for `ParticleWorld.addBody({ color })` / `setColors`: `hex` is `0xRRGGBB` (sRGB) and `ao` (0..1, default 1) a baked ambient occlusion that darkens
- * the cube's faces (bake your own light into the colour: multiply it by the light level). The result is never 0, which would mean "no colour". @experimental
- */
-export function packParticleColor(hex: number, ao = 1): number {
-  const r = (hex >> 16) & 255, g = (hex >> 8) & 255, b = hex & 255, a = 1 + Math.round(Math.max(0, Math.min(1, ao)) * 254);
-  return ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
-}
 /** Must match SLEEP_FRAMES in sim.wgsl: consecutive calm substeps before a bonded particle falls asleep. */
 const SLEEP_FRAMES = 24;
 
@@ -192,6 +186,10 @@ export class ParticleWorld {
   private blockSums: GPUBuffer;
   /** Per-particle colour by permanent id (packed, see `packParticleColor`; 0 = the procedural stone / rubble / sand). Read by the solid renderer. */
   readonly colors: GPUBuffer;
+  /** Per particle id, who holds it (`world.ownership`): x owner and slot, y part + 1, z slot colour. The renderer turns held cubes with their part (`heldParts`). */
+  readonly held: GPUBuffer;
+  /** The owners' part transforms (3 x 4 matrices). */
+  readonly heldParts: GPUBuffer;
   private numCells: number;
   private restDensity = latticeRestDensity();
   /** Depth the pool would have if it lay flat across the tank (used to float the boat at rest level). */
@@ -439,7 +437,9 @@ export class ParticleWorld {
     this.lambda = mk(capacity * 4, 0, 'lambda');
     this.xsphAcc = mk(vec4s, 0, 'xsphAcc');
     this.idMap = mk(capacity * 4, 0, 'idMap');
-    this.colors = mk(capacity * 4, GPUBufferUsage.COPY_DST, 'colors');
+    this.colors = mk(capacity * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'colors');
+    this.held = mk(capacity * 16, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'held');
+    this.heldParts = device.createBuffer({ size: MAX_TOTAL_PARTS * 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'heldParts' });
     this.sleepBuf = mk(Math.min(capacity, BOND_MAX_PARTICLES) * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'sleep');
     this.rayBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'ray' });
     this.pickOut = mk(16, GPUBufferUsage.COPY_SRC, 'pickOut');
@@ -501,6 +501,21 @@ export class ParticleWorld {
     return replaced;
   }
 
+  /**
+   * The particle buffers, for your own compute or draw passes (`engine.onCompute`, `renderer.customDraws`). The layouts are part of the API:
+   *
+   * - `pos`: `array<vec4<f32>>`, `xyz` position in cells, **`w` = the particle's permanent ID as raw bits** (`bitcast<u32>(p.w)`; every writer must keep it).
+   * - `vel`: `array<vec4<f32>>`, `xyz` velocity (cells/s), `w` = state: 0 loose grain, 1 free debris, 1..2 bonded (1 + unbroken bonds / 18), >= 3 rigid-chunk member,
+   *   -2 removed, -3 held and solid, -4 held and pass-through. Only move particles with `0 <= w <= 1` (loose); the others belong to someone.
+   * - Both are RE-SORTED every substep: the index is not the id. Everything below is indexed by ID.
+   * - `bonds`: `array<u32>`, 18 per id (partner id in the low 20 bits, `0xffffffff` = none). `sleep`: `array<u32>`, calm counter per id (set 0 to wake a particle you push).
+   * - `colors`: `array<u32>` per id, bytes R, G, B, A (A = 0: procedural; else 1 + 254 x ambient occlusion).
+   * - `count` particles are in use (`array` length is the capacity). @experimental
+   */
+  gpuBuffers(): { pos: GPUBuffer; vel: GPUBuffer; bonds: GPUBuffer; sleep: GPUBuffer; colors: GPUBuffer; count: number; capacity: number } {
+    return { pos: this.pos, vel: this.vel, bonds: this.bonds, sleep: this.sleepBuf, colors: this.colors, count: this.count, capacity: this.capacity };
+  }
+
   private own: ParticleOwnership | null = null;
   /**
    * PARTICLE OWNERSHIP: claim loose blocks into bodies and blueprints, move them on the GPU, hand them over and let them go (see `ParticleOwnership`). Made on first use;
@@ -513,7 +528,7 @@ export class ParticleWorld {
       this.own = new ParticleOwnership({
         device: this.device, capacity: this.capacity,
         get count() { return world.count; },
-        buffers: () => ({ pos: this.pos, vel: this.vel, bonds: this.bonds, sleep: this.sleepBuf }),
+        buffers: () => ({ pos: this.pos, vel: this.vel, bonds: this.bonds, sleep: this.sleepBuf, colors: this.colors, held: this.held, parts: this.heldParts }),
       });
     }
     return this.own;

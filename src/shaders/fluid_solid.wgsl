@@ -8,6 +8,10 @@
 // Per-particle colour by permanent id (`world.setColors`, `addBody(..., { color })`): bytes R, G, B and A, where A = 0 means "no colour: the procedural stone / rubble / sand"
 // and A = 1 + 254 x ambient occlusion otherwise (255 = unoccluded). The colour is sRGB.
 @group(0) @binding(3) var<storage, read> colors: array<u32>;
+// Held blocks (`world.ownership`) turn with the part that carries them.
+@group(0) @binding(4) var<storage, read> held: array<vec4<u32>>;
+struct Part { r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32> };
+@group(0) @binding(5) var<uniform> heldParts: array<Part, 1280>;
 
 struct VSOut {
   @builtin(position) clip: vec4<f32>,
@@ -74,6 +78,11 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VSOut
   var rot = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
   if (isHeld) {
     size = 0.94;
+    let part = held[bitcast<u32>(p.w)].y;
+    if (part > 0u) {
+      let m = heldParts[part - 1u];
+      rot = transpose(mat3x3<f32>(m.r0.xyz, m.r1.xyz, m.r2.xyz));
+    }
   } else if (!intact) {
     rot = rotFromHash(h);
     size = select(0.62, 0.86, v.w > 0.5);   // sand grains smaller than rubble chunks

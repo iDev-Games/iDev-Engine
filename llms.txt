@@ -121,6 +121,8 @@ those today, say so to the user instead of faking it.
 | Test the game without a human | `engine.autoplay({ bot, probe, check, seed })`, `engine.input.hold` / `setAxis` | docs/guide ("Game basics") |
 | Music, volumes | `engine.audio.playSong(song)`, `.intensity`, `audio.setVolume('music', v)` | |
 | Third-person camera, menus | `FollowCamera`, `ui.menu(title, items, { onBack })`, `ui.menuOpen` | |
+| Your own GPU pass over the particles | `engine.onCompute((encoder, dt) => ...)`, `world.gpuBuffers()` | docs/guide ("Custom compute passes") |
+| See how the pieces fit in a whole game | `docs/examples/snake.ts` | `examples/snake.html` |
 | An animal or a jointed model in one call | `spawnAnimal('deer', x, z, { scene })` + `actor.update(dt, env)`; `makeRig(def, { scene })` + `rig.place(...)`, `rig.pose(...)` | `examples/quickstart.html` |
 | Your own 3D objects | `Mesh`, `InstancedMesh`, `Group`, `Material`, `PointLight`, `engine.scene` | PBR, shadows, picking `engine.pickMesh()` |
 | Models from files | `loadGLTF` + `AnimationMixer` | skins and animation work |

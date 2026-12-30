@@ -138,7 +138,7 @@ export { OccupancyGrid } from './physics/occupancy';
 export { MusicPlayer, songStep, type Song, type SongTrack, type Instrument } from './audio/music';
 export { FollowCamera, type FollowCameraOptions } from './game/followCamera';
 export type { AutoplayOptions, AutoplayResult } from './game/testmode';
-export { ParticleOwnership, Owner, boxSlots, MAX_OWNERS, MAX_OWNER_PARTS, type OwnerOptions, type ClaimOptions, type ReleaseOptions, type TransferOptions, type OwnershipArea } from './physics/ownership';
+export { ParticleOwnership, Owner, boxSlots, MAX_OWNERS, MAX_OWNER_PARTS, MAX_TOTAL_PARTS, type OwnerOptions, type ClaimOptions, type ReleaseOptions, type TransferOptions, type OwnershipArea } from './physics/ownership';
 /** @experimental keeps a first-person player out of walls and rubble and lets them climb low rubble (reads solids back from the GPU). */
 export { PlayerCollider, type PlayerColliderOptions } from './physics/playerCollider';
 /** @experimental the CPU articulated-body solver under Ragdoll, and its quaternion helpers. */

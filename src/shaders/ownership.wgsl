@@ -2,10 +2,11 @@
 // up to 32 moving parts; a held block flies to its slot and stays in it. Runs once per frame BEFORE the sort and the solver.
 //
 // A held particle keeps its TRUE position in `pos` (so renderers and queries need nothing special) and marks itself in vel.w: -3 = held and solid (others collide with it),
-// -4 = held, others pass through. sim.wgsl copies both through untouched. Per id: held[id] = ((owner + 1) << 24) | slot, 0 = free.
+// -4 = held, others pass through. sim.wgsl copies both through untouched. Per id: held[id] = x: ((owner + 1) << 24) | slot (0 = free), y: its part in `parts` + 1 (the
+// renderer turns the cube with it), z: the slot's colour (0 = keep), painted onto the block by ownership_paint.wgsl.
 
-struct OwnerU { a: vec4<u32>, b: vec4<f32> };   // a: x first slot, y capacity (slots in use), z slot count of the table, w flags (1 fill in order, 2 solid, 4 stealable, 8 releasing)
-                                                 // b: x flight speed, y snap rate, z, w: velocity given when released by `destroy`
+struct OwnerU { a: vec4<u32>, b: vec4<f32>, c: vec4<u32> };   // a: x first slot, y capacity (slots in use), z slot count of the table, w flags (1 fill in order, 2 solid, 4 stealable, 8 releasing)
+                                                               // b: x flight speed, y snap rate, z, w: velocity given when released by `destroy`.  c: x first part, y part count
 struct Op {
   c: vec4<f32>,   // centre, radius
   v: vec4<f32>,   // velocity xyz, w = outward speed from the centre
@@ -16,15 +17,15 @@ struct U { n: vec4<u32>, t: vec4<f32>, owners: array<OwnerU, 32>, ops: array<Op,
 struct Part { r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32> };                              // rows of a 3 x 4 matrix
 
 @group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var<uniform> parts: array<Part, 1024>;     // 32 owners x 32 parts
-@group(0) @binding(2) var<uniform> before: array<Part, 1024>;    // last frame's parts
+@group(0) @binding(1) var<uniform> parts: array<Part, 1280>;     // shared by all owners, each has a range of them
+@group(0) @binding(2) var<uniform> before: array<Part, 1280>;    // last frame's parts
 @group(0) @binding(3) var<storage, read_write> pos: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> vel: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> bonds: array<u32>;
 @group(0) @binding(6) var<storage, read_write> sleepBuf: array<u32>;
-@group(0) @binding(7) var<storage, read_write> held: array<u32>;
+@group(0) @binding(7) var<storage, read_write> held: array<vec4<u32>>;
 @group(0) @binding(8) var<storage, read_write> taken: array<atomic<u32>>;   // by slot: particle id + 1
-@group(0) @binding(9) var<storage, read> slots: array<vec4<f32>>;           // local xyz, w = part
+@group(0) @binding(9) var<storage, read> slots: array<vec4<u32>>;           // two per slot: (local xyz as float bits, part), (colour, 0, 0, 0)
 @group(0) @binding(10) var<storage, read_write> cnt: array<atomic<u32>>;    // [owner] held, [32 + owner] settled, [64 + owner] fill cursor, [96 + op] budget used
 
 const NONE = 0xffffffffu;
@@ -54,10 +55,14 @@ fn cutBonds(id: u32) {
 fn take(a: u32, id: u32, tries: u32) -> u32 {
   let A = u.owners[a].a;
   if (A.y == 0u || (A.w & 8u) != 0u) { return NONE; }
-  if ((A.w & 1u) != 0u) {
-    let s = atomicAdd(&cnt[64u + a], 1u);
-    if (s < A.y) { atomicStore(&taken[A.x + s], id + 1u); return s; }
-    return NONE;
+  if ((A.w & 1u) != 0u) {                              // IN ORDER: the lowest free slot. The cursor starts again every frame, so holes and a raised capacity refill
+    loop {
+      let s = atomicAdd(&cnt[64u + a], 1u);
+      if (s >= A.y) { return NONE; }
+      var r = atomicCompareExchangeWeak(&taken[A.x + s], 0u, id + 1u);
+      while (!r.exchanged && r.old_value == 0u) { r = atomicCompareExchangeWeak(&taken[A.x + s], 0u, id + 1u); }   // a weak exchange may fail for no reason
+      if (r.exchanged) { return s; }
+    }
   }
   var s = u32(rnd(id * 31u + u.n.y * 7919u) * f32(A.y)) % A.y;
   for (var t = 0u; t < tries; t++) {
@@ -78,7 +83,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let pw = pos[i];
   let id = bitcast<u32>(pw.w);
   let v4 = vel[i];
-  var o = held[id];
+  var o = held[id].x;
   if (v4.w >= 3.0) { return; }                        // member of a rigid chunk
   if (v4.w < -1.5 && v4.w > -2.5) { return; }         // removed (dead)
   var P = pw.xyz;
@@ -128,7 +133,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   if (o == 0u) {
-    held[id] = 0u;
+    held[id] = vec4<u32>(0u);
     if (released || v4.w < -2.5) {                      // free again: ordinary debris, awake
       vel[i] = vec4<f32>(clamp(V, vec3<f32>(-60.0), vec3<f32>(60.0)), 1.0);
       sleepBuf[id] = 0u;
@@ -145,9 +150,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ns = take(a, id, 6u);
     if (ns != NONE) { atomicStore(&taken[A.a.x + s], 0u); s = ns; o = ((a + 1u) << 24u) | s; }
   }
-  let sl = slots[A.a.x + s];
-  let pi = a * 32u + (u32(sl.w) & 31u);
-  let L = vec4<f32>(sl.xyz, 1.0);
+  let at = (A.a.x + s) * 2u;
+  let sl = slots[at];
+  let pi = A.c.x + min(sl.w, A.c.y - 1u);
+  let L = vec4<f32>(bitcast<vec3<f32>>(sl.xyz), 1.0);
   let pt = parts[pi];
   let pb = before[pi];
   let T = vec3<f32>(dot(pt.r0, L), dot(pt.r1, L), dot(pt.r2, L));
@@ -169,7 +175,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     P += select(mv, to, length(mv) > dist);
   }
   atomicAdd(&cnt[a], 1u);
-  held[id] = o;
+  held[id] = vec4<u32>(o, pi + 1u, slots[at + 1u].x, 0u);
   pos[i] = vec4<f32>(P, pw.w);
   // only a block that has arrived is solid to others: one in flight must not plough through the scenery
   vel[i] = vec4<f32>(V, select(-4.0, -3.0, (A.a.w & 2u) != 0u && dist < 1.6));

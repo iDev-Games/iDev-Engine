@@ -91,7 +91,8 @@ export class UI {
 
   private menus: { buttons: HTMLButtonElement[]; index: number; onBack?: () => void; fresh: boolean; stick: number }[] = [];
   /** Is a menu on screen? Ignore game input (jump, fire) while this is true: the same buttons drive the menu. */
-  get menuOpen(): boolean { return this.menus.length > 0; }
+  get menuOpen(): boolean { return this.menus.length > 0 || this.closedNow; }
+  private closedNow = false;   // the press that closed a menu belongs to the menu: still "open" for the rest of that frame
 
   constructor(private engine: Engine) {
     if (!document.getElementById('idev-ui-style')) {
@@ -159,6 +160,7 @@ export class UI {
   }
 
   private driveMenu() {
+    this.closedNow = false;
     const m = this.menus[this.menus.length - 1];
     if (!m) return;
     if (m.fresh) { m.fresh = false; return; }          // the press that opened it must not also choose
@@ -167,8 +169,10 @@ export class UI {
     m.stick = stick;
     if (input.pressed('ui.up') || (moved === 1 && !input.down('ui.up'))) this.select(m, m.index - 1);
     else if (input.pressed('ui.down') || (moved === -1 && !input.down('ui.down'))) this.select(m, m.index + 1);
+    const before = this.menus.length;
     if (input.pressed('ui.ok')) m.buttons[m.index]?.click();
     else if (input.pressed('ui.back')) m.onBack?.();
+    if (this.menus.length < before && this.menus.length === 0) this.closedNow = true;
   }
 
   /** A message that fades after `ms` (default 2500). */

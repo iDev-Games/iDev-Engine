@@ -251,7 +251,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
   // Fresnel reflection of the sky + sun glint.
   // Normals from a 1-2 pixel droplet are noise, so fade mirror terms in with thickness.
   let resolved = smoothstep(0.8, 4.0, t);
-  let F = (0.02 + 0.98 * pow(1.0 - NdotV, 5.0)) * (0.3 + 0.7 * resolved);
+  let F = (0.02 + 0.98 * pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0)) * (0.3 + 0.7 * resolved);
   let R = reflect(-V, N);
   col = mix(col, sky(R), clamp(F, 0.0, 1.0));
   let H = normalize(sun + V);

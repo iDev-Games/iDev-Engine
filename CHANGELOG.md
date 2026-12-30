@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.6
+
+Fixes and requests from the second outside game:
+
+- Fixed: `inOrder` owners could get stuck part-full after their capacity was raised or blocks released. They now fill the lowest free slot.
+- Fixed: black pixels on grazing surfaces (a `pow` of a value rounding below zero was NaN).
+- Held blocks turn with their part, shadows included.
+- A colour per slot: `ownership.create({ colors })`, `owner.setColors`. A block is repainted as it takes the slot.
+- Up to 64 parts per owner (was 32), 1280 over all owners.
+- `engine.onCompute(cb)`: your own GPU passes at a fixed place in the simulation, also under `step` / `autoplay`. `world.gpuBuffers()`: the particle buffers with documented layouts.
+- A larger example game, `examples/snake.ts`: a 3D snake that grows out of the blocks it eats.
+- `ui.menuOpen` stays true for the frame in which a key or pad closed the menu.
+- Docs: `FpsController` is driven by bots once `fps.input = engine.input` (the 0.8.5 guide said it could not be). The quickstart game now sets it.
+
 ## 0.8.5
 
 Game basics the second outside game had to build itself:

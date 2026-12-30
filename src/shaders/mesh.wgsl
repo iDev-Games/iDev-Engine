@@ -176,9 +176,9 @@ fn pointLight(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, metal: 
   let l = toL / d;
   let h = normalize(l + v);
   let NdotL = max(dot(n, l), 0.0);
-  let NdotV = max(dot(n, v), 0.001);
+  let NdotV = clamp(dot(n, v), 0.001, 1.0);
   let NdotH = max(dot(n, h), 0.0);
-  let VdotH = max(dot(v, h), 0.0);
+  let VdotH = clamp(dot(v, h), 0.0, 1.0);   // two normalised vectors can dot to just over 1: pow(1 - x, 5) is then NaN, a black pixel
   let r = clamp(rough, 0.04, 1.0);
   let a = r * r;
   let k = (r + 1.0) * (r + 1.0) / 8.0;
@@ -394,8 +394,8 @@ fn shade(in: VSOut, front: bool) -> Shaded {
     let nl = max(dot(ng, lc), 0.0);
     let nh = max(dot(ng, hc), 0.0);
     let vh = max(dot(v, hc), 0.0);
-    let fc = 0.04 + 0.96 * pow(1.0 - vh, 5.0);
-    let fe = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
+    let fc = 0.04 + 0.96 * pow(clamp(1.0 - vh, 0.0, 1.0), 5.0);
+    let fe = 0.04 + 0.96 * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0);
     let kc = 1.1 * 1.1 / 8.0;
     let coatSpec = distGGX(nh, 0.01) * geomSchlick(nv, kc) * geomSchlick(nl, kc) * fc / max(4.0 * nv * nl, 0.001) * cam.sunCol.xyz * cam.sun.w * nl * vis;
     let rc = reflect(-v, ng);

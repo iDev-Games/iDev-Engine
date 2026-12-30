@@ -51,6 +51,7 @@ const env = { ground: (x: number, z: number) => terrain.heightAt(x, z), water: (
 
 const fps = new FpsController(canvas, engine.camera, (x, z) => [x, z]);   // WASD + mouse; the last argument keeps you out of walls
 fps.ground = terrain.ground; fps.x = 200; fps.z = 200;
+fps.input = engine.input;                                                 // gamepad, touch, and autoplay bots drive it too
 const score = engine.ui.text('Cubes: 0', { anchor: 'top-left' });
 
 engine.onFrame((dt) => {
@@ -90,6 +91,7 @@ or `Terrain` is drawn, shadowed and picked (`engine.pickMesh(x, y)`, `engine.ray
 | Third-person camera | `new FollowCamera(engine.camera, { blocked })`; `follow.look(x, y)`, `follow.update(dt, feet, heading)`. |
 | Music and volumes | `engine.audio.playSong({ bpm, root, scale, chords, tracks: [{ voice, pattern, from }] })`; `.intensity`; `audio.setVolume('music', 0.5)`. |
 | **Does my game break?** | `await engine.autoplay({ seconds: 60, bot, probe, check, seed })`: fixed steps, state trace, stops at the first exception / NaN / failed check. Read input through `engine.input` so a bot can press it. |
+| A whole small game to copy from | [examples/snake.ts](examples/snake.ts): ownership, follow camera, music, menus, saves, autoplay bot. |
 | HUD, menus | `engine.ui.text(...)`, `.button(label, onClick)`, `.menu(title, items)`, `.label(position, text)` for world-anchored labels. |
 | Sound with no files | `engine.audio` (`Sfx`): `explosion`, `impact`, `click`, `speak`; `new Sfx().render(play)` makes a sound offline into samples; in the repository `idev sound` draws one so you can look at it. |
 | A world | `new WorldGen({ seed })` for terrain, rivers, roads, villages, ruins; `examples/world.html` is the full demo. |

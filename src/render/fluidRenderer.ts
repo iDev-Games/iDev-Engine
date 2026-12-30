@@ -361,7 +361,7 @@ export class FluidRenderer {
     ];
     this.bgDepth = d.createBindGroup({ layout: this.pDepth.getBindGroupLayout(0), entries: partEntries });
     this.bgThick = d.createBindGroup({ layout: this.pThick.getBindGroupLayout(0), entries: partEntries });
-    this.bgSolid = d.createBindGroup({ layout: this.pSolid.getBindGroupLayout(0), entries: [...partEntries, { binding: 3, resource: { buffer: this.world.colors } }] });
+    this.bgSolid = d.createBindGroup({ layout: this.pSolid.getBindGroupLayout(0), entries: [...partEntries, { binding: 3, resource: { buffer: this.world.colors } }, { binding: 4, resource: { buffer: this.world.held } }, { binding: 5, resource: { buffer: this.world.heldParts } }] });
     this.pShadowSolid = await d.createRenderPipelineAsync({
       label: 'shadowSolid', layout: 'auto',
       vertex: { module: shadowSolidMod, entryPoint: 'vs' },
@@ -373,7 +373,7 @@ export class FluidRenderer {
       entries: [
         { binding: 0, resource: { buffer: this.shadows.uniform } },
         { binding: 1, resource: { buffer: this.world.pos } },
-        { binding: 2, resource: { buffer: this.world.vel } },
+        { binding: 2, resource: { buffer: this.world.vel } }, { binding: 3, resource: { buffer: this.world.held } }, { binding: 4, resource: { buffer: this.world.heldParts } },
       ],
     });
   }

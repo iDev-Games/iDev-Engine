@@ -23,6 +23,7 @@ async function main() {
 
   const fps = new FpsController(canvas, engine.camera, (x, z) => [x, z]);   // (the 3rd argument keeps you inside walls; none here)
   fps.ground = terrain.ground; fps.x = 200; fps.z = 200;
+  fps.input = engine.input;                                                 // gamepad, touch, and `engine.autoplay` bots drive it too
   const score = engine.ui.text('Cubes: 0', { anchor: 'top-left' });
   let got = 0;
 
