@@ -118,6 +118,8 @@ export class Engine {
   private uiInst: UI | null = null;
   /** HUD, menus and world-anchored labels as an HTML overlay (made on first use, browser only): `engine.ui.text('Score 0', { anchor: 'top-right' })`. @experimental */
   get ui(): UI { return this.uiInst ??= new UI(this); }
+  /** Is a menu open (without making the UI when there is none)? */
+  get menuOpen(): boolean { return this.uiInst?.menuOpen ?? false; }
   private effectsInst: Effects | null = null;
   /** Fire, smoke, sparks, dust and splashes as camera-facing sprites (made on first use): `engine.effects.explosion([x, y, z], 6)`. @experimental */
   get effects(): Effects { return this.effectsInst ??= new Effects(this); }

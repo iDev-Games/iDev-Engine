@@ -14,7 +14,7 @@ struct U {
   simDt: f32, time: f32, count: u32, hitSpeed: f32,
   castle: vec4<f32>,     // x0, x1, z0, z1 of the structure (soldiers in "fight" face its centre)
   tuning: vec4<f32>,     // walk speed, run speed, run distance, hit radius
-  hitEnabled: vec4<u32>, // x = 1 when the particle grid is valid, y = 1 when deaths by debris / falling become ragdolls
+  hitEnabled: vec4<u32>, // x = 1 when the particle grid is valid, y = 1 when deaths by debris / falling become ragdolls, z = 1 when arrivals stand (hold) instead of fighting
 };
 
 @group(0) @binding(1) var<storage, read_write> soldiers: array<Soldier>;
@@ -140,7 +140,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let to = vec2<f32>(s.tx - s.pos.x, s.tz - s.pos.z);
     let dist = length(to);
     if (dist < 0.5) {
-      s.state = 1u;
+      s.state = select(1u, 4u, u.hitEnabled.z == 1u);
+      if (s.state == 4u) { s.hitTime = 0.0; s.speed = 0.0; }
     } else {
       var sp = u.tuning.x;                               // walk
       var clip = WALK;

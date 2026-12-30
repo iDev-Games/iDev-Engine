@@ -44,6 +44,7 @@ const MODULES = [
   ['impostor_bake', r('impostor_bake.wgsl'), [['vs', 'vertex'], ['fs', 'fragment']]],
   ['impostor', [fc, noise, pbr, sh, r('impostor.wgsl')].join('\n'), [['vs', 'vertex'], ['fs', 'fragment']]],
   ['impostor_cull', r('impostor_cull.wgsl'), [['main', 'compute']]],
+  ['crowd_order', r('crowd_order.wgsl'), [['main', 'compute']]],
   ['composite', [fc, noise, sh, r('fluid_composite.wgsl')].join('\n'), [['fs', 'fragment']]],
   ['bloom', r('bloom.wgsl'), [['vs', 'vertex'], ['fsPre', 'fragment'], ['fsDown', 'fragment'], ['fsUp', 'fragment']]],
   ['mesh', [fc, noise, pbr, sh, r('mesh.wgsl')].join('\n'), [['vs', 'vertex'], ['vsSkin', 'vertex'], ['fs', 'fragment'], ['fsBlend', 'fragment']]],

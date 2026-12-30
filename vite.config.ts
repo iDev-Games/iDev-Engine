@@ -49,6 +49,7 @@ export default defineConfig({
         houses: resolve(__dirname, 'examples/houses.html'),
         physics: resolve(__dirname, 'examples/physics.html'),
         snake: resolve(__dirname, 'examples/snake.html'),
+        rovers: resolve(__dirname, 'examples/rovers.html'),
         quickstart: resolve(__dirname, 'examples/quickstart.html'),
       },
     },

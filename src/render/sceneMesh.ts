@@ -150,6 +150,8 @@ export class Mesh extends Object3D {
   castShadow = true;
   /** Skip drawing when the mesh is outside the camera frustum (default true; ignored for InstancedMesh). */
   frustumCulled = true;
+  /** TRANSPARENT meshes only: lower numbers are drawn first (default 0; equal numbers are drawn far to near). For flat layers on one another: a painted picture under a ring. */
+  renderOrder = 0;
   /** Blend-shape weights, one per `geometry.morphTargets` entry (typically 0..1). Set them every frame, or let an `AnimationMixer` play a glTF "weights" animation. */
   morphWeights: number[];
   constructor(public geometry: Geometry, public material: Material) {
@@ -461,7 +463,7 @@ export class MeshPass {
       if (transparent) { this.blended.push(m); dist.set(m, Math.hypot(m.worldMatrix[12] - eye[0], m.worldMatrix[13] - eye[1], m.worldMatrix[14] - eye[2])); }
       else this.opaque.push(m);
     }
-    this.blended.sort((a, b) => dist.get(b)! - dist.get(a)!);
+    this.blended.sort((a, b) => a.renderOrder - b.renderOrder || dist.get(b)! - dist.get(a)!);
     this.pickOverlay();
     this.lights = this.pickLights(planes, eye);
     // which lights get shadow layers this frame (a spot light 1, a point light 6; 16 layers in total)

@@ -77,7 +77,12 @@ export async function runScript({ text, send, evalJs, sleep, out }) {
     await send('Input.dispatchKeyEvent', type === 'down' ? { type: k.text ? 'keyDown' : 'rawKeyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, text: k.text, unmodifiedText: k.text } : { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
     if (type === 'down') held.add(name); else held.delete(name);
   };
-  const mouse = (type, x, y, button = 'left', extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : BUTTONS[button] ?? 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, ...extra });
+  let mouseBits = 0;                                // the bits of the buttons held (left 1, right 2, middle 4): a wrong value and the browser sends no pointerdown
+  const mouse = (type, x, y, button = 'left', extra = {}) => {
+    const bit = button === 'right' ? 2 : button === 'middle' ? 4 : 1;
+    if (type === 'mousePressed') mouseBits |= bit; else if (type === 'mouseReleased') mouseBits &= ~bit;
+    return send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : BUTTONS[button] ?? 'left', buttons: mouseBits, clickCount: type === 'mouseMoved' ? 0 : 1, ...extra });
+  };
   const num = (s, what) => { const v = Number(s); if (!Number.isFinite(v)) throw new Error(`step needs a number for ${what}, got "${s}"`); return v; };
   let n = 0;
   for (const st of steps) {

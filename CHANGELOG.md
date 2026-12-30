@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.8
+
+A strategy kit, asked for after building a strategy game by hand:
+
+- `StrategyCamera`: the top-down camera (keys, stick, wheel, screen edges, touch), with ray-to-ground and world-to-screen.
+- `Selection` and `formation()`: click and box select, orders, control groups; the same calls work from code.
+- `GroundMarkers`: rings, discs, rectangles, order lines with arrows and your own pictures, draped over the terrain.
+- Crowds take orders: `crowd.order()`, `crowd.arrive = 'hold'`, `await crowd.read()`.
+- `mesh.renderOrder` for transparent meshes; `engine.menuOpen`.
+- A second example game, `examples/rovers.ts` ("Ore Run").
+- Fixed in the test tool (`--script`): a right or middle press was reported as a left one held, so the page got no `pointerdown`.
+
 ## 0.8.7
 
 From a strategy game built on the engine:

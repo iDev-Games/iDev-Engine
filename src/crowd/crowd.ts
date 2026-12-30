@@ -5,6 +5,7 @@ import noiseWgsl from '../shaders/noise.wgsl?raw';
 import pbrWgsl from '../shaders/pbr.wgsl?raw';
 import shadowWgsl from '../shaders/shadow.wgsl?raw';
 import poseWgsl from '../shaders/crowd_pose.wgsl?raw';
+import orderWgsl from '../shaders/crowd_order.wgsl?raw';
 import updateWgsl from '../shaders/crowd_update.wgsl?raw';
 import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
 import type { TerrainGpu } from '../physics/terrainGpu';
@@ -93,6 +94,55 @@ export class Crowd {
   autoRagdoll = true;
   /** The GPU ragdolls of this crowd (null for non-human models such as trees). */
   ragdolls: CrowdRagdolls | null = null;
+
+  /** What a soldier does on reaching its target: 'fight' (swing at `castle`, the default) or 'hold' (stand idle, as units under orders do). */
+  arrive: 'fight' | 'hold' = 'fight';
+  private orderPipe?: GPUComputePipeline;
+
+  /**
+   * ORDERS: send these living soldiers (numbers in the order of `spawn`) marching to new places: `targets[i]` = (x, z) for `indices[i]`, or one place for all
+   * (use `formation()` to spread them). Dead soldiers ignore it. They walk (run when far) and follow the flow field if one is set; `arrive` says what they do there.
+   * @experimental
+   */
+  order(indices: ArrayLike<number>, targets: readonly (readonly [number, number])[] | readonly [number, number]): void {
+    if (this.disposed) return;
+    const one = typeof targets[0] === 'number' ? targets as readonly [number, number] : null;
+    const list: number[][] = [];
+    for (let i = 0; i < indices.length; i++) {
+      const at = one ?? (targets as readonly (readonly [number, number])[])[i];
+      if (at && indices[i] >= 0 && indices[i] < this.count) list.push([indices[i], at[0], at[1]]);
+    }
+    if (!list.length) return;
+    const d = this.device, data = new ArrayBuffer(list.length * 16), u = new Uint32Array(data), f = new Float32Array(data);
+    list.forEach(([i, x, z], k) => { u[k * 4] = i; f[k * 4 + 1] = x; f[k * 4 + 2] = z; u[k * 4 + 3] = list.length; });
+    const buf = d.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'crowdOrders' });
+    d.queue.writeBuffer(buf, 0, data);
+    this.orderPipe ??= d.createComputePipeline({ label: 'crowdOrder', layout: 'auto', compute: { module: d.createShaderModule({ label: 'crowdOrder', code: orderWgsl }), entryPoint: 'main' } });
+    const enc = d.createCommandEncoder(), pass = enc.beginComputePass({ label: 'crowdOrder' });
+    pass.setPipeline(this.orderPipe);
+    pass.setBindGroup(0, d.createBindGroup({ layout: this.orderPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.soldiers } }, { binding: 1, resource: { buffer: buf } }] }));
+    pass.dispatchWorkgroups(Math.ceil(list.length / 64));
+    pass.end();
+    d.queue.submit([enc.finish()]);
+    buf.destroy();
+  }
+
+  /**
+   * Where the soldiers are now (read back from the GPU: a frame or two old when it arrives, so ask a few times a second, not every frame), in the order of `spawn`:
+   * for selecting them, camera focus, win conditions. Empty after `dispose`. @experimental
+   */
+  async read(): Promise<{ x: number; y: number; z: number; heading: number; team: number; dead: boolean; moving: boolean }[]> {
+    const n = this.count;
+    if (this.disposed || n === 0) return [];
+    const size = n * SOLDIER_FLOATS * 4, staging = this.device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST, label: 'crowdRead' });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.soldiers, 0, staging, 0, size);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const bytes = staging.getMappedRange().slice(0), f = new Float32Array(bytes), u = new Uint32Array(bytes);
+    staging.destroy();
+    return Array.from({ length: n }, (_, i) => { const o = i * SOLDIER_FLOATS; return { x: f[o], y: f[o + 1], z: f[o + 2], heading: f[o + 3], team: u[o + 7], dead: u[o + 6] === STATE.dead, moving: u[o + 6] === STATE.march }; });
+  }
 
   /** Ragdoll slots to allocate (memory: 750 bytes each; default 4096). Set with `Crowd.create(..., { ragdollSlots })`. */
   ragdollSlots = 4096;
@@ -382,6 +432,7 @@ export class Crowd {
     f.set([this.walkSpeed, this.runSpeed, this.runDistance, this.hitRadius], 8);
     u[12] = this.world.count > 0 && this.world.solidCount > 0 ? 1 : 0; // particle grid usable for hit tests
     u[13] = this.ragdolls && this.autoRagdoll ? 1 : 0;
+    u[14] = this.arrive === 'hold' ? 1 : 0;
     this.device.queue.writeBuffer(this.updateU, 0, buf);
     const pass = encoder.beginComputePass({ label: 'crowdUpdate' });
     pass.setPipeline(this.pUpdate);

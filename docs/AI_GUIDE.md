@@ -259,6 +259,23 @@ const run = await engine.autoplay({ seconds: 60, seed: 1,
   - **Far trees (impostors) need `engine.renderer.taa = true`**, or they look speckled and shimmer. TAA is off while the world material is water or mixed, so use mesh LODs there. Far trees now keep the material's `color` (before 0.8.7 they were baked without it, so a tinted material changed colour at the switch).
   - **Fixed: `cylinderGeometry` was lit inside out** (its side triangles were wound backwards, so the shader flipped their normals). Cylinders and cones now look brighter on the side facing the sun.
   - **Console warnings** (once each, prefixed `idev-engine:`): far trees drawn without TAA, `blast` / `knock` on a skeleton without ragdolls, `addBody` with no room left (with `particles: false` the world holds only 64).
+- **Strategy games: top-down camera, selection, orders, markers and decals on the ground (0.8.8, experimental).** A whole example: `examples/rovers.ts` ("Ore Run": `npm run dev`, `examples/rovers.html`; `__example.test(80)` has a bot play it). Smoke tests "0.8.8 strategy kit", "example: rovers".
+
+```ts
+const terrain = engine.addTerrain({ size: 192, lod: false });
+const camera = new StrategyCamera(engine, { ground: terrain.ground, bounds: [48, 48, 144, 144], target: [96, 96] });
+const marks = new GroundMarkers(engine, { ground: terrain.ground });
+const selection = new Selection(engine, {
+  camera, items: () => units, position: (u) => [u.x, terrain.heightAt(u.x, u.z) + 1, u.z],
+  onOrder: (chosen, point) => formation(chosen.length, point[0], point[2], 4).forEach(([x, z], i) => chosen[i].goTo(x, z)),
+});
+const ring = marks.ring(unit.x, unit.z, 2.3, { color: 0x7cff9a });   // then ring.move(unit.x, unit.z) each frame
+```
+  - **Camera** (`StrategyCamera`): WASD / arrows / left stick pan, Q / E (LB / RB) turn, wheel or + / - (RT / LT) zoom, middle-drag and screen edges pan, one finger drags and two pinch on touch. It updates itself and turns the orbit controls off; `dispose()` gives them back. `groundPoint(px, py)` is the ground under a canvas pixel, `project(x, y, z)` the pixel of a world point.
+  - **Selection** (`Selection`): click, drag box, Shift to add, right click to order, Shift + 1..9 stores a group and 1..9 recalls it. From code (bots, a gamepad cursor): `clickAt`, `boxAt`, `orderAt`, `select`. `items` are anything with a position. `formation(n, x, z, spacing, yaw)` spreads a group round one point.
+  - **Markers** (`GroundMarkers`): `ring`, `disc`, `rect`, `path` (with an arrow head, `setPoints`), `image` (your own RGBA picture, lit like the ground). Each follows the hills; `move` re-lays it cheaply, `visible`, `opacity`, `setColor`, `remove`, `redrape()` after `terrain.refresh()`. Pictures lie under filled areas, which lie under lines (`mesh.renderOrder`, also for your own transparent meshes).
+  - **Crowds take orders:** `crowd.order(indices, targets)` marches living soldiers to new places (one place for all, or one each), `crowd.arrive = 'hold'` makes them stand there instead of swinging at `castle`, and `await crowd.read()` gives every soldier's position, team and whether it is dead or moving. `read` is a GPU readback: a few times a second, not every frame.
+  - **Gotchas:** markers follow the `ground` function, not the terrain's distant levels of detail, so use `lod: false` (or a larger `lift`). The camera shows 45+ cells around its target: keep `bounds` well inside the terrain, or the flat endless plain shows at the edges. There is no unit avoidance or path-finding in the kit: `FlowField` steers crowds, your own units need their own.
 
 | Buffer | WGSL | Index | Meaning |
 |---|---|---|---|

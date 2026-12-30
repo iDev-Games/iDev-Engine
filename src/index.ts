@@ -53,6 +53,10 @@ export { WorldQuery, type WorldHit, type RaySource } from './world/query';
 export { Batch, type Box } from './world/buildings';
 export { blendPoses, eulerQuat, RigAnimator, solveTwoBone, type AnimLayer } from './render/rigAnim';
 export { recolor, dressPerson, socket, modelSockets, useSockets, PERSON_SOCKETS, type SocketTable } from './render/rigTools';
+// Strategy games: a top-down camera, selecting and ordering units, markers and decals draped on the ground. @experimental
+export { StrategyCamera, type StrategyCameraOptions } from './game/strategyCamera';
+export { Selection, formation, type SelectionOptions } from './game/selection';
+export { GroundMarkers, GroundMarker, type GroundMarkersOptions, type MarkerStyle } from './render/groundMarkers';
 export { RigRagdoll, PERSON_BONES, QUADRUPED_BONES, type RigBone, type RigRagdollOptions } from './render/rigRagdoll';
 export { meshCollider, type MeshColliderOptions, type MeshColliderResult } from './physics/meshCollider';
 export { CharacterController, type CharacterOptions } from './physics/character';
