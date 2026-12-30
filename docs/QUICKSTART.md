@@ -85,6 +85,7 @@ or `Terrain` is drawn, shadowed and picked (`engine.pickMesh(x, y)`, `engine.ray
 | Rigid bodies (crates, joints, vehicles) | `const physics = engine.enablePhysics()`; `physics.addMesh(mesh, { mass })`. Meshes follow the bodies. |
 | Walk around | `FpsController` (first person), `CharacterController` (physics character), `Vehicle`. Input: `engine.input.axis('move.y')`, `.pressed('jump')`. |
 | A person / animal | `spawnAnimal('deer' \| 'rabbit' \| 'bird' \| 'duck', x, z, { scene, seed })` then `actor.update(dt, env)`; `makeRig(lowPolyPerson({ seed }), { scene, skinned: true })` or any `ModelDef` then `rig.place(x, y, z, heading)` and `rig.pose({ head: [0.2, 0, 0] })`. Poses come from `poseVillager`, `poseDeer`, ... or your own `{ joint: [rx, ry, rz] }`. |
+| Blocks that belong to something | `world.ownership`: `create({ slots: boxSlots(5, 6, 3) })`, `claim`, `transfer`, `release`, `owner.setPart`; `world.queryBox` / `readSolids` for what is around you (guide: "PARTICLE OWNERSHIP"). |
 | A crowd of 100 000 | `await engine.addCrowd('legionary', 5000)` (GPU animated, culled, 3 levels of detail). |
 | HUD, menus | `engine.ui.text(...)`, `.button(label, onClick)`, `.menu(title, items)`, `.label(position, text)` for world-anchored labels. |
 | Sound with no files | `engine.audio` (`Sfx`): `explosion`, `impact`, `click`, `speak`; `new Sfx().render(play)` makes a sound offline into samples; in the repository `idev sound` draws one so you can look at it. |

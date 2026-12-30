@@ -70,6 +70,7 @@ fn members(@builtin(global_invocation_id) gid: vec3<u32>) {
           let d = p - sortedPos[j].xyz;
           let r2 = dot(d, d);
           if (r2 >= 1.0 || r2 < 1e-10) { continue; }
+          if (sortedVel[j].w < -3.5) { continue; }   // a held block that is not solid
           let vj = sortedVel[j];
           if (vj.w == v0.w) { continue; }                      // same chunk: rigid, no internal contact
           let r = sqrt(r2);

@@ -160,6 +160,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           }
         }
         if (r2 >= 1.0 || r2 < 1e-10) { continue; }
+        if (sortedVel[j].w < -3.5) { continue; }   // a held block that is not solid (ownership.wgsl)
         let r = sqrt(r2);
         let n = d / r;
         let vr = v - sortedVel[j].xyz;

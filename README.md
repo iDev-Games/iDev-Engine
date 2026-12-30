@@ -6,7 +6,7 @@
 
 <p align="center"><a href="https://idev-games.github.io/iDev-Engine/examples/world.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/engine-readme.gif" width="720" alt="A first-person stunt drone flying the endless generated world: along a dirt path, past a red barn, up through the pine canopy and out over the forest to the horizon" /></a><br /><sub>The <a href="https://idev-games.github.io/iDev-Engine/examples/world.html">world demo</a>, recorded live from the engine: a stunt drone over an endless world generated from a seed. Everything on screen, the trees, grass, buildings, sky and sound, is code.</sub></p>
 
-> **Status: v0.8.3 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
+> **Status: v0.8.4 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
 
 <p align="center">
 <a href="https://idev-games.github.io/iDev-Engine/app.html?demo=battle"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/castle-readme.gif" width="49%" alt="A castle collapsing under a blast, rubble and soldiers thrown into ragdolls" /></a>

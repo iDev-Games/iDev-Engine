@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.4
+
+Particle ownership, the most asked-for feature of the second outside game:
+
+- `world.ownership`: owners are slot tables on up to 32 moving parts; `claim` tears loose blocks into them, `transfer` moves blocks between owners, `release` turns them back into debris, `adopt` takes blocks you made, `destroy` lets go. All on the GPU. Held blocks keep their true position, are drawn and shadowed by the engine, and are solid to others (or ghosts). `boxSlots()` makes a simple slot table.
+- `world.queryBox(min, max)` and `world.readSolids(occupancyGrid)`: what is in an area, for CPU characters, cameras and aiming.
+- Fixed: a sleeping block whose neighbours were all removed could stay hanging in the air; removing now wakes its neighbours.
+
 ## 0.8.3
 
 Modelling and hooks, from the second outside game:

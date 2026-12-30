@@ -135,6 +135,7 @@ export { Decals, decalPixels, type DecalKind, type DecalOptions } from './render
 /** @experimental GPU physics world: destructible solids, grains, water. The surface will be tidied before 1.0. */
 export { ParticleWorld, substepsFor, packParticleColor, type Material as PhysicsMaterial } from './physics/particles';
 export { OccupancyGrid } from './physics/occupancy';
+export { ParticleOwnership, Owner, boxSlots, MAX_OWNERS, MAX_OWNER_PARTS, type OwnerOptions, type ClaimOptions, type ReleaseOptions, type TransferOptions, type OwnershipArea } from './physics/ownership';
 /** @experimental keeps a first-person player out of walls and rubble and lets them climb low rubble (reads solids back from the GPU). */
 export { PlayerCollider, type PlayerColliderOptions } from './physics/playerCollider';
 /** @experimental the CPU articulated-body solver under Ragdoll, and its quaternion helpers. */

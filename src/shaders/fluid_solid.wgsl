@@ -59,7 +59,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VSOut
     o.idHash = 0.0; o.status = 0.0; o.face = 0u; o.speed = 0.0; o.cls = 0.0; o.tint = vec4<f32>(0.0, 0.0, 0.0, -1.0);
     return o;
   }
-  if (v.w < -1.5) {                              // a dead particle (`world.remove`)
+  if (v.w < -1.5 && v.w > -2.5) {                // a dead particle (`world.remove`)
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.worldPos = p.xyz; o.normal = vec3<f32>(0.0, 1.0, 0.0); o.uv = vec2<f32>(0.0);
     o.idHash = 0.0; o.status = 0.0; o.face = 0u; o.speed = 0.0; o.cls = 0.0; o.tint = vec4<f32>(0.0, 0.0, 0.0, -1.0);
@@ -70,8 +70,11 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VSOut
   let h = fract(sin(f32(bitcast<u32>(p.w)) * 12.9898) * 43758.5453);
   let intact = v.w > 1.15;          // bonded masonry stays axis-aligned and full size so walls are seamless
   var size = 1.0;
+  let isHeld = v.w < -2.5;          // owned (`world.ownership`): a neat cube on the lattice axes
   var rot = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-  if (!intact) {
+  if (isHeld) {
+    size = 0.94;
+  } else if (!intact) {
     rot = rotFromHash(h);
     size = select(0.62, 0.86, v.w > 0.5);   // sand grains smaller than rubble chunks
   }
@@ -83,7 +86,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VSOut
   o.normal = rot * FN[face];
   o.uv = uv;
   o.idHash = h;
-  o.status = v.w;
+  o.status = select(v.w, 1.0, isHeld);
   o.face = face;
   o.speed = length(v.xyz);
   let pid = bitcast<u32>(p.w);

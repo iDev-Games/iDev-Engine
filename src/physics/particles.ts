@@ -11,6 +11,8 @@ import waterTopWgsl from '../shaders/water_top.wgsl?raw';
 import terrainHeightWgsl from '../shaders/terrain_height.wgsl?raw';
 import { TerrainGpu } from './terrainGpu';
 import { OccupancyGpu, type OccupancyGrid } from './occupancy';
+import { ParticleOwnership } from './ownership';
+import particleQueryWgsl from '../shaders/particle_query.wgsl?raw';
 import particleEditWgsl from '../shaders/particle_edit.wgsl?raw';
 import type { Terrain } from '../render/terrain';
 
@@ -325,7 +327,7 @@ export class ParticleWorld {
       pass.end();
       this.device.queue.submit([enc.finish()]);
       const r = new Uint32Array(await readBuffer(this.device, this.meterOut, 16));
-      return { bondsAlive: r[0] / 2, free: Math.max(0, r[1] - this.freeIds.length) };   // dead (removed) particles have no bonds either: not debris
+      return { bondsAlive: r[0] / 2, free: Math.max(0, r[1] - this.freeIds.length - (this.own?.heldCount ?? 0)) };   // dead (removed) particles have no bonds either: not debris
     } finally {
       this.meterBusy = false;
     }
@@ -369,6 +371,7 @@ export class ParticleWorld {
 
   /** Remove all particles (used by model/animation preview scenes that only show crowds). */
   clearParticles() {
+    this.own?.reset();
     this.count = 0;
     this.freeIds = [];
     this.idMapStale = true;
@@ -496,6 +499,68 @@ export class ParticleWorld {
     const replaced = this.terrainGpu.set(t);
     if (replaced) { this.makeSimBindGroups(); this.rigid.rebuildBindGroups(); }
     return replaced;
+  }
+
+  private own: ParticleOwnership | null = null;
+  /**
+   * PARTICLE OWNERSHIP: claim loose blocks into bodies and blueprints, move them on the GPU, hand them over and let them go (see `ParticleOwnership`). Made on first use;
+   * solid worlds only (`initEmptySolid`). @experimental
+   */
+  get ownership(): ParticleOwnership {
+    if (this.settings.material !== 'solid') throw new Error(`world.ownership works in a solid world (this one is '${this.settings.material}'): create the engine with the default material and call world.initEmptySolid()`);
+    if (!this.own) {
+      const world = this;
+      this.own = new ParticleOwnership({
+        device: this.device, capacity: this.capacity,
+        get count() { return world.count; },
+        buffers: () => ({ pos: this.pos, vel: this.vel, bonds: this.bonds, sleep: this.sleepBuf }),
+      });
+    }
+    return this.own;
+  }
+  /** Seconds of simulated time in the current frame (all substeps), for the ownership pass. */
+  private frameDt = 1 / 60;
+
+  private queryPipe: GPUComputePipeline | null = null;
+  /**
+   * The particles inside a box (world cells, `min` included, `max` not): their ids and positions (4 numbers each: x, y, z, unused). `solid: true` keeps only solid, settled matter
+   * (bonded blocks, rubble at rest, held blocks of solid owners). `total` is how many there are; at most `max` (default 65 536) are returned. A GPU pass plus a read-back:
+   * a few times a second, not every frame. @experimental
+   */
+  async queryBox(min: [number, number, number], max: [number, number, number], o: { solid?: boolean; max?: number } = {}): Promise<{ total: number; ids: Uint32Array; positions: Float32Array }> {
+    const limit = Math.max(1, Math.min(o.max ?? 65_536, this.capacity)), d = this.device;
+    if (this.count === 0) return { total: 0, ids: new Uint32Array(0), positions: new Float32Array(0) };
+    this.queryPipe ??= d.createComputePipeline({ label: 'query', layout: 'auto', compute: { module: d.createShaderModule({ label: 'query', code: particleQueryWgsl.replaceAll('@workgroup_size(64)', `@workgroup_size(${WG})`) }), entryPoint: 'main' } });
+    const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+    const u = d.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const found = d.createBuffer({ size: limit * 16, usage: S });
+    const total = d.createBuffer({ size: 16, usage: S });
+    const data = new ArrayBuffer(48);
+    new Float32Array(data).set([...min, o.solid ? 1 : 0, ...max, 0]);
+    new Uint32Array(data).set([this.count, limit, 0, 0], 8);
+    d.queue.writeBuffer(u, 0, data);
+    const enc = d.createCommandEncoder({ label: 'query' });
+    const pass = enc.beginComputePass();
+    pass.setPipeline(this.queryPipe);
+    pass.setBindGroup(0, d.createBindGroup({ layout: this.queryPipe.getBindGroupLayout(0), entries: [u, this.pos, this.vel, found, total].map((buffer, binding) => ({ binding, resource: { buffer } })) }));
+    pass.dispatchWorkgroups(Math.ceil(this.count / WG));
+    pass.end();
+    d.queue.submit([enc.finish()]);
+    const [t, f] = await readBuffers(d, [[total, 16], [found, limit * 16]]);
+    u.destroy(); found.destroy(); total.destroy();
+    const all = new Uint32Array(t)[0], n = Math.min(all, limit);
+    return { total: all, ids: Uint32Array.from({ length: n }, (_, i) => new Uint32Array(f)[i * 4 + 3]), positions: new Float32Array(f, 0, n * 4) };
+  }
+
+  /**
+   * Fill an `OccupancyGrid` with the cells that hold solid particle matter now: what a CPU character or camera needs to stand on and collide with blocks that have moved
+   * (`grid.get(x, y, z)`). Replaces the grid's contents; answers a frame or two later. @experimental
+   */
+  async readSolids(grid: OccupancyGrid): Promise<void> {
+    const [sx, sy, sz] = grid.size, [ox, oy, oz] = grid.origin;
+    const r = await this.queryBox([ox, oy, oz], [ox + sx, oy + sy, oz + sz], { solid: true, max: this.capacity });
+    grid.clear();
+    for (let i = 0; i < r.ids.length; i++) grid.set(r.positions[i * 4], r.positions[i * 4 + 1], r.positions[i * 4 + 2]);
   }
 
   /** Static blocks on the GPU (`setOccupancy`). */
@@ -1019,7 +1084,7 @@ export class ParticleWorld {
     return {
       bondsInitial: this.initialBonds, bondsAlive: alive,
       brokenPct: +(100 * (1 - alive / Math.max(1, this.initialBonds))).toFixed(2),
-      freeParticles: Math.max(0, free - this.freeIds.length), maxY: +maxY.toFixed(2), particles: nSolid,
+      freeParticles: Math.max(0, free - this.freeIds.length - (this.own?.heldCount ?? 0)), maxY: +maxY.toFixed(2), particles: nSolid,
     };
   }
 
@@ -1067,6 +1132,7 @@ export class ParticleWorld {
     sphereVel: [number, number, number],
     boat?: BoatState & { velocity: [number, number, number] },
   ) {
+    this.frameDt = dt * this.settings.substeps;
     const s = this.settings;
     const u = new Uint32Array(this.paramData);
     const f = new Float32Array(this.paramData);
@@ -1112,6 +1178,7 @@ export class ParticleWorld {
     const groups = Math.ceil(this.count / WG);
     const cellGroups = Math.ceil(this.numCells / SCAN_WG);
     this.occupancyGpu.sync();
+    if (mode !== 'sim') this.own?.encode(encoder, this.frameDt);
     if (this.pendingBodies.length > 0) {
       // Runtime bodies: sort once so the id map knows the new particles, bring pos / vel into that order, then promote.
       const list = this.pendingBodies;
