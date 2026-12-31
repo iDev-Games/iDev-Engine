@@ -124,6 +124,11 @@ export const TREE_SPECIES: Record<string, TreeSpecies> = {
 export interface TreeOptions {
   /** 0 = full detail; 1 and 2 halve the tube sides / segments and the card count (cards grow to cover) for distant trees; 3 = a BLOB tree for a far forest: the trunk and the crown as a handful of lumpy, vertex-coloured, soft-lit blobs (about 600 triangles, no texture needed). */
   lod?: 0 | 1 | 2 | 3;
+  /**
+   * CONIFERS ONLY (needle species): each bough is one drooping strip carrying a whole spray of needles instead of hundreds of small cards on twig tubes: about a tenth of the
+   * triangles and a fuller shape close up. Give the leaves `leafTexture('frond')` and `translucency`.
+   */
+  fronds?: boolean;
   /** Multiply the whole tree (default 1). */
   scale?: number;
 }
@@ -147,6 +152,7 @@ const fullHeights = new Map<string, number>();
 export function generateTree(species: TreeSpecies | string, seed: number, o: TreeOptions = {}): TreeGeometry {
   const sp = typeof species === 'string' ? TREE_SPECIES[species] : species;
   if (!sp) throw new Error('generateTree: unknown species ' + species + ' (have ' + Object.keys(TREE_SPECIES).join(', ') + ')');
+  const fronds = !!o.fronds && sp.leaf.kind === 'needle';
   const rnd = rng(seed * 7919 + 13), lod = o.lod ?? 0, sc = o.scale ?? 1;       // lod 3 grows like lod 2 (the blobs are made from its twig points)
   const H = lerp(sp.height[0], sp.height[1], rnd()) * sc;
   const branches: Branch[] = [];
@@ -170,8 +176,10 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
 
   const spawn = (parent: Branch, level: number) => {
     const spec = sp.levels[level];
-    if (!spec) return;
-    const n = Math.round(lerp(spec.count[0], spec.count[1], rnd()) * (lod === 0 ? 1 : lod === 1 ? 0.6 : 0.4));
+    if (!spec || (fronds && level >= 1)) return;                // fronds stand in for the finest twigs
+    // a species with few limbs (a pine) needs more of them when the strips are all the foliage there is
+    const more = fronds ? Math.max(1.3, 30 / ((spec.count[0] + spec.count[1]) / 2)) : 1;
+    const n = Math.round(lerp(spec.count[0], spec.count[1], rnd()) * more * (lod === 0 ? 1 : lod === 1 ? 0.6 : 0.4));
     let roll = rnd() * Math.PI * 2;
     for (let i = 0; i < n; i++) {
       const t = spec.start + (1 - spec.start) * ((i + rnd() * 0.9) / Math.max(1, n));
@@ -281,7 +289,43 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
     li.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
   const size0 = lerp(sp.leaf.size[0], sp.leaf.size[1], 0.5);
+  // FRONDS: along each bough a strip with a raised middle (seen from above and below) and a hanging strip under it (seen from the side)
+  const addFrond = (b: Branch) => {
+    const tip = b.pts[b.pts.length - 1], before = b.pts[b.pts.length - 2];
+    const path = [...b.pts, add(tip, mul(norm(sub(tip, before)), b.len * 0.14))];
+    const c = palette[Math.floor(rnd() * palette.length)], tone = 0.82 + rnd() * 0.36;
+    const wide = (b.len * 0.3 + 0.55) * (0.85 + rnd() * 0.3) * (lod === 0 ? 1 : lod === 1 ? 1.25 : 1.6);
+    const hang = sp.leaf.hang;
+    const strip = (offsets: (side: V3, w: number) => V3[], us: number[]) => {
+      const base = lp.length / 3, across = us.length;
+      for (let i = 0; i < path.length; i++) {
+        const t = i / (path.length - 1), p = path[i];
+        const dir = norm(sub(path[Math.min(path.length - 1, i + 1)], path[Math.max(0, i - 1)]));
+        let side = cross(dir, [0, 1, 0]);
+        if (Math.hypot(...side) < 1e-3) side = [1, 0, 0];
+        side = norm(side);
+        const w = wide * (0.45 + 0.55 * Math.sin(Math.PI * Math.min(1, t * 0.85 + 0.1)));
+        const dist = Math.hypot(p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]) / crownR;
+        const k = tone * (0.6 + 0.4 * smooth(dist * 1.1));
+        const out = norm(sub(p, centre)), light = norm(add(mul(out, sp.leaf.clump), [0, 1 - sp.leaf.clump * 0.5, 0]));
+        offsets(side, w).forEach((off, j) => {
+          lp.push(p[0] + off[0], p[1] + off[1], p[2] + off[2]);
+          ln.push(light[0], light[1], light[2]);
+          lc.push(Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k), 255);
+          lu.push(us[j], 1 - t);
+        });
+      }
+      for (let i = 0; i + 1 < path.length; i++) for (let j = 0; j + 1 < across; j++) {
+        const a = base + i * across + j, d = a + across;
+        li.push(a, a + 1, d + 1, a, d + 1, d);
+      }
+    };
+    strip((s, w) => [add(mul(s, -w), [0, -w * hang * 0.7, 0]), [0, 0.06, 0], add(mul(s, w), [0, -w * hang * 0.7, 0])], [0, 0.5, 1]);
+    const lean = (rnd() - 0.5) * 0.6;
+    strip((s, w) => [[0, 0.02, 0], add(mul(s, w * lean), [0, -w * (0.55 + hang * 0.5), 0])], [0.5, 0.98]);
+  };
   for (const b of branches) {
+    if (fronds) { if (b.level >= 1) addFrond(b); continue; }
     if (b.level < Math.max(1, sp.levels.length - 1)) continue;            // leaves grow on the finest two levels of twigs; the limbs stay bare
     const n = Math.max(1, Math.round(b.len * sp.leaf.density * densityK));
     for (let q = 0; q < n; q++) {
@@ -292,6 +336,11 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
     // a cluster at the tip
     const last = b.pts[b.pts.length - 1];
     addCard(last, norm(sub(last, b.pts[b.pts.length - 2])), size0 * 1.1);
+  }
+  if (fronds) {
+    // the very top: a last pair of short strips standing up round the leader
+    const t0 = trunk.pts[trunk.pts.length - 1];
+    for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI * 2; addFrond({ pts: [sub(t0, [0, 2.2, 0]), add(t0, [Math.cos(a) * 0.25, -0.7, Math.sin(a) * 0.25]), add(t0, [0, 0.9, 0])], r: [0, 0, 0], level: 1, len: 2.2, leafy: true }); }
   }
   if (lod === 3) {
     // BLOB crown: the leaf-bearing twig points are binned in a coarse 3D grid; every occupied bin is one lumpy ellipsoid, coloured from the species palette, darker towards the middle
@@ -328,7 +377,7 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
   }
   const leaves: GeometryData = { positions: lp, normals: ln, colors: lc, uvs: lu, indices: li };
   // the same height at every level of detail: scale the whole tree (a tree with fewer branches grows shorter and narrower)
-  const fkey = (typeof species === 'string' ? species : sp.name ?? 'custom') + '|' + seed + '|' + sc;
+  const fkey = (typeof species === 'string' ? species : sp.name ?? 'custom') + '|' + seed + '|' + sc + (fronds ? '|f' : '');
   let k = 1;
   if (lod === 0) fullHeights.set(fkey, top);
   else {
@@ -348,7 +397,8 @@ export function generateTree(species: TreeSpecies | string, seed: number, o: Tre
  * A sprig on a transparent background, stem at the bottom centre: `leaf` = a fan of pointed leaves with midribs on a twig, `needle` = a bundle of fine needles
  * along a spray. Colours are NEUTRAL light greens (the card's vertex colour tints them). 4 x 4 supersampled edges, so the alpha cut stays smooth in the mips.
  */
-export function leafTexture(kind: 'leaf' | 'needle', seed = 1, size = 128): { width: number; height: number; rgba: Uint8Array } {
+export function leafTexture(kind: 'leaf' | 'needle' | 'frond', seed = 1, size = kind === 'frond' ? 256 : 128): { width: number; height: number; rgba: Uint8Array } {
+  if (kind === 'frond') return frondTexture(seed, size);
   const rnd = rng(seed * 31 + 5), N = size, ss = 3;
   const rgba = new Uint8Array(N * N * 4);
   // shapes as (centre line from the stem, half-width profile)
@@ -388,6 +438,51 @@ export function leafTexture(kind: 'leaf' | 'needle', seed = 1, size = 128): { wi
     }
     const o = (py * N + px) * 4;
     if (cover > 0) { rgba[o] = Math.min(255, rr / cover); rgba[o + 1] = Math.min(255, gg / cover); rgba[o + 2] = Math.min(255, bb / cover); rgba[o + 3] = Math.round((cover / (ss * ss)) * 255); }
+  }
+  return { width: N, height: N, rgba };
+}
+
+/**
+ * A whole bough seen from above, stem at the bottom centre: a spine with side twigs that shorten towards the tip, every twig thick with fine needles. Drawn as thousands of
+ * short strokes into a coverage buffer (2 x supersampled), darker near the spine, lighter at the young tips.
+ */
+function frondTexture(seed: number, N: number): { width: number; height: number; rgba: Uint8Array } {
+  const rnd = rng(seed * 57 + 3), S = N * 2;
+  const cover = new Uint8Array(S * S), tone = new Float32Array(S * S);
+  const stroke = (x0: number, y0: number, x1: number, y1: number, w: number, k: number) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * S));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, x = (x0 + (x1 - x0) * t) * S, y = (y0 + (y1 - y0) * t) * S, r = Math.max(0.6, w * S * (1 - t * 0.6));
+      for (let py = Math.max(0, Math.floor(y - r)); py <= Math.min(S - 1, y + r); py++) for (let px = Math.max(0, Math.floor(x - r)); px <= Math.min(S - 1, x + r); px++) {
+        if ((px - x) ** 2 + (py - y) ** 2 > r * r) continue;
+        cover[py * S + px] = 1; tone[py * S + px] = k;
+      }
+    }
+  };
+  const needles = (x0: number, y0: number, x1: number, y1: number, len: number, step: number) => {
+    const L = Math.hypot(x1 - x0, y1 - y0), ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+    for (let d = 0; d < L; d += step) for (const side of [-1, 1]) {
+      const a = side * (0.75 + rnd() * 0.45), ca = Math.cos(a), sa = Math.sin(a), l = len * (0.7 + rnd() * 0.5) * (1 - 0.45 * (d / L));
+      const x = x0 + ux * d, y = y0 + uy * d;
+      stroke(x, y, x + (ux * ca - uy * sa) * l, y + (uy * ca + ux * sa) * l, 0.0052, 0.62 + rnd() * 0.45 + 0.3 * (d / L));
+    }
+  };
+  const twigs = 13;
+  for (let i = 0; i < twigs; i++) for (const side of [-1, 1]) {
+    const t = (i + (side > 0 ? 0.5 : 0) + 0.3) / (twigs + 0.6), y = 0.97 - t * 0.86;
+    const len = 0.46 * Math.pow(1 - t, 0.65) + 0.07, a = 0.62 + rnd() * 0.25;               // angle from the spine
+    const x1 = 0.5 + side * Math.sin(a) * len, y1 = y - Math.cos(a) * len * 0.75;
+    stroke(0.5, y, x1, y1, 0.006, 0.45);
+    needles(0.5, y, x1, y1, 0.062, 0.011);
+  }
+  stroke(0.5, 0.99, 0.5, 0.06, 0.011, 0.4);
+  needles(0.5, 0.95, 0.5, 0.02, 0.07, 0.012);
+  const rgba = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let c = 0, k = 0;
+    for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const o = (y * 2 + j) * S + x * 2 + i; if (cover[o]) { c++; k += tone[o]; } }
+    const o = (y * N + x) * 4, m = c ? k / c : 0.8;                                        // colour outside the needles too: mips must not darken the edges
+    rgba[o] = Math.min(255, 150 * m); rgba[o + 1] = Math.min(255, 200 * m); rgba[o + 2] = Math.min(255, 110 * m); rgba[o + 3] = Math.round((c / 4) * 255);
   }
   return { width: N, height: N, rgba };
 }

@@ -130,6 +130,9 @@ those today, say so to the user instead of faking it.
 | Something that breaks | `engine.world.addBody(voxels)`, `world.explode`, `world.pushBrick` | the world is a voxel lattice (1 cell = 0.5 m) |
 | A walkable player in rubble | `FpsController` + `PlayerCollider` | single player |
 | Armies / crowds | `engine.addCrowd(unit, n)`, `crowd.spawn`, `crowd.blast` | blasts make GPU ragdolls |
+| Motion blur, colour grade, mirrors | `renderer.motionBlur.strength`, `renderer.grade`, `renderer.addView()` + `view.reflect()` | example `examples/camera.ts`; particles and crowds blur with the camera only; mirrors draw meshes, terrain, sky |
+| Conifers, light through leaves | `generateTree(sp, seed, { fronds: true })`, `leafTexture('frond')`, `Material.translucency` | use fronds for spruce and pine |
+| A car's sound | `engine.audio.vehicle()` + `car.set({ rpm, load, boost, speed, slip, loose })`, `car.event('pop')` | silent until a click; speed in m/s; no gearbox |
 | Strategy games | `StrategyCamera`, `Selection`, `GroundMarkers`, `formation`; crowds: `order`, `arrive`, `read` | example `examples/rovers.ts`; terrain `lod: false` under markers |
 | Removing an army, plants out of the way | `crowd.dispose()`, `foliageField.clearing = { x, z, radius, toX?, toZ? }`, `engine.addTerrain({ sandLevel })` | one engine for every battle; far trees (impostors) need `engine.renderer.taa = true` |
 | Ragdolls on CPU rigs | `new RigRagdoll(engine.physics!, rig.nodes, { bones: PERSON_BONES or QUADRUPED_BONES })` | GPU crowd ragdolls need joints exactly `HUMAN_JOINTS` |

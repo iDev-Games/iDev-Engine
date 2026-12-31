@@ -5,6 +5,7 @@
 import { MusicPlayer, type Song } from './music';
 import { layoutSpeech, type Syllable } from './speech';
 import type { SoundRecipe } from './recipe';
+import { VehicleSound, synthVehicle, type VehicleSoundOptions, type VehicleState, type VehicleEvent } from './vehicle';
 type V3 = [number, number, number];
 
 /** Meters-free units: the engine's cells. Sounds closer than this play at full volume; beyond it they fall off. */
@@ -167,6 +168,29 @@ export class Sfx {
     const n = this.nz(c, t, attack + decay + 0.03), fl = this.flt(c, type, f, q);
     if (f1) { fl.frequency.setValueAtTime(f, t); fl.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + attack + decay); }
     n.connect(fl).connect(this.env(c, t, peak, attack, decay)).connect(dst);
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------ vehicles
+  /**
+   * A CAR'S SOUND that follows what you tell it: `const car = audio.vehicle(); car.set({ rpm, load, boost, speed, slip, loose })` every frame, `car.event('pop')`,
+   * `car.stop()`. Synthesised engine (turbo, gear whine, anti-lag bangs), tyres, wind and knocks; runs in an AudioWorklet. See `VehicleState`. @experimental
+   */
+  vehicle(options: VehicleSoundOptions = {}): VehicleSound {
+    return new VehicleSound(() => {
+      if (this.offline) return null;
+      const c = this.ensure();
+      return c && this.master ? { ctx: c as AudioContext, out: this.master, muted: this.muted } : null;
+    }, options);
+  }
+  /** A fixed stretch of the vehicle sound, played once: for `render` / `idev sound`, or a cut scene. `state(t)` gives the car at `t` seconds. */
+  vehicleClip(seconds: number, state: (t: number) => VehicleState, events: { t: number; kind: VehicleEvent; v?: number }[] = [], options: VehicleSoundOptions = {}): void {
+    const c = this.ensure();
+    if (!c || !this.master) return;
+    const s = synthVehicle(seconds, c.sampleRate, state, events, options), b = c.createBuffer(2, s.left.length, c.sampleRate);
+    b.getChannelData(0).set(s.left); b.getChannelData(1).set(s.right);
+    const src = c.createBufferSource(), g = c.createGain();
+    g.gain.value = options.volume ?? 0.55;
+    src.buffer = b; src.connect(g).connect(this.master); src.start();
   }
 
   // ------------------------------------------------------------------------------------------------------------------ volumes and songs

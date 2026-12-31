@@ -14,6 +14,9 @@ import blurWgsl from '../shaders/fluid_blur.wgsl?raw';
 import compositeWgsl from '../shaders/fluid_composite.wgsl?raw';
 import taaWgsl from '../shaders/taa.wgsl?raw';
 import { warnOnce } from '../core/warn';
+import { MotionPass, type MotionBlur, type MotionCamera, type Spin } from './motion';
+import { RenderView, type RenderViewOptions } from './view';
+import type { Mesh } from './sceneMesh';
 import type { Environment } from './environment';
 import bloomWgsl from '../shaders/bloom.wgsl?raw';
 import type { OrbitCamera } from './camera';
@@ -56,9 +59,8 @@ interface Targets {
   zbuf: GPUTexture;
   bgBlur: GPUBindGroup[]; // H raw->A, V A->B, H B->A
   bgComposite: GPUBindGroup;
-  /** Temporal anti-aliasing: two history images, the resolve bind group that reads history k and the composite that reads the result. */
+  /** Temporal anti-aliasing: two history images and the composite that reads each. */
   taaTex: GPUTexture[];
-  bgTaa: GPUBindGroup[];
   bgCompositeTaa: GPUBindGroup[];
   /** Bloom pyramid: level 0 is half resolution, each next level half again. */
   bloom: GPUTexture[];
@@ -110,6 +112,9 @@ export class FluidRenderer {
     hasOverlay(): boolean;
     drawOverlay(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
     drawShadow(pass: GPURenderPassEncoder, lightBuf: GPUBuffer): void;
+    drawView(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap, viewProj: ArrayLike<number>, eye: [number, number, number], hidden: (m: Mesh) => boolean, extra?: () => void): void;
+    drawVelocity(pass: GPURenderPassEncoder, motion: MotionPass, cam: MotionCamera): Spin[];
+    drawSoftVelocity(pass: GPURenderPassEncoder, motion: MotionPass, meshes: SoftMesh[]): void;
     renderLightShadows(encoder: GPUCommandEncoder): void;
   } | null = null;
   /** Debug: draw the physics nodes (cubes) of vehicles as well, like BeamNG's node view. */
@@ -201,6 +206,32 @@ export class FluidRenderer {
   private taaUsed = false;
   private noTaaFrames = 0;
   /**
+   * MOTION BLUR (off by default): `strength` is the share of the frame time the shutter is open (0.5 = a film camera). The camera and every
+   * moving mesh blur by their own motion, fast-spinning meshes (wheels) along their arc. @experimental
+   */
+  motionBlur: MotionBlur = { strength: 0, maxPixels: 40, samples: 12 };
+  private motion: MotionPass | null = null;
+  /** Seconds of game time since the last drawn frame (the engine adds them up): the motion blur's exposure is measured against it. */
+  frameTime = 0;
+  private prevEye: [number, number, number] | null = null;
+  private prevFwd: [number, number, number] = [0, 0, 1];
+  /** Forget the previous frame (call after a camera cut or a teleport, so it is not blurred or ghosted). */
+  resetMotion(): void { this.prevVP = null; this.taaValid = false; }
+  /**
+   * COLOUR GRADING of the finished picture: `exposure` multiplies the light before tone mapping; `contrast` and `saturation` 1 = unchanged;
+   * `temperature` -1 (cool) .. 1 (warm); `shadows` and `highlights` tint the dark and the bright parts (0x808080 = no tint). @experimental
+   */
+  grade = { exposure: 1, contrast: 1, saturation: 1, temperature: 0, shadows: 0x808080, highlights: 0x808080 };
+  private gradeBuf!: GPUBuffer;
+  /** Extra camera views drawn into textures (mirrors, screens): see `addView`. */
+  readonly views: RenderView[] = [];
+  /** Draw a second camera into a texture each frame (a mirror: `mirror: true`, put `view.material()` on the glass, set `view.eye` / `view.target` every frame). @experimental */
+  addView(o: RenderViewOptions = {}): RenderView {
+    const v = new RenderView(this.device, o.width ?? 256, o.height ?? 128, o, (x) => { const i = this.views.indexOf(x); if (i >= 0) this.views.splice(i, 1); });
+    this.views.push(v);
+    return v;
+  }
+  /**
    * Depth of field (default off, `null`): the scene blurs away from the `focus` distance (cells from the camera). `aperture` is the
    * largest blur radius in pixels (default 10), `range` the half-width of the sharp zone around the focus in cells (default 4).
    * Applies to the opaque scene (terrain, crowds, meshes, solids); the water surface itself stays sharp. @experimental
@@ -281,8 +312,10 @@ export class FluidRenderer {
         tex(1), tex(2), tex(3), tex(4),
         { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
         { binding: 6, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 7, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
       ],
     });
+    this.gradeBuf = d.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'grade' });
     this.bloomBGL = d.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
@@ -422,38 +455,46 @@ export class FluidRenderer {
       entries: [{ binding: 0, resource: view }, { binding: 1, resource: this.bloomSamp }, { binding: 2, resource: { buffer: this.bloomU } }],
     });
     const bgBloom = [bloomBG(sceneColor.createView()), ...bloom.map((b) => bloomBG(b.createView()))];
-    const bgComposite = d.createBindGroup({
-      layout: this.compositeBGL,
-      entries: [
-        { binding: 0, resource: { buffer: this.camBuf } },
-        { binding: 1, resource: blurB.createView() },
-        { binding: 2, resource: thick.createView() },
-        { binding: 3, resource: sceneColor.createView() },
-        { binding: 4, resource: sceneDepth.createView() },
-        { binding: 5, resource: bloom[0].createView() },
-        { binding: 6, resource: this.bloomSamp },
-      ],
-    });
-    // temporal anti-aliasing: two history images; bgTaa[k] resolves (current, history k) into image 1-k, bgCompositeTaa[k] shows image k
+    // temporal anti-aliasing: two history images; bgCompositeTaa[k] shows image k
     const taaTex = [0, 1].map(() => d.createTexture({ size: [w, h], format: 'rgba16float', usage: RT, label: 'taaHistory' }));
-    const bgTaa = [0, 1].map((k) => d.createBindGroup({
-      layout: this.pTaa.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.camBuf } }, { binding: 1, resource: { buffer: this.taaU } },
-        { binding: 2, resource: sceneColor.createView() }, { binding: 3, resource: taaTex[k].createView() },
-        { binding: 4, resource: sceneDepth.createView() }, { binding: 5, resource: this.bloomSamp },
-      ],
-    }));
-    const bgCompositeTaa = [0, 1].map((k) => d.createBindGroup({
+    const composite = (color: GPUTextureView) => this.compositeGroup(color, blurB, thick, sceneDepth, bloom[0]);
+    const bgComposite = composite(sceneColor.createView());
+    const bgCompositeTaa = taaTex.map((x) => composite(x.createView()));
+    this.t = { w, h, depthRaw, blurA, blurB, thick, sceneColor, sceneDepth, zbuf, bgBlur, bgComposite, taaTex, bgCompositeTaa, bloom, bgBloom };
+    return this.t;
+  }
+
+  private compositeGroup(color: GPUTextureView, blurB: GPUTexture, thick: GPUTexture, sceneDepth: GPUTexture, bloom0: GPUTexture): GPUBindGroup {
+    return this.device.createBindGroup({
       layout: this.compositeBGL,
       entries: [
         { binding: 0, resource: { buffer: this.camBuf } }, { binding: 1, resource: blurB.createView() }, { binding: 2, resource: thick.createView() },
-        { binding: 3, resource: taaTex[k].createView() }, { binding: 4, resource: sceneDepth.createView() },
-        { binding: 5, resource: bloom[0].createView() }, { binding: 6, resource: this.bloomSamp },
+        { binding: 3, resource: color }, { binding: 4, resource: sceneDepth.createView() },
+        { binding: 5, resource: bloom0.createView() }, { binding: 6, resource: this.bloomSamp }, { binding: 7, resource: { buffer: this.gradeBuf } },
       ],
-    }));
-    this.t = { w, h, depthRaw, blurA, blurB, thick, sceneColor, sceneDepth, zbuf, bgBlur, bgComposite, taaTex, bgTaa, bgCompositeTaa, bloom, bgBloom };
-    return this.t;
+    });
+  }
+
+  /** Draw the extra views (mirrors) with their own cameras, before the main scene pass. */
+  private renderViews(encoder: GPUCommandEncoder) {
+    for (const v of this.views) {
+      if (!v.enabled || v.frame++ % Math.max(1, v.every) !== 0) continue;
+      const m = v.matrices(), c = this.camData.slice();                  // the frame's atmosphere, sun and sky with this view's camera
+      c.set(m.viewProj, 0); c.set([...m.right, 0], 16); c.set([...m.up, 0], 20); c.set([...m.forward, 0], 24); c.set([...m.eye, 0], 28);
+      c.set([m.tanHalf, m.aspect, v.width, v.height], 32);
+      this.device.queue.writeBuffer(v.camBuf, 0, c);
+      v.sceneGroup ??= this.device.createBindGroup({ layout: this.pScene.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: v.camBuf } }] });
+      const targets = (load: GPULoadOp): GPURenderPassColorAttachment[] => [
+        { view: v.colorView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: load, storeOp: 'store' },
+        { view: v.depthView, clearValue: { r: 1e9, g: 0, b: 0, a: 0 }, loadOp: load, storeOp: 'store' },
+      ];
+      const sky = encoder.beginRenderPass({ label: 'viewSky', colorAttachments: targets('clear') });
+      sky.setPipeline(this.pScene); sky.setBindGroup(0, v.sceneGroup); sky.setBindGroup(1, this.shadows.bindGroup(this.pScene)); sky.draw(3);
+      sky.end();
+      const pass = encoder.beginRenderPass({ label: 'view', colorAttachments: targets('load'), depthStencilAttachment: { view: v.zView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' } });
+      this.meshPass?.drawView(pass, v.camBuf, this.shadows, m.viewProj, m.eye, (mesh) => v.hides(mesh), () => { for (const im of this.impostors) im.draw(pass, v.camBuf, this.shadows); });
+      pass.end();
+    }
   }
 
   render(
@@ -575,6 +616,7 @@ export class FluidRenderer {
     // 1b. Solid / grain particles and crowds, lit, into the scene colour + depth (own depth buffer for sorting).
     for (const im of this.impostors) im.prepare?.(encoder);       // GPU-placed impostors: the compute pass that chooses the visible plants
     this.meshPass?.renderLightShadows(encoder);       // depth maps of shadow-casting point / spot lights (before the scene pass reads them)
+    if (this.views.length) this.renderViews(encoder);
     if (mode.solids || this.crowds.length > 0 || this.softMeshes.length > 0 || this.impostors.length > 0 || this.meshPass?.hasContent()) {
       const pass = encoder.beginRenderPass({
         label: 'solidParticles',
@@ -662,18 +704,47 @@ export class FluidRenderer {
       pass.end();
     }
 
-    // 4a. Temporal anti-aliasing: blend this frame into the reprojected history (opaque scene only).
+    // 4a. Motion vectors (for TAA and motion blur): the camera's motion everywhere, then the meshes that moved.
     let compositeBg = t.bgComposite;
-    if (this.taaUsed) {
-      const u = new Float32Array(20);
-      u.set(this.prevVP ?? viewProj, 0); u.set([0.1, this.taaValid && this.prevVP ? 1 : 0, 0, 0], 16);
-      this.device.queue.writeBuffer(this.taaU, 0, u);
-      const out = 1 - this.taaIdx;
-      const p = encoder.beginRenderPass({ label: 'taa', colorAttachments: [{ view: t.taaTex[out].createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
-      p.setPipeline(this.pTaa); p.setBindGroup(0, t.bgTaa[this.taaIdx]); p.draw(3); p.end();
-      compositeBg = t.bgCompositeTaa[out];
-      this.taaIdx = out; this.taaValid = true; this.prevVP = Float32Array.from(viewProj);
-    } else { this.taaValid = false; this.prevVP = null; }
+    const blurOn = this.motionBlur.strength > 0;
+    if (this.taaUsed || blurOn) {
+      const motion = this.motion ??= new MotionPass(this.device);
+      // a camera cut (a jump or a sharp turn in one frame) is not motion
+      const e = this.prevEye, cut = !!e && (Math.hypot(eye[0] - e[0], eye[1] - e[1], eye[2] - e[2]) > 25 || forward[0] * this.prevFwd[0] + forward[1] * this.prevFwd[1] + forward[2] * this.prevFwd[2] < 0.5);
+      if (cut) this.resetMotion();
+      const cur = Float32Array.from(viewProj), known = !!this.prevVP;
+      const mcam: MotionCamera = { curVP: cur, prevVP: this.prevVP ?? cur, jitVP: c.subarray(0, 16), eye, forward, right, up, tanHalf, aspect: w / h, shutter: this.motionBlur.strength / 60 / Math.min(0.1, Math.max(1 / 500, this.frameTime || 1 / 60)) };
+      let spins: Spin[] = [];
+      const depthView = t.sceneDepth.createView();
+      motion.velocity(encoder, w, h, mcam, depthView, (pass) => {
+        spins = this.meshPass?.drawVelocity(pass, motion, mcam) ?? [];
+        this.meshPass?.drawSoftVelocity(pass, motion, this.softMeshes);
+      });
+      for (const sm of this.softMeshes) sm.keepPositions(encoder);
+      let color: GPUTexture | GPUTextureView = t.sceneColor;
+      // Temporal anti-aliasing: blend this frame into the reprojected history (opaque scene only).
+      if (this.taaUsed) {
+        this.device.queue.writeBuffer(this.taaU, 0, new Float32Array([0.1, this.taaValid && known ? 1 : 0, 0, 0]));
+        const out = 1 - this.taaIdx;
+        const bg = this.device.createBindGroup({ layout: this.pTaa.getBindGroupLayout(0), entries: [
+          { binding: 1, resource: { buffer: this.taaU } }, { binding: 2, resource: t.sceneColor.createView() }, { binding: 3, resource: t.taaTex[this.taaIdx].createView() },
+          { binding: 4, resource: motion.velView }, { binding: 5, resource: this.bloomSamp }] });
+        const p = encoder.beginRenderPass({ label: 'taa', colorAttachments: [{ view: t.taaTex[out].createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+        p.setPipeline(this.pTaa); p.setBindGroup(0, bg); p.draw(3); p.end();
+        compositeBg = t.bgCompositeTaa[out];
+        color = t.taaTex[out];
+        this.taaIdx = out; this.taaValid = true;
+      } else this.taaValid = false;
+      if (blurOn && known) {
+        const blurred = motion.blur(encoder, (color as GPUTexture).createView(), depthView, mcam, this.motionBlur, spins);
+        compositeBg = this.compositeGroup(blurred, t.blurB, t.thick, t.sceneDepth, t.bloom[0]);
+      }
+      this.prevVP = cur; this.prevEye = [eye[0], eye[1], eye[2]]; this.prevFwd = [forward[0], forward[1], forward[2]];
+    } else { this.taaValid = false; this.prevVP = null; this.prevEye = null; }
+    {
+      const g = this.grade, tint = (hex: number) => { const c3 = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((v) => (v - 128) / 255), mean = (c3[0] + c3[1] + c3[2]) / 3; return c3.map((v) => v - mean); };
+      this.device.queue.writeBuffer(this.gradeBuf, 0, new Float32Array([g.exposure, g.contrast, g.saturation, g.temperature, ...tint(g.shadows), 0, ...tint(g.highlights), 0]));
+    }
 
     // 4b. Bloom pyramid (or just clear level 0 when it is off, because the composite always reads it).
     {

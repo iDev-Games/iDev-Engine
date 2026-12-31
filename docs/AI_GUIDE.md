@@ -276,6 +276,36 @@ const ring = marks.ring(unit.x, unit.z, 2.3, { color: 0x7cff9a });   // then rin
   - **Markers** (`GroundMarkers`): `ring`, `disc`, `rect`, `path` (with an arrow head, `setPoints`), `image` (your own RGBA picture, lit like the ground). Each follows the hills; `move` re-lays it cheaply, `visible`, `opacity`, `setColor`, `remove`, `redrape()` after `terrain.refresh()`. Pictures lie under filled areas, which lie under lines (`mesh.renderOrder`, also for your own transparent meshes).
   - **Crowds take orders:** `crowd.order(indices, targets)` marches living soldiers to new places (one place for all, or one each), `crowd.arrive = 'hold'` makes them stand there instead of swinging at `castle`, and `await crowd.read()` gives every soldier's position, team and whether it is dead or moving. `read` is a GPU readback: a few times a second, not every frame.
   - **Gotchas:** markers follow the `ground` function, not the terrain's distant levels of detail, so use `lod: false` (or a larger `lift`). The camera shows 45+ cells around its target: keep `bounds` well inside the terrain, or the flat endless plain shows at the edges. There is no unit avoidance or path-finding in the kit: `FlowField` steers crowds, your own units need their own.
+- **The vehicle sound (0.8.9, experimental):** a synthesised car from the rally game UNFINISHED, in the engine. It follows what you tell it, every frame:
+
+```ts
+const car = engine.audio.vehicle({ cylinders: 4, turbo: 1, gears: 1, volume: 0.55 });     // also uneven, pipes: [0.0041, 0.0067]
+engine.onFrame(() => car.set({ rpm, load: throttle, boost, cut: shifting ? 1 : 0, speed: metresPerSecond, slip, loose: onGravel ? 1 : 0, wet: 0, ground: 1, whine: metresPerSecond * 48, inside: cockpit ? 1 : 0, treeL, treeR }));
+car.event('pop', 1);        // exhaust bang; also 'hit' (bodywork) and 'splash'
+car.stop();
+```
+  - It is silent until the first click or key press (browser rule) and runs in an AudioWorklet. `speed` and `slip` are METRES a second (cells x 0.5). `boost`, `rpm` and gear changes are your game's to work out: the sound has no gearbox of its own. Lifting `load` from high `boost` chatters by itself; bangs are `event('pop')`. Another car: give `set` an `at: [x, y, z]` from the first call. It plays on the `'sfx'` volume.
+  - Hear it in numbers: `node tools/idev.mjs sound car:idle | car:flatOut | car:liftOff`. In code (Node too): `synthVehicle(seconds, sampleRate, (t) => state, events, options)` gives the samples; `audio.vehicleClip(...)` plays such a stretch once.
+  - `audio.setEngine` (the simple engine hum) is unchanged; use one or the other.
+- **The camera: motion vectors, motion blur, colour grading, mirrors, backlit conifers (0.8.9, experimental).** A whole example: `examples/camera.ts` (`examples/camera.html`; B blur, G grade, C chase camera; `__example.set({ blur: 0|1|2, look: 0|1|2, chase })`). Smoke tests "0.8.9 camera", "example: camera". Look: `node tools/idev.mjs shot --page examples/camera.html --script "wait 3000; eval __example.set({chase:true}); step 90; step 1; shot a.png"` (`eval` takes the rest of its line, so put each step on its own line in a `--script @file`).
+
+```ts
+engine.renderer.taa = true;                    // now reprojects moving meshes too: much less ghosting
+engine.renderer.motionBlur.strength = 0.5;     // 0 off (default), 0.5 film, 1 long; also maxPixels (40), samples (12)
+engine.renderer.grade = { exposure: 1, contrast: 1.08, saturation: 1.05, temperature: 0.4, shadows: 0x78808c, highlights: 0x948878 };
+
+const view = engine.renderer.addView({ width: 512, height: 256 });          // a second camera drawn into a texture
+scene.add(new Mesh(planeGeometry(9, 5), view.material()));                  // stand it up: setEuler(PI / 2, 0, 0) faces +Z
+engine.onFrame(() => view.reflect(engine.camera.matrices(1).eye, glassCentre, glassNormal, 9, 5));   // a true flat mirror
+// or an ordinary camera (rear-view screen, CCTV): view.eye = [...]; view.target = [...]; view.fov = 0.8 (new RenderView option mirror: true flips it)
+```
+  - **Motion vectors** are automatic for `Mesh`, `InstancedMesh`, skinned meshes and soft-body meshes that moved; everything else gets the camera's motion from the depth. No API to feed. `mesh.motionVectors = false` for instances whose slots are reshuffled (FoliageField already does). `engine.renderer.resetMotion()` after a teleport (a big camera jump is detected by itself).
+  - **Motion blur** is measured against 1/60 s, so it looks the same at 30 and 240 fps: strength 0.5 is a 1/120 s shutter. Fast-turning things (more than about 8 degrees of turn per exposure) blur along their ARC: wheels, rotors, propellers. The hub is the origin of the mesh or of the group that is turning, so turn a wheel by rotating a node AT the hub (`quaternion` / `setEuler`, not `setMatrix`). Up to 16 spinners a frame.
+  - **Limits of the blur:** particle blocks, crowds, far-tree impostors, water and `customDraws` blur only with the camera (so a crowd or block vehicle that a chase camera follows is smeared: keep the strength low there). Thin blades smear mostly inside their own outline.
+  - **Grading** runs after tone mapping in the composite; the defaults change nothing. `exposure` multiplies light before tone mapping. HTML UI is not graded.
+  - **Mirrors and screens** (`addView`): sky, ground, terrain, meshes and impostors, with the sun shadows. NOT in a view: crowds, particle blocks, water, soft meshes, fog, ambient occlusion. GPU-placed plants are culled for the MAIN camera, so trees behind you are missing from a mirror if you pass `viewProj` to `field.update`; leave it out for fields a mirror must show. Turn a view off when unseen (`view.enabled`), or draw it every 2nd frame (`every: 2`). `view.hide = [group]` leaves things out. The mirror's own glass is left out automatically.
+  - **Conifers:** `generateTree('spruce' | 'pine', seed, { fronds: true })` with `leafTexture('frond')`: each bough is one drooping strip, about a quarter to an eighth of the triangles and fuller close up. `new Material({ translucency: 1 })` lets the sun through leaves and needles (seen against the sun, and on their shaded side); use it for any foliage. Far-tree impostors have no translucency, so a backlit forest changes a little where they take over.
+  - **Measured** (1896 x 941, RTX-class desktop GPU, the example scene): TAA with motion vectors +0.6 ms, motion blur +0.45 ms, one 640 x 392 mirror +0.6 ms; 200 spruces 53 ms a frame with cards, 14 ms with fronds.
 
 | Buffer | WGSL | Index | Meaning |
 |---|---|---|---|
@@ -937,7 +967,7 @@ A Euphoria-style dummy: nothing is animated, the motion comes from muscles + a c
 
 ## Rendering pipeline (realism)
 
-Scene pass writes HDR colour + linear depth; composite adds FXAA-lite, 12-tap SSAO, exponential fog, ACES tonemap.
+Scene pass writes HDR colour + linear depth; then motion vectors (`render/motion.ts`), TAA and motion blur when on; composite adds FXAA-lite, 12-tap SSAO, exponential fog, ACES tonemap.
 Lighting is PBR (GGX, hemisphere ambient, sky reflection; `pbr.wgsl`) with a procedural daylight sky and procedural
 terrain/masonry (`noise.wgsl`, no texture files). Sun shadows: one 4096^2 depth map, 5x5 PCF, casters are solid cubes
 and crowds, `fluid.shadowFocus` sets what it covers. `fluid.showFrame` toggles the debug frame (off in the demos).

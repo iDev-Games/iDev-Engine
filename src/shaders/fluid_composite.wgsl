@@ -5,6 +5,20 @@
 @group(0) @binding(4) var sceneDepthTex: texture_2d<f32>;
 @group(0) @binding(5) var bloomTex: texture_2d<f32>;
 @group(0) @binding(6) var bloomSamp: sampler;
+// COLOUR GRADING (renderer.grade): a = exposure, contrast, saturation, temperature; shadows / highlights = colour offsets (0 = neutral)
+struct Grade { a: vec4<f32>, shadows: vec4<f32>, highlights: vec4<f32> };
+@group(0) @binding(7) var<uniform> gr: Grade;
+
+/** Exposure, tone mapping, then the grade on the finished picture. With the defaults it is exactly `tonemap`. */
+fn finish(hdr: vec3<f32>) -> vec4<f32> {
+  var c = tonemap(hdr * gr.a.x);
+  c *= vec3<f32>(1.0 + 0.12 * gr.a.w, 1.0 + 0.01 * gr.a.w, 1.0 - 0.14 * gr.a.w);
+  c = mix(vec3<f32>(dot(c, vec3<f32>(0.299, 0.587, 0.114))), c, gr.a.z);
+  c = (c - vec3<f32>(0.5)) * gr.a.y + vec3<f32>(0.5);
+  let l = clamp(dot(c, vec3<f32>(0.299, 0.587, 0.114)), 0.0, 1.0);
+  c += gr.shadows.xyz * ((1.0 - l) * (1.0 - l)) + gr.highlights.xyz * (l * l);
+  return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
 
 fn viewPos(p: vec2<i32>, depth: f32) -> vec3<f32> {
   let ndc = pixelNdc(vec2<f32>(p) + vec2<f32>(0.5));
@@ -194,9 +208,9 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
   let rdn = normalize(camRay(pixelNdc(frag.xy)));
   let scene = dofScene(p, fxaaScene(p, dims), sd, dims) * sceneAO(p, sd, dims)
     + textureSampleLevel(bloomTex, bloomSamp, (vec2<f32>(p) + vec2<f32>(0.5)) / vec2<f32>(dims), 0.0).rgb;
-  if (cam.info.w > 0.5) { return vec4<f32>(tonemap(rainFx(atmosphereFx(scene, frag.xy, sd, rdn), frag.xy, sd)), 1.0); }   // no fluid this frame
+  if (cam.info.w > 0.5) { return finish(rainFx(atmosphereFx(scene, frag.xy, sd, rdn), frag.xy, sd)); }   // no fluid this frame
   let d = textureLoad(depthTex, p, 0).r;
-  if (d <= 0.0 || sd < d) { return vec4<f32>(tonemap(rainFx(atmosphereFx(scene, frag.xy, sd, rdn), frag.xy, sd)), 1.0); }
+  if (d <= 0.0 || sd < d) { return finish(rainFx(atmosphereFx(scene, frag.xy, sd, rdn), frag.xy, sd)); }
   // Normal from the smoothed depth (pick the smaller one-sided difference at edges).
   // Stencil width ~ one particle spacing in pixels, so lattice-scale depth lumps average out
   // instead of turning into noisy normals (and sparkly glints).
@@ -268,5 +282,5 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
   // Very thin spray is translucent.
   let alpha = smoothstep(0.0, 1.6, t);
-  return vec4<f32>(tonemap(rainFx(atmosphereFx(mix(scene, col, alpha), frag.xy, d, rdn), frag.xy, d)), 1.0);
+  return finish(rainFx(atmosphereFx(mix(scene, col, alpha), frag.xy, d, rdn), frag.xy, d));
 }

@@ -455,9 +455,11 @@ export class Engine {
     this.scenes.update(dt);
     for (const m of this.mixers) m.update(dt);
     for (const l of this.listeners) l(dt, this.time);
+    this.fluid.frameTime += dt;
     if (render) {
       this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.fluid.drawParticleSolids ?? this.world.settings.material !== 'water' });
       this.timer.encodeResolve(encoder);
+      this.fluid.frameTime = 0;
     }
     this.device.queue.submit([encoder.finish()]);
     if (render) void this.timer.afterSubmit();

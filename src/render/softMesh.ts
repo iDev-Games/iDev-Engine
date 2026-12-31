@@ -100,6 +100,28 @@ export class SoftMesh {
   private bgShadow?: { light: GPUBuffer; group: GPUBindGroup };
 
   private owned: GPUBuffer[] = [];
+  private prev: { buf: GPUBuffer; uni: GPUBuffer; frame: number; kept: number } | null = null;
+  /** Motion vectors: draw how the vertices moved since the last frame (render/motion.ts). */
+  drawVelocity(pass: GPURenderPassEncoder, pipe: GPURenderPipeline, layout: GPUBindGroupLayout, frame: number) {
+    if (!this.prev) {
+      const buf = this.device.createBuffer({ size: this.outPos.size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: `${this.label}.prevPos` });
+      const uni = this.device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM, label: `${this.label}.velObj` });
+      this.owned.push(buf, uni);
+      this.prev = { buf, uni, frame: -2, kept: -2 };
+    }
+    this.prev.frame = frame;
+    if (this.prev.kept !== frame - 1) return;                        // no previous positions yet
+    pass.setPipeline(pipe);
+    pass.setBindGroup(1, this.device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.prev.uni } }, { binding: 6, resource: { buffer: this.outPos } }, { binding: 7, resource: { buffer: this.prev.buf } }] }));
+    pass.draw(this.vertexCount);
+  }
+  /** After the velocity pass: today's positions become the previous ones. */
+  keepPositions(encoder: GPUCommandEncoder) {
+    if (!this.prev) return;
+    encoder.copyBufferToBuffer(this.outPos, 0, this.prev.buf, 0, this.outPos.size);
+    this.prev.kept = this.prev.frame;
+  }
+
   /** Free the GPU buffers (level change). */
   destroy() { for (const b of this.owned) b.destroy(); this.owned = []; }
 
@@ -109,7 +131,7 @@ export class SoftMesh {
     const S = GPUBufferUsage.STORAGE;
     const skinBuf = mk(skinData.byteLength, S | GPUBufferUsage.COPY_DST, 'skin');
     this.stat = mk(statData.byteLength, S | GPUBufferUsage.COPY_DST, 'stat');
-    this.outPos = mk(this.vertexCount * 16, S, 'outPos');
+    this.outPos = mk(this.vertexCount * 16, S | GPUBufferUsage.COPY_SRC, 'outPos');
     this.outNrm = mk(this.vertexCount * 16, S, 'outNrm');
     const info = mk(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'info');
     this.owned.push(skinBuf, this.stat, this.outPos, this.outNrm, info);

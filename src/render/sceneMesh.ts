@@ -8,6 +8,8 @@ import meshShadowWgsl from '../shaders/mesh_shadow.wgsl?raw';
 import type { Geometry } from './geometry';
 import { hexToLinear, type Material, type Texture } from './material';
 import type { ShadowMap } from './shadows';
+import { MAX_SPINS, type MotionPass, type Spin, type MotionCamera } from './motion';
+import type { SoftMesh } from './softMesh';
 
 type V3 = [number, number, number];
 type Q4 = [number, number, number, number];
@@ -150,6 +152,8 @@ export class Mesh extends Object3D {
   castShadow = true;
   /** Skip drawing when the mesh is outside the camera frustum (default true; ignored for InstancedMesh). */
   frustumCulled = true;
+  /** Draw this mesh's own motion into the motion vectors (motion blur, TAA). Set false for instances that change which thing they are from frame to frame. */
+  motionVectors = true;
   /** TRANSPARENT meshes only: lower numbers are drawn first (default 0; equal numbers are drawn far to near). For flat layers on one another: a painted picture under a ring. */
   renderOrder = 0;
   /** Blend-shape weights, one per `geometry.morphTargets` entry (typically 0..1). Set them every frame, or let an `AnimationMixer` play a glTF "weights" animation. */
@@ -296,7 +300,7 @@ export class Scene {
 interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; version: number; skin?: GPUBuffer; morph?: GPUBuffer }
 interface MeshGpu {
   inst: GPUBuffer; cap: number; uni: GPUBuffer; uSent?: Float32Array; last: Float32Array; joints?: GPUBuffer; jointCap: number; jointFrame?: number;
-  bg: Map<GPURenderPipeline, { key: unknown[]; group: GPUBindGroup }>;
+  bg: Map<GPUBuffer, Map<GPURenderPipeline, { key: unknown[]; group: GPUBindGroup }>>;    // per camera buffer: a mirror view has its own
   bgShadow?: Map<GPUBuffer, { key: unknown[]; group: GPUBindGroup }>;
 }
 
@@ -320,7 +324,7 @@ export class MeshPass {
   private white: GPUTexture;
   private whiteView: GPUTextureView;
   private sampler: GPUSampler;
-  private uniData = new Float32Array(84);
+  private uniData = new Float32Array(88);
   private skelBufs = new WeakMap<object, { buf: GPUBuffer; cap: number; frame: number }>();
   private morphDummy!: GPUBuffer;
   private lightData = new ArrayBuffer(16 + MAX_LIGHT_SLOTS * 64);
@@ -505,7 +509,7 @@ export class MeshPass {
       s = {
         inst: ext ? ext.buffer : this.device.createBuffer({ size: n * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'meshInst' }),
         cap: n,
-        uni: s?.uni ?? this.device.createBuffer({ size: 336, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
+        uni: s?.uni ?? this.device.createBuffer({ size: 352, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'meshU' }),
         last: new Float32Array(0), bg: new Map(), jointCap: 0, joints: s?.joints,
       };
       (s as MeshGpu & { ext?: boolean }).ext = !!ext;
@@ -555,10 +559,11 @@ export class MeshPass {
     u[72] = mt.splat ? 1 : 0; u[73] = mt.splat?.tile ?? 6; u[74] = mt.splat?.macro ?? 0; u[75] = 0;
     u[76] = mt.weather?.strength ?? 0; u[77] = mt.weather?.scale ?? 7; u[78] = mt.weather?.dirt ?? 0; u[79] = mt.weather?.moss ?? 0;
     { const sc = hexToLinear(mt.subsurface.color); u[80] = sc[0]; u[81] = sc[1]; u[82] = sc[2]; u[83] = mt.subsurface.strength; }
+    u[84] = mt.translucency;
     const sent = s.uSent;
     let same = !!sent;
-    if (sent) for (let i = 0; i < 84; i++) if (sent[i] !== u[i]) { same = false; break; }
-    if (!same) { this.device.queue.writeBuffer(s.uni, 0, u); s.uSent = new Float32Array(u.subarray(0, 84)); }
+    if (sent) for (let i = 0; i < 88; i++) if (sent[i] !== u[i]) { same = false; break; }
+    if (!same) { this.device.queue.writeBuffer(s.uni, 0, u); s.uSent = new Float32Array(u.subarray(0, 88)); }
     return s;
   }
 
@@ -587,7 +592,9 @@ export class MeshPass {
     if (!this.morphDummy) this.morphDummy = this.device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'noMorph' });
     const morph = this.geo(m.geometry).morph ?? this.morphDummy;
     const key = [camBuf, s.inst, s.joints, mt.map, mt.normalMap, mt.metalnessRoughnessMap, mt.emissiveMap, mt.aoMap, this.lsView, morph];
-    const cached = s.bg.get(pipe);
+    let perCam = s.bg.get(camBuf);
+    if (!perCam) s.bg.set(camBuf, perCam = new Map());
+    const cached = perCam.get(pipe);
     if (cached && same(cached.key, key)) return cached.group;
     const view = (t: Texture | null) => (t ? t.view : this.whiteView);
     // a skinned vertex shader does not read the per-instance matrices, so its (auto) layout has no binding 1
@@ -610,7 +617,7 @@ export class MeshPass {
     ];
     if (skinned) entries.push({ binding: 10, resource: { buffer: s.joints! } });
     const group = this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
-    s.bg.set(pipe, { key, group });
+    perCam.set(pipe, { key, group });
     return group;
   }
 
@@ -779,6 +786,182 @@ export class MeshPass {
       pass.setIndexBuffer(g.ib, 'uint32');
       if (m instanceof InstancedMesh && m.gpu) pass.drawIndexedIndirect(m.gpu.args, 0); else pass.drawIndexed(g.indexCount, m.instanceCount);
     }
+  }
+
+  /**
+   * Another camera's picture of the scene (a mirror): opaque then transparent meshes, culled for that camera. `hidden` are left out
+   * (the mirror's own glass). Call after `prepare`; the lights and shadows are the main view's.
+   */
+  drawView(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap, viewProj: ArrayLike<number>, eye: V3, hidden: (m: Mesh) => boolean, extra?: () => void) {
+    this.ensurePrepared();
+    this.pipelines();
+    const planes = frustumPlanesOf(viewProj), opaque: Mesh[] = [], blended: Mesh[] = [], dist = new Map<Mesh, number>();
+    for (const m of this.scene.meshes) {
+      if (!m.worldVisible || hidden(m)) continue;
+      if (m.frustumCulled && !(m instanceof InstancedMesh) && !m.skeleton) {
+        const { c, r } = this.worldSphere(m);
+        let out = false;
+        for (let k = 0; k < 6 && !out; k++) if (planes[k * 4] * c[0] + planes[k * 4 + 1] * c[1] + planes[k * 4 + 2] * c[2] + planes[k * 4 + 3] < -r) out = true;
+        if (out) continue;
+      }
+      if (m.material.isTransparent) { blended.push(m); dist.set(m, Math.hypot(m.worldMatrix[12] - eye[0], m.worldMatrix[13] - eye[1], m.worldMatrix[14] - eye[2])); }
+      else opaque.push(m);
+    }
+    blended.sort((a, b) => a.renderOrder - b.renderOrder || dist.get(b)! - dist.get(a)!);
+    this.drawList(pass, opaque, this.pDraw!, this.pDrawS!, camBuf, shadows);
+    extra?.();
+    this.drawList(pass, blended, this.pBlend!, this.pBlendS!, camBuf, shadows);
+  }
+
+  // ---- motion vectors (render/motion.ts) ----------------------------------------------------------------------------------------
+  private meshHist = new WeakMap<Mesh, { frame: number; world: Float32Array; inst?: Float32Array; instBuf?: GPUBuffer; uni?: GPUBuffer }>();
+  private skelHist = new WeakMap<Skeleton, { frame: number; cur: Float32Array; prev: Float32Array; buf: GPUBuffer; moved: boolean }>();
+  private identInst: GPUBuffer | null = null;
+
+  private turnHist = new WeakMap<Object3D, { frame: number; q: Q4; spin: { angle: number; axis: V3 } | null }>();
+
+  /** How far this node turned about its own origin (in its parent's space) since the last frame; remembered once per frame. */
+  private turnOf(o: Object3D): { angle: number; axis: V3 } | null {
+    let h = this.turnHist.get(o);
+    if (h?.frame === this.frameNo) return h.spin;
+    const q = o.quaternion;
+    let spin: { angle: number; axis: V3 } | null = null;
+    if (h && h.frame === this.frameNo - 1) {
+      const d = qmul(q, [-h.q[0], -h.q[1], -h.q[2], h.q[3]]);
+      const len = Math.hypot(d[0], d[1], d[2]), angle = 2 * Math.atan2(len, Math.abs(d[3]));
+      if (len > 1e-6) spin = { angle, axis: [d[0] / len, d[1] / len, d[2] / len] };
+    }
+    if (!h) this.turnHist.set(o, h = { frame: 0, q: [0, 0, 0, 1], spin: null });
+    h.frame = this.frameNo; h.q[0] = q[0]; h.q[1] = q[1]; h.q[2] = q[2]; h.q[3] = q[3]; h.spin = spin;
+    return spin;
+  }
+
+  /**
+   * Fast rotation since the last frame (a wheel, a rotor): the arc to blur along, or null. It is the nearest node, the mesh itself or a group above it, whose own
+   * rotation changed enough: its origin is the hub.
+   */
+  private spinOf(m: Mesh, cam: MotionCamera): Spin | null {
+    let found: { node: Object3D; angle: number; axis: V3 } | null = null;
+    for (let o: Object3D | null = m; o; o = o.parent) {                  // every node is asked (each must be remembered every frame)
+      const t = this.turnOf(o);
+      if (!found && t && t.angle * Math.max(1, cam.shutter * 2) >= 0.14) found = { node: o, ...t };      // (below that the smear is too short to need an arc)
+    }
+    if (!found) return null;
+    const node = found.node, p = node.parent?.worldMatrix, k = found.axis;
+    let axis: V3 = k;
+    if (p) {
+      const x = p[0] * k[0] + p[4] * k[1] + p[8] * k[2], y = p[1] * k[0] + p[5] * k[1] + p[9] * k[2], z = p[2] * k[0] + p[6] * k[1] + p[10] * k[2], l = Math.hypot(x, y, z) || 1;
+      axis = [x / l, y / l, z / l];
+    }
+    const centre: V3 = [node.worldMatrix[12], node.worldMatrix[13], node.worldMatrix[14]];
+    const was = this.hubHist.get(node);
+    const before: V3 = was && was.frame >= this.frameNo - 1 ? (was.frame === this.frameNo ? was.before : was.at) : centre;
+    this.hubHist.set(node, { frame: this.frameNo, at: centre, before });
+    if (Math.hypot(centre[0] - before[0], centre[1] - before[1], centre[2] - before[2]) > 12) return null;
+    const uv = (vp: Float32Array, q: V3): [number, number] => {
+      const w = vp[3] * q[0] + vp[7] * q[1] + vp[11] * q[2] + vp[15] || 1;
+      return [0.5 + 0.5 * (vp[0] * q[0] + vp[4] * q[1] + vp[8] * q[2] + vp[12]) / w, 0.5 - 0.5 * (vp[1] * q[0] + vp[5] * q[1] + vp[9] * q[2] + vp[13]) / w];
+    };
+    const a = uv(cam.curVP, centre), b = uv(cam.prevVP, before);
+    return { centre, angle: found.angle, axis, move: [a[0] - b[0], a[1] - b[1]] };
+  }
+  private hubHist = new WeakMap<Object3D, { frame: number; at: V3; before: V3 }>();
+
+  /** Draw what moved by itself into the velocity pass, and remember where everything is for the next frame. Returns the fast spinners. */
+  drawVelocity(pass: GPURenderPassEncoder, motion: MotionPass, cam: MotionCamera): Spin[] {
+    const spins: Spin[] = [];
+    if (!this.prepared) return spins;
+    const d = this.device, pipes = motion.pipes, list = [...this.opaque, ...this.vmOpaque], frame = this.frameNo;
+    let current: GPURenderPipeline | null = null;
+    for (const m of list) {
+      if (!m.motionVectors || (m instanceof InstancedMesh && m.gpu)) continue;
+      const s = this.meshes.get(m);
+      if (!s) continue;                                                 // never drawn
+      let h = this.meshHist.get(m);
+      const known = !!h && h.frame === frame - 1;
+      if (!h) this.meshHist.set(m, h = { frame, world: Float32Array.from(m.worldMatrix) });
+      const skin = !!m.skeleton && !!s.joints;
+      let moved = false;
+      let sk: ReturnType<WeakMap<Skeleton, { frame: number; cur: Float32Array; prev: Float32Array; buf: GPUBuffer; moved: boolean }>['get']>;
+      if (skin) {
+        const skel = m.skeleton!, now = this.skinCache.get(skel);
+        if (!now) continue;
+        sk = this.skelHist.get(skel);
+        if (!sk || sk.cur.length !== now.length) {
+          sk?.buf.destroy();
+          sk = { frame: -1, cur: Float32Array.from(now), prev: Float32Array.from(now), buf: d.createBuffer({ size: Math.max(64, now.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'prevJoints' }), moved: false };
+          this.skelHist.set(skel, sk);
+        }
+        if (sk.frame !== frame) {                                       // once per skeleton and frame: its meshes share it
+          const fresh = sk.frame === frame - 1;
+          sk.prev.set(fresh ? sk.cur : now); sk.cur.set(now); sk.frame = frame;
+          sk.moved = false;
+          for (let i = 0; i < now.length; i++) if (Math.abs(sk.prev[i] - now[i]) > 1e-4) { sk.moved = true; break; }
+          if (sk.moved) d.queue.writeBuffer(sk.buf, 0, sk.prev as unknown as GPUAllowSharedBufferSource);
+        }
+        moved = sk.moved;
+      } else {
+        if (known) for (let i = 0; i < 16; i++) if (Math.abs(h.world[i] - m.worldMatrix[i]) > 1e-5) { moved = true; break; }
+      }
+      // instances: keep the previous transforms
+      let instMoved = false;
+      if (m instanceof InstancedMesh) {
+        const n = m.instanceCount * 32;
+        if (!h.inst || h.inst.length !== m.matrices.length) { h.inst = Float32Array.from(m.matrices); h.instBuf?.destroy(); h.instBuf = undefined; }
+        else if (known) for (let i = 0; i < n; i++) if (h.inst[i] !== m.matrices[i]) { instMoved = true; break; }
+      }
+      const before = known ? h.world : m.worldMatrix;
+      // (asked whether it moved or not, so that every node's rotation is remembered every frame)
+      const spin = !skin && !(m instanceof InstancedMesh) ? this.spinOf(m, cam) : null;
+      if (moved || instMoved) {
+        const g = this.geo(m.geometry);
+        h.uni ??= d.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'velObj' });
+        const u = new Float32Array(48);
+        u.set(m.worldMatrix, 0); u.set(before, 16);
+        const nt = m.geometry.morphTargets.length;
+        for (let i = 0; i < 8; i++) u[32 + i] = i < nt ? (m.morphWeights[i] ?? 0) : 0;
+        u[40] = nt; u[41] = m.geometry.vertexCount;
+        if (spin) {
+          let k = spins.findIndex((o) => Math.hypot(o.centre[0] - spin.centre[0], o.centre[1] - spin.centre[1], o.centre[2] - spin.centre[2]) < 0.25 && Math.abs(o.angle - spin.angle) < 0.08);      // tyre, rim and hub of one wheel share an entry
+          if (k < 0 && spins.length < MAX_SPINS) k = spins.push(spin) - 1;
+          if (k >= 0) u[44] = k + 1;
+        }
+        d.queue.writeBuffer(h.uni, 0, u);
+        const morph = g.morph ?? this.morphDummy;
+        let pipe: GPURenderPipeline, entries: GPUBindGroupEntry[], layout: GPUBindGroupLayout;
+        if (skin) {
+          pipe = pipes.skin; layout = pipes.skinBGL;
+          entries = [{ binding: 0, resource: { buffer: h.uni } }, { binding: 3, resource: { buffer: morph } }, { binding: 4, resource: { buffer: s.joints! } }, { binding: 5, resource: { buffer: sk!.buf } }];
+        } else {
+          pipe = pipes.rigid; layout = pipes.rigidBGL;
+          let prev = s.inst;
+          if (instMoved) {
+            h.instBuf ??= d.createBuffer({ size: m.instanceCount > 0 ? (m as InstancedMesh).count * 128 : 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'prevInst' });
+            d.queue.writeBuffer(h.instBuf, 0, h.inst! as unknown as GPUAllowSharedBufferSource);
+            prev = h.instBuf;
+          } else if (!(m instanceof InstancedMesh)) {
+            if (!this.identInst) { this.identInst = d.createBuffer({ size: 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'identInst' }); const id = new Float32Array(32); id[0] = id[5] = id[10] = id[15] = id[16] = id[21] = id[26] = id[31] = 1; d.queue.writeBuffer(this.identInst, 0, id); }
+            prev = this.identInst;
+          }
+          entries = [{ binding: 0, resource: { buffer: h.uni } }, { binding: 1, resource: { buffer: s.inst } }, { binding: 2, resource: { buffer: prev } }, { binding: 3, resource: { buffer: morph } }];
+        }
+        if (pipe !== current) { pass.setPipeline(pipe); current = pipe; }
+        pass.setBindGroup(1, d.createBindGroup({ layout, entries }));
+        pass.setVertexBuffer(0, g.vb);
+        if (skin) pass.setVertexBuffer(1, g.skin!);
+        pass.setIndexBuffer(g.ib, 'uint32');
+        pass.drawIndexed(g.indexCount, m.instanceCount);
+      }
+      if (m instanceof InstancedMesh && h.inst) h.inst.set(m.matrices);
+      h.world.set(m.worldMatrix);
+      h.frame = frame;
+    }
+    return spins;
+  }
+
+  /** Soft-body meshes have their own vertex buffers. */
+  drawSoftVelocity(pass: GPURenderPassEncoder, motion: MotionPass, meshes: SoftMesh[]) {
+    for (const sm of meshes) sm.drawVelocity(pass, motion.pipes.soft, motion.pipes.softBGL, this.frameNo);
   }
 
   /** If nobody called `prepare` (a custom frame loop), draw everything without culling. */

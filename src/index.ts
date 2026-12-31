@@ -167,3 +167,6 @@ export { fbm, valueNoise, hash2, rng } from './foliage/noise';
 
 /** The human skeleton every built-in soldier and person shares: a `UnitSpec` of your own gets GPU ragdolls when its joints are exactly these (names and order). */
 export { HUMAN_JOINTS } from './modeling/humanoid';
+export { RenderView, type RenderViewOptions } from './render/view';
+export type { MotionBlur } from './render/motion';
+export { VehicleSound, synthVehicle, type VehicleSoundOptions, type VehicleState, type VehicleEvent } from './audio/vehicle';

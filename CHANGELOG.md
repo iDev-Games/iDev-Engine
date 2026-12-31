@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.9
+
+The picture, asked for after building a driving game:
+
+- Motion vectors for moving meshes (rigid, instanced, skinned, soft-body). Temporal anti-aliasing uses them, so moving things ghost much less.
+- Motion blur: `renderer.motionBlur.strength`, the same at any frame rate; wheels and rotors blur along their arc.
+- Colour grading: `renderer.grade` (exposure, contrast, saturation, temperature, shadow and highlight tints).
+- Mirrors and screens: `renderer.addView()` draws a second camera into a texture; `view.reflect()` is a true flat mirror.
+- Conifers: `generateTree(..., { fronds: true })` with `leafTexture('frond')` (far cheaper, fuller close up) and `Material.translucency` (light through leaves).
+- A new example, `examples/camera.ts`.
+- A vehicle sound, `engine.audio.vehicle()`: a synthesised turbo car (engine, gear whine, bangs, tyres, wind, knocks), written for the rally game UNFINISHED.
+
 ## 0.8.8
 
 A strategy kit, asked for after building a strategy game by hand:

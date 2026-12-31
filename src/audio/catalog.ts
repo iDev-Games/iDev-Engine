@@ -66,6 +66,9 @@ export const SOUND_CATALOG: Record<string, SoundSpec> = {
   rain: { about: 'steady rain', seconds: 5, skip: 2, events: [hold(0, (s) => s.setRain(0.8))], target: { lufs: [-52, -26], centroidHz: [2500, 9000], tonal: false, loop: true } },
   'tyres:tarmac': { about: 'tyres rolling fast on tarmac', seconds: 4, skip: 1, events: [hold(0, (s) => s.setTyres(0.8, 0.1))], target: { lufs: [-58, -30], centroidHz: [300, 3000], tonal: false, loop: true } },
   'tyres:gravel': { about: 'tyres rolling fast on gravel', seconds: 4, skip: 1, events: [hold(0, (s) => s.setTyres(0.8, 0.9))], target: { lufs: [-52, -26], centroidHz: [300, 3000], tonal: false, loop: true } },
+  'car:idle': { about: 'the synthesised turbo car ticking over', seconds: 4, skip: 1, play: (s) => s.vehicleClip(4, () => ({ rpm: 1200 })), target: { lufs: [-40, -20], centroidHz: [60, 700], loop: true } },
+  'car:flatOut': { about: 'the car at full throttle and speed on gravel, trees going past', seconds: 4, skip: 1, play: (s) => s.vehicleClip(4, () => ({ rpm: 6500, load: 1, boost: 1, speed: 38, loose: 1, whine: 1900, treeL: 0.6, treeR: 0.3 })), target: { lufs: [-28, -10], centroidHz: [150, 2000], loop: true } },
+  'car:liftOff': { about: 'full throttle, then off: the turbo chatters and the exhaust bangs', seconds: 3, play: (s) => s.vehicleClip(3, (t) => ({ rpm: t < 1.5 ? 5800 : 4200, load: t < 1.5 ? 1 : 0, boost: t < 1.6 ? 1 : 0.2, speed: 25 }), [{ t: 1.75, kind: 'pop', v: 1 }, { t: 1.95, kind: 'pop', v: 0.6 }, { t: 2.3, kind: 'pop', v: 0.8 }]), target: { peakDb: [-14, -1], centroidHz: [100, 1800], loop: true } },
   static: { about: 'TV static', seconds: 3, skip: 0.5, events: [hold(0, (s) => s.setStatic(1))], target: { lufs: [-46, -20], centroidHz: [5000, 13000], tonal: false, loop: true } },
   rumble: { about: 'crumbling stone', seconds: 4, skip: 1, events: [hold(0, (s) => s.setRumble(0.8))], target: { lufs: [-46, -20], centroidHz: [40, 500], tonal: false, loop: true } },
 };

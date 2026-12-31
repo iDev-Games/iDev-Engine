@@ -177,7 +177,7 @@ export class FoliageField {
     variants.forEach((v, vi) => v.lods.forEach((parts, li) => {
       // capacity: this variant's share of what can be in view (a LOD can take it all when everything is near)
       const cap = Math.max(8, Math.ceil((maxInst / variants.length) * 0.52 * (li === 0 && v.lods.length > 1 ? 0.6 : 1)));
-      const ms = parts.map((p) => { const m = new InstancedMesh(p.geometry, p.material, cap); m.castShadow = p.castShadow ?? true; m.visibleCount = 0; this.meshes.push(m); root.add(m); return m; });
+      const ms = parts.map((p) => { const m = new InstancedMesh(p.geometry, p.material, cap); m.castShadow = p.castShadow ?? true; m.motionVectors = false; m.visibleCount = 0; this.meshes.push(m); root.add(m); return m; });
       this.groups.push({ variant: vi, lod: li, parts: ms, cap });
     }));
     if (o.gpu && !o.impostor) {

@@ -18,6 +18,7 @@ struct MeshU {
   splat: vec4<f32>,       // x = 1 for TERRAIN SPLATTING (the base-colour / normal textures are the 2 x 2 ground atlas of render/splatTextures.ts, the UVs carry the rock and dirt weights, the vertex alpha the sand weight), y = cells per tile, z = strength of the large-scale layer
   weather: vec4<f32>,     // WEATHERING (Material.weather): x = strength (0 = off), y = cells per stain, z = height of the dirt splash at the foot of the object (cells, 0 = none), w = moss on upward faces
   sss: vec4<f32>,         // SUBSURFACE (Material.subsurface): rgb = scatter colour (linear), w = strength (0 = off)
+  leaf: vec4<f32>,        // x = translucency (Material.translucency): sunlight coming through foliage
 };
 
 /// Wind: a vertex moves with the square of its height, in broad rolling gusts that differ with where the instance stands.
@@ -383,6 +384,13 @@ fn shade(in: VSOut, front: bool) -> Shaded {
     let bleed = max(wrapped * wrapped - max(ndl, 0.0), 0.0);
     let thru = pow(clamp(dot(v, -L) * 0.5 + 0.5, 0.0, 1.0), 5.0) * (1.0 - max(ndl, 0.0));
     col += albedo * mu.sss.rgb * (bleed * 0.55 + thru * 0.3) * cam.sunCol.xyz * cam.sun.w * vis * mu.sss.w * ao;
+  }
+  if (mu.leaf.x > 0.0) {
+    // LIGHT THROUGH FOLIAGE: yellow-green, strongest looking into the sun. Half of it ignores the shadow map: a backlit crown shadows itself, and would never glow.
+    let L = normalize(cam.sun.xyz);
+    let away = max(-dot(n, L), 0.0);
+    let into = pow(max(dot(-v, L), 0.0), 5.0);
+    col += albedo * vec3<f32>(1.25, 1.2, 0.55) * cam.sunCol.xyz * cam.sun.w * (away * 0.3 + into * 1.5) * mix(vis, 1.0, 0.45) * mu.leaf.x * ao;
   }
   if (mu.extra.w > 0.0) {
     // Clear coat: a smooth dielectric layer (F0 0.04, roughness 0.1) over the paint. It follows the SURFACE normal, not the paint's bump, so it adds a

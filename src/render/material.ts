@@ -46,6 +46,8 @@ export interface MaterialOptions {
   clearcoat?: number;
   /** SUBSURFACE SCATTERING (a cheap model, for skin, wax, leaves, ears): light bleeds round the terminator (a wrapped diffuse term tinted by `color`, default a warm red) and shows through thin parts lit from behind. `strength` 0 = off (default), 0.5 to 1 for skin. */
   subsurface?: { strength?: number; color?: number } | null;
+  /** LIGHT THROUGH LEAVES (foliage cards): 0 = off (default), about 1 for needles and leaves. They glow when you look towards the sun through them and on the side that faces away from it, even inside the tree's own shadow. */
+  translucency?: number;
   /**
    * WIND (grass, leaves, banners): the vertex shader sways the mesh. `strength` = how far (cells) a vertex at `height` (local y, in the mesh's own units) moves, `scale` = how many
    * gusts per cell of ground (0.15 is broad rolling waves, 1 is choppy), `speed` = gust rate (radians per second, 1.6 is a breeze). The sway grows with the square of the height, so
@@ -100,6 +102,8 @@ export class Material {
   clearcoat: number;
   /** See `MaterialOptions.subsurface` (strength 0 = off). */
   subsurface: { strength: number; color: number };
+  /** See `MaterialOptions.translucency`. */
+  translucency: number;
   /** See `MaterialOptions.wind` (all 0 = still). */
   windStrength: number; windScale: number; windSpeed: number; windHeight: number;
   keepNormals: boolean;
@@ -129,6 +133,7 @@ export class Material {
     this.triplanarSpace = o.triplanarSpace ?? 'object';
     this.clearcoat = o.clearcoat ?? 0;
     this.subsurface = { strength: o.subsurface?.strength ?? 0, color: o.subsurface?.color ?? 0xc8402c };
+    this.translucency = o.translucency ?? 0;
     this.windStrength = o.wind?.strength ?? 0; this.windScale = o.wind?.scale ?? 0.2; this.windSpeed = o.wind?.speed ?? 1.6; this.windHeight = o.wind?.height ?? 1;
     this.keepNormals = o.keepNormals ?? false;
     this.waterSpeed = o.water ? (o.water.speed ?? 0.6) : 0; this.waterRipple = o.water?.ripple ?? 1;
@@ -167,6 +172,9 @@ function blitFor(device: GPUDevice, format: GPUTextureFormat) {
 export class Texture {
   readonly view: GPUTextureView;
   private constructor(readonly gpu: GPUTexture, readonly width: number, readonly height: number) { this.view = gpu.createView(); }
+
+  /** Use a GPU texture you made (or render into) as a material map. */
+  static wrap(gpu: GPUTexture): Texture { return new Texture(gpu, gpu.width, gpu.height); }
 
   /** Upload decoded RGBA pixels (width * height * 4 bytes, sRGB unless `srgb` is false). */
   static fromPixels(device: GPUDevice, width: number, height: number, rgba: Uint8Array | Uint8ClampedArray, opts: { srgb?: boolean; mips?: boolean } = {}): Texture {
