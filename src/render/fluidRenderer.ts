@@ -728,7 +728,7 @@ export class FluidRenderer {
         const out = 1 - this.taaIdx;
         const bg = this.device.createBindGroup({ layout: this.pTaa.getBindGroupLayout(0), entries: [
           { binding: 1, resource: { buffer: this.taaU } }, { binding: 2, resource: t.sceneColor.createView() }, { binding: 3, resource: t.taaTex[this.taaIdx].createView() },
-          { binding: 4, resource: motion.velView }, { binding: 5, resource: this.bloomSamp }] });
+          { binding: 4, resource: motion.velView }, { binding: 5, resource: this.bloomSamp }, { binding: 6, resource: depthView }] });
         const p = encoder.beginRenderPass({ label: 'taa', colorAttachments: [{ view: t.taaTex[out].createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
         p.setPipeline(this.pTaa); p.setBindGroup(0, bg); p.draw(3); p.end();
         compositeBg = t.bgCompositeTaa[out];

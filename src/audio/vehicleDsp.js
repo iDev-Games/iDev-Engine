@@ -1,6 +1,6 @@
 /**
  * A CAR'S VOICE, sample by sample: a turbocharged engine with anti-lag, straight-cut gears, gravel under the tyres, things rushing past, wind and impacts.
- * Written for the rally game UNFINISHED (iDev.Games) and moved into the engine. Plain JavaScript with no imports ON PURPOSE: `vehicle.ts` also sends this
+ * Written for Blackpine Rally (iDev.Games) and moved into the engine. Plain JavaScript with no imports ON PURPOSE: `vehicle.ts` also sends this
  * file's text to an AudioWorklet, so it must stay self-contained (and Node can use the class as it is).
  */
 

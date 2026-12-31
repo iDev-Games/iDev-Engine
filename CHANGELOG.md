@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.91
+
+Two faults found in the driving game:
+
+- Effects (fire, smoke, dust, sparks) uploaded and drew all 1,500 places of every particle mesh each frame, used or not: about 1.5 MB per style per frame. Only live particles are sent now.
+- Temporal anti-aliasing dragged a moving thing's colour over the ground it had just uncovered (a red smear behind a red car). History now keeps its depth and what has moved away is dropped.
+- If you patched either one in your game, remove the patch.
+- 0.8.9 credited the car sound to the wrong game: it was written for Blackpine Rally.
+
 ## 0.8.9
 
 The picture, asked for after building a driving game:
@@ -10,7 +19,7 @@ The picture, asked for after building a driving game:
 - Mirrors and screens: `renderer.addView()` draws a second camera into a texture; `view.reflect()` is a true flat mirror.
 - Conifers: `generateTree(..., { fronds: true })` with `leafTexture('frond')` (far cheaper, fuller close up) and `Material.translucency` (light through leaves).
 - A new example, `examples/camera.ts`.
-- A vehicle sound, `engine.audio.vehicle()`: a synthesised turbo car (engine, gear whine, bangs, tyres, wind, knocks), written for the rally game UNFINISHED.
+- A vehicle sound, `engine.audio.vehicle()`: a synthesised turbo car (engine, gear whine, bangs, tyres, wind, knocks), written for Blackpine Rally.
 
 ## 0.8.8
 

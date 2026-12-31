@@ -133,9 +133,9 @@ export class Effects {
       });
       const mesh = new InstancedMesh(this.geo, mat, Math.min(this.cap, 1500));
       mesh.castShadow = false;
+      mesh.visibleCount = 0; mesh.visible = false;                // until `update` puts particles in it
       this.engine.scene.add(mesh);
       pool.push({ mesh, used: 0 });
-      for (let i = 0; i < mesh.count; i++) mesh.setTRSAt(i, [0, -1000, 0], [0, 0, 0, 1], [0, 0, 0]);
     }
     this.meshes.set(style, pool);
     return pool;
@@ -264,12 +264,11 @@ export class Effects {
       const q = quatFromYTo([dx, dy, dz]), s = this.s0[i] + (this.s1[i] - this.s0[i]) * t;
       slot.mesh.setTRSAt(slot.used++, [px, py, pz], q, [s, s, s]);
     }
+    // only the live particles are uploaded and drawn; a pool with none is skipped altogether
     for (const pool of this.meshes.values()) for (const p of pool) {
-      // hide instances that were drawn last frame but not this one
-      const prev = (p as { prev?: number }).prev ?? 0;
-      for (let k = p.used; k < prev; k++) p.mesh.setTRSAt(k, [0, -1000, 0], [0, 0, 0, 1], [0, 0, 0]);
-      (p as { prev?: number }).prev = p.used;
-      p.mesh.dirty = true;
+      p.mesh.visibleCount = p.used;
+      p.mesh.visible = p.used > 0;
+      if (p.used > 0) p.mesh.dirty = true;
     }
   }
 }
