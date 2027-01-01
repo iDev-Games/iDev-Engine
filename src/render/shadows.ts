@@ -20,7 +20,7 @@ export class ShadowMap {
   readonly uniform: GPUBuffer;
   enabled = true;
 
-  private data = new Float32Array(64);
+  private data = new Float32Array(80);
   private env: Environment | null = null;
   private dummyEnv: GPUTexture;
   private dummyEnvView: GPUTextureView;
@@ -43,7 +43,7 @@ export class ShadowMap {
     this.dummyEnv = device.createTexture({ label: 'noEnvironment', size: [1, 1, 6], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
     this.dummyEnvView = this.dummyEnv.createView({ dimension: 'cube' });
     this.envSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
-    this.uniform = device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'shadowU' });
+    this.uniform = device.createBuffer({ size: 320, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'shadowU' });
     this.receiverLayout = device.createBindGroupLayout({
       label: 'shadowReceiver',
       entries: [
@@ -100,6 +100,11 @@ export class ShadowMap {
     this.data.set([e ? 1 : 0, e ? e.intensity : 1, e ? e.mips : 1, e && e.showBackground ? 1 : 0], 20);
     this.data.set([Math.cos(e ? e.rotation : 0), Math.sin(e ? e.rotation : 0), 0, 0], 24);
     if (e) this.data.set(e.sh, 28); else this.data.fill(0, 28, 64);
+    const box = e?.box;
+    if (box) {
+      const c = box.centre ?? [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2];
+      this.data.set([...box.min, 1, ...box.max, 0, ...c, 0], 64);
+    } else this.data.fill(0, 64, 76);
     this.device.queue.writeBuffer(this.uniform, 0, this.data);
   }
 

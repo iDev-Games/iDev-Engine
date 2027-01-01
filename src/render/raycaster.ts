@@ -51,7 +51,7 @@ export class Raycaster {
     if (objects instanceof Scene) objects.update();
     for (const r of roots) {
       if (!(objects instanceof Scene)) { let top: Object3D = r; while (top.parent) top = top.parent; top.updateWorldMatrix(); }
-      r.traverse((o) => { if (o instanceof Mesh && o.worldVisible) meshes.push(o); });
+      r.traverse((o) => { if (o instanceof Mesh && o.worldVisible && o.pickable) meshes.push(o); });
     }
     const dl = Math.hypot(direction[0], direction[1], direction[2]) || 1;
     const dir: V3 = [direction[0] / dl, direction[1] / dl, direction[2] / dl];

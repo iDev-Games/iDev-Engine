@@ -103,10 +103,10 @@ large armies or crowds, ragdolls, terrain you reshape, BeamNG-style vehicle dama
 a browser game that must look and run like a native one; or simply when you want a general 3D engine you can drive entirely
 from code with its own documentation.
 
-**What exists today (0.8):** everything above, plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
+**What exists today (0.9):** everything above, plus cloth, hair and rope (`Cloth`), automatic batching, motion blur, colour grading, mirrors, `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
 metal-rough, emissive and AO maps, transparency, point lights (up to `scene.maxLights`, default 16, at most 32), a movable sun, shadows, SSAO, fog, `Raycaster` picking, glTF 2.0 import
 with skinning and animation, first-person and orbit cameras, a player-versus-rubble collider, procedural terrain you can reshape and paint, procedural models, rigid bodies with joints, motors and suspension, a drivable `Vehicle`, a character controller, floating in GPU water, effects (fire, smoke, sparks), a HUD and world labels (`engine.ui`) and procedural sound (`engine.audio`).
-**Not built yet:** color grading and motion blur, water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true per-photo texture splatting (a generated four-layer splat exists: `Terrain.addSplat`, 0.7.2), in-game text input. If you need one of
+**Not built yet:** water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true per-photo texture splatting (a generated four-layer splat exists: `Terrain.addSplat`, 0.7.2), in-game text input. If you need one of
 those today, say so to the user instead of faking it.
 
 ### Which class for which job
@@ -121,6 +121,10 @@ those today, say so to the user instead of faking it.
 | Test the game without a human | `engine.autoplay({ bot, probe, check, seed })`, `engine.input.hold` / `setAxis` | docs/guide ("Game basics") |
 | Music, volumes | `engine.audio.playSong(song)`, `.intensity`, `audio.setVolume('music', v)` | |
 | Your own samples, placed and kept in time | `audio.playSamples(data, { loop, at })`, `.follow(t)`, `.time`, `.stop()` | |
+| Cloth, hair, rope, flags, skirts | `engine.addCloth(Cloth.hair({ on: rig.nodes.head }))`; also `.rope` `.ribbon` `.sheet` `.skirt` | `examples/cloth.ts` |
+| Thousands of objects | share geometry and material (batched automatically); `engine.scene.merge(group)` for static one-off shapes | |
+| Rooms and lamps | `env.box = { min, max }` (reflections at the walls), `renderer.lightShadowSize = 1024` | |
+| Jagged edges | `renderer.taa = true` (off by default) | |
 | Render distance | `engine.camera.far = 12000` (cells), thin the haze with `renderer.atmosphere.fog` | |
 | Cloth, hair, a mesh that moves | write `geometry.positions`, then `geometry.touch(first, count)` | |
 | Third-person camera, menus | `FollowCamera`, `ui.menu(title, items, { onBack })`, `ui.menuOpen` | |

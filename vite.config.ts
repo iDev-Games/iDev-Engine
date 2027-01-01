@@ -51,6 +51,7 @@ export default defineConfig({
         snake: resolve(__dirname, 'examples/snake.html'),
         rovers: resolve(__dirname, 'examples/rovers.html'),
         camera: resolve(__dirname, 'examples/camera.html'),
+        cloth: resolve(__dirname, 'examples/cloth.html'),
         quickstart: resolve(__dirname, 'examples/quickstart.html'),
       },
     },

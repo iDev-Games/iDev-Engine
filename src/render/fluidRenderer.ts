@@ -105,6 +105,7 @@ export class FluidRenderer {
   drawParticleSolids: boolean | null = null;
   /** General-purpose meshes (see render/sceneMesh.ts); `Engine` sets this. Drawn with the crowds, shadowed and fogged like them. */
   meshPass: {
+    lightShadowSize: number;
     hasContent(): boolean;
     prepare(viewProj: ArrayLike<number>, eye: [number, number, number]): void;
     draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void;
@@ -172,6 +173,12 @@ export class FluidRenderer {
    * Image-based lighting: set an `Environment` (HDR file, image or procedural gradient) and every lit surface (terrain, voxels, crowds,
    * your meshes) gets its ambient light and reflections from it; null goes back to the built-in sky. @experimental
    */
+  /**
+   * Size of the shadow maps of point and spot lights (`castShadow`), in texels (default 512; 64 to 4096). 1024 or 2048 gives crisper shadows from lamps. Memory is 4 bytes a texel
+   * for each of up to 16 layers (a spot uses 1, a point light 6): 64 MB at 1024 with all 16 in use. The sun's map is a separate thing.
+   */
+  get lightShadowSize(): number { return this.meshPass?.lightShadowSize ?? 512; }
+  set lightShadowSize(v: number) { if (this.meshPass && Number.isFinite(v)) this.meshPass.lightShadowSize = Math.max(64, Math.min(4096, Math.round(v))); }
   get environment(): Environment | null { return this.env; }
   /** Point the sun (its light and shadows) at the brightest light in the current environment, honouring its rotation. No-op without one. */
   matchSunToEnvironment() { if (this.env) this.sun.direction = this.env.sunDirection(); }

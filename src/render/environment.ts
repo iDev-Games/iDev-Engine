@@ -282,6 +282,11 @@ export function shCoefficients(img: EquirectImage): Float32Array {
 
 /** A pre-filtered environment ready for `engine.renderer.environment`. */
 export class Environment {
+  /**
+   * THE ROOM the environment was taken in: a box in world cells. With it, reflections line up with walls at that distance instead of infinitely far away (a lamp reflects where the lamp
+   * is, as seen from each surface). `centre` is where the picture was taken from (default the middle of the box). Surfaces outside the box are unaffected. Null (default): a sky.
+   */
+  box: { min: [number, number, number]; max: [number, number, number]; centre?: [number, number, number] } | null = null;
   readonly texture: GPUTexture;
   readonly view: GPUTextureView;
   readonly mips: number;

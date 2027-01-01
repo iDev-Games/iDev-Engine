@@ -5,6 +5,9 @@ struct ShadowU {
   env: vec4<f32>,      // x = environment on, y = intensity, z = mip count, w = show as background
   rot: vec4<f32>,      // x = cos(yaw), y = sin(yaw) of the environment's rotation about the up axis
   sh: array<vec4<f32>, 9>,   // diffuse spherical harmonics of the environment (see render/environment.ts)
+  boxMin: vec4<f32>,         // Environment.box: the room reflections are projected onto (w = 1 when set)
+  boxMax: vec4<f32>,
+  boxAt: vec4<f32>,          // where the environment was taken from
 };
 @group(1) @binding(0) var<uniform> shadowU: ShadowU;
 @group(1) @binding(1) var shadowTex: texture_depth_2d;
@@ -27,7 +30,20 @@ fn envDir(d: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
 }
 /// Pre-filtered environment radiance (lod 0 = mirror, higher = rougher), scaled by the environment intensity.
-fn envRadiance(dir: vec3<f32>, lod: f32) -> vec3<f32> { return textureSampleLevel(envTex, envSamp, envDir(dir), lod).rgb * shadowU.env.y; }
+// where the surface being shaded is: set by sunVisibility (every lit shader asks for the sun before it works out reflections)
+var<private> surfaceAt: vec3<f32>;
+var<private> surfaceKnown: bool = false;
+/// A room of finite size (Environment.box): look up where the reflected ray meets its walls, as seen from where the environment was taken.
+fn roomDir(dir: vec3<f32>) -> vec3<f32> {
+  if (shadowU.boxMin.w < 0.5 || !surfaceKnown) { return dir; }
+  let p = surfaceAt;
+  if (any(p < shadowU.boxMin.xyz - vec3<f32>(0.05)) || any(p > shadowU.boxMax.xyz + vec3<f32>(0.05))) { return dir; }
+  let safe = select(dir, vec3<f32>(1.0e-5), abs(dir) < vec3<f32>(1.0e-5));
+  let far = max((shadowU.boxMax.xyz - p) / safe, (shadowU.boxMin.xyz - p) / safe);
+  let t = max(min(far.x, min(far.y, far.z)), 0.0);
+  return normalize(p + dir * t - shadowU.boxAt.xyz);
+}
+fn envRadiance(dir: vec3<f32>, lod: f32) -> vec3<f32> { return textureSampleLevel(envTex, envSamp, envDir(roomDir(dir)), lod).rgb * shadowU.env.y; }
 /// Diffuse ambient from the environment (cosine-convolved spherical harmonics, already divided by PI).
 fn envIrradiance(nw: vec3<f32>) -> vec3<f32> {
   let n = envDir(nw);
@@ -40,6 +56,8 @@ fn envIrradiance(nw: vec3<f32>) -> vec3<f32> {
 /** Fraction of sunlight reaching `wp` (1 = fully lit). Soft 5x5 PCF with a normal-offset bias against acne. */
 fn sunVisibility(wp: vec3<f32>, n: vec3<f32>) -> f32 {
   shadowTouch();
+  surfaceAt = wp;
+  surfaceKnown = true;
   if (shadowU.params.z < 0.5) { return 1.0; }
   let ndl = max(dot(n, normalize(cam.sun.xyz)), 0.0);
   let lp = shadowU.vp * vec4<f32>(wp + n * (0.12 + 0.25 * (1.0 - ndl)), 1.0);

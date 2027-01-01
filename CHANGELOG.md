@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.0
+
+Characters and towns: what games had to write for themselves.
+
+- Cloth, hair and rope: `Cloth.rope`, `.ribbon`, `.sheet`, `.skirt`, `.hair` and `engine.addCloth()`. Pins follow any scene node, capsules and balls keep them out of bodies, wind moves them. The solver (`ClothSim`) also runs in Node.
+- A new example, `examples/cloth.ts`.
+
+Rooms, lamps and scale:
+
+- `environment.box`: reflections that take the size of the room into account.
+- `renderer.lightShadowSize`: the shadow size of point and spot lights (default 512).
+- `leather` has a finer default grain (`tile` 0.2; pass `tile: 0.5` for the old look). The AI guide has real-world sizes for every material preset.
+- The quickstart says how to turn on anti-aliasing.
+
+Many separate objects, without merging by hand:
+
+- Meshes that share a geometry and a material are now drawn together automatically (5,000 separate boxes: 47 ms a frame before, 8 ms now). `scene.autoBatch` / `mesh.autoBatch` turn it off.
+- `scene.merge(group)`: static meshes with different shapes become one mesh per material and area, still picked one by one.
+- `mesh.drawn` and `mesh.pickable`.
+- Fixed: a mirrored mesh (negative scale) was lit from the inside.
+
 ## 0.8.92
 
 From a game with a street band, dancers and a lot of hair:

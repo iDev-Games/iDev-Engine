@@ -1,3 +1,5 @@
+import { Batcher } from './batch';
+import { mergeInto, type MergeOptions, type Merged } from './merge';
 import { lookAt, mul as mulM, perspective } from '../core/math';
 import fluidCommonWgsl from '../shaders/fluid_common.wgsl?raw';
 import noiseWgsl from '../shaders/noise.wgsl?raw';
@@ -154,6 +156,12 @@ export class Mesh extends Object3D {
   frustumCulled = true;
   /** Draw this mesh's own motion into the motion vectors (motion blur, TAA). Set false for instances that change which thing they are from frame to frame. */
   motionVectors = true;
+  /** Draw it in one call together with other meshes that share its geometry and material (default true; see `Scene.autoBatch`). */
+  autoBatch = true;
+  /** Draw it (default true). False keeps it in the scene for picking and raycasts but not on screen (what `scene.merge` does with the originals). */
+  drawn = true;
+  /** Rays can hit it (default true). */
+  pickable = true;
   /** TRANSPARENT meshes only: lower numbers are drawn first (default 0; equal numbers are drawn far to near). For flat layers on one another: a painted picture under a ring. */
   renderOrder = 0;
   /** Blend-shape weights, one per `geometry.morphTargets` entry (typically 0..1). Set them every frame, or let an `AnimationMixer` play a glTF "weights" animation. */
@@ -293,6 +301,19 @@ export class Scene {
   get meshes(): Mesh[] { const out: Mesh[] = []; for (const r of this.roots) r.traverse((o) => { if (o instanceof Mesh) out.push(o); }); return out; }
   /** Every PointLight in the scene, descendants included. */
   get lights(): PointLight[] { const out: PointLight[] = []; for (const r of this.roots) r.traverse((o) => { if (o instanceof PointLight) out.push(o); }); return out; }
+  /**
+   * AUTOMATIC BATCHING (default true): meshes that share a geometry and a material are drawn together, so thousands of separate boxes, posts or windows cost about what one
+   * `InstancedMesh` does. Nothing changes for your code: they stay separate objects you can move, hide, pick and remove.
+   */
+  autoBatch = true;
+  /**
+   * MERGE static meshes with different shapes into one per material and patch of ground (a town's walls and roofs): far fewer draw calls. `root` is a group (or mesh) already in
+   * the scene. The originals stay for picking and raycasts but are no longer drawn, so moving one afterwards shows nothing until you `release()` and merge again. Left alone:
+   * instanced, skinned, morphing and transparent meshes, and materials with wind, weathering or object-space triplanar textures.
+   */
+  merge(root: Object3D, options?: MergeOptions): Merged {
+    return mergeInto(root, (g) => this.add(g), (g) => this.remove(g), options);
+  }
   /** Refresh every world matrix. */
   update(): void { for (const r of this.roots) r.updateWorldMatrix(); for (const r of this.overlay) r.updateWorldMatrix(); }
 }
@@ -458,19 +479,38 @@ export class MeshPass {
     const planes = frustumPlanesOf(viewProj);
     this.opaque = []; this.blended = []; this.casters = [];
     this.culled = 0;
-    const dist = new Map<Mesh, number>();
+    const dist = new Map<Mesh, number>(), solid: Mesh[] = [];
+    const outside = (c: V3, r: number) => {
+      for (let k = 0; k < 6; k++) if (planes[k * 4] * c[0] + planes[k * 4 + 1] * c[1] + planes[k * 4 + 2] * c[2] + planes[k * 4 + 3] < -r) return true;
+      return false;
+    };
+    const culledAway = (m: Mesh) => {
+      if (!m.frustumCulled || m instanceof InstancedMesh || m.skeleton) return false;
+      const { c, r } = this.worldSphere(m);
+      return outside(c, r);
+    };
     for (const m of this.scene.meshes) {
-      if (!m.worldVisible) continue;
-      const transparent = m.material.isTransparent;
-      if (!transparent && m.castShadow) this.casters.push(m);
-      if (m.frustumCulled && !(m instanceof InstancedMesh) && !m.skeleton) {
-        const { c, r } = this.worldSphere(m);
-        let out = false;
-        for (let k = 0; k < 6 && !out; k++) if (planes[k * 4] * c[0] + planes[k * 4 + 1] * c[1] + planes[k * 4 + 2] * c[2] + planes[k * 4 + 3] < -r) out = true;
-        if (out) { this.culled++; continue; }
-      }
-      if (transparent) { this.blended.push(m); dist.set(m, Math.hypot(m.worldMatrix[12] - eye[0], m.worldMatrix[13] - eye[1], m.worldMatrix[14] - eye[2])); }
-      else this.opaque.push(m);
+      if (!m.worldVisible || !m.drawn) continue;
+      if (!m.material.isTransparent) { solid.push(m); continue; }
+      if (culledAway(m)) { this.culled++; continue; }
+      this.blended.push(m); dist.set(m, Math.hypot(m.worldMatrix[12] - eye[0], m.worldMatrix[13] - eye[1], m.worldMatrix[14] - eye[2]));
+    }
+    // meshes that share a shape and a material are drawn as one (batch.ts); a whole group is culled together
+    this.batcher ??= new Batcher((m) => this.forget(m));
+    const { singles, groups } = this.scene.autoBatch ? this.batcher.group(solid, (m) => this.worldSphere(m)) : { singles: solid, groups: [] };
+    if (!this.scene.autoBatch) this.batcher.batched.clear();
+    this.opaqueDraw = []; let drawnOpaque = 0;
+    for (const m of singles) {
+      if (m.castShadow) this.casters.push(m);
+      if (culledAway(m)) { this.culled++; continue; }
+      this.opaque.push(m); this.opaqueDraw.push(m); drawnOpaque++;
+    }
+    for (const g of groups) {
+      const mesh = g.mesh!;
+      if (mesh.castShadow) this.casters.push(mesh);
+      if (g.members[0].frustumCulled && outside(g.centre, g.radius)) { this.culled += g.count; continue; }
+      this.opaqueDraw.push(mesh); drawnOpaque += g.count;
+      for (const m of g.members) this.opaque.push(m);              // (the motion vector pass looks at the objects themselves)
     }
     this.blended.sort((a, b) => a.renderOrder - b.renderOrder || dist.get(b)! - dist.get(a)!);
     this.pickOverlay();
@@ -486,7 +526,7 @@ export class MeshPass {
       layers += need;
     }
     this.shadowLayers = layers;
-    this.drawn = this.opaque.length + this.blended.length;
+    this.drawn = drawnOpaque + this.blended.length;
     this.prepared = true;
   }
 
@@ -502,6 +542,14 @@ export class MeshPass {
       score.set(l, out ? 1e9 : eye ? Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]) - l.range : 0);
     }
     return all.filter((l) => score.get(l)! < 1e9).sort((a, b) => score.get(a)! - score.get(b)!).slice(0, max);
+  }
+
+  private batcher: Batcher | null = null;
+  private opaqueDraw: Mesh[] = [];
+  /** Free the buffers of a group that is gone or has outgrown them. */
+  private forget(m: Mesh): void {
+    const s = this.meshes.get(m);
+    if (s) { s.inst.destroy(); s.uni.destroy(); this.meshes.delete(m); }
   }
 
   /** Per-mesh GPU state: the instance matrices (uploaded when they change) and the material / transform uniform. */
@@ -647,7 +695,7 @@ export class MeshPass {
   draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap) {
     this.ensurePrepared();
     this.pipelines();
-    this.drawList(pass, this.opaque, this.pDraw!, this.pDrawS!, camBuf, shadows);
+    this.drawList(pass, this.opaqueDraw, this.pDraw!, this.pDrawS!, camBuf, shadows);
   }
 
   private pickOverlay() {
@@ -802,7 +850,7 @@ export class MeshPass {
     this.pipelines();
     const planes = frustumPlanesOf(viewProj), opaque: Mesh[] = [], blended: Mesh[] = [], dist = new Map<Mesh, number>();
     for (const m of this.scene.meshes) {
-      if (!m.worldVisible || hidden(m)) continue;
+      if (!m.worldVisible || !m.drawn || hidden(m)) continue;
       if (m.frustumCulled && !(m instanceof InstancedMesh) && !m.skeleton) {
         const { c, r } = this.worldSphere(m);
         let out = false;
@@ -822,6 +870,16 @@ export class MeshPass {
   private meshHist = new WeakMap<Mesh, { frame: number; world: Float32Array; inst?: Float32Array; instBuf?: GPUBuffer; uni?: GPUBuffer }>();
   private skelHist = new WeakMap<Skeleton, { frame: number; cur: Float32Array; prev: Float32Array; buf: GPUBuffer; moved: boolean }>();
   private identInst: GPUBuffer | null = null;
+  /** A buffer holding one identity instance. */
+  private oneInstance(): GPUBuffer {
+    if (!this.identInst) {
+      this.identInst = this.device.createBuffer({ size: 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'identInst' });
+      const id = new Float32Array(32);
+      id[0] = id[5] = id[10] = id[15] = id[16] = id[21] = id[26] = id[31] = 1;
+      this.device.queue.writeBuffer(this.identInst, 0, id);
+    }
+    return this.identInst;
+  }
 
   private turnHist = new WeakMap<Object3D, { frame: number; q: Q4; spin: { angle: number; axis: V3 } | null }>();
 
@@ -880,7 +938,8 @@ export class MeshPass {
     let current: GPURenderPipeline | null = null;
     for (const m of list) {
       if (!m.motionVectors || (m instanceof InstancedMesh && m.gpu)) continue;
-      const s = this.meshes.get(m);
+      let s = this.meshes.get(m);
+      if (this.batcher?.batched.has(m)) s = { inst: this.oneInstance() } as MeshGpu;      // drawn in a group: its own transform over one identity instance
       if (!s) continue;                                                 // never drawn
       let h = this.meshHist.get(m);
       const known = !!h && h.frame === frame - 1;
@@ -945,8 +1004,7 @@ export class MeshPass {
             d.queue.writeBuffer(h.instBuf, 0, h.inst! as unknown as GPUAllowSharedBufferSource);
             prev = h.instBuf;
           } else if (!(m instanceof InstancedMesh)) {
-            if (!this.identInst) { this.identInst = d.createBuffer({ size: 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'identInst' }); const id = new Float32Array(32); id[0] = id[5] = id[10] = id[15] = id[16] = id[21] = id[26] = id[31] = 1; d.queue.writeBuffer(this.identInst, 0, id); }
-            prev = this.identInst;
+            prev = this.oneInstance();
           }
           entries = [{ binding: 0, resource: { buffer: h.uni } }, { binding: 1, resource: { buffer: s.inst } }, { binding: 2, resource: { buffer: prev } }, { binding: 3, resource: { buffer: morph } }];
         }
@@ -973,7 +1031,7 @@ export class MeshPass {
   private ensurePrepared() {
     if (this.prepared) return;
     this.scene.update();
-    const all = this.scene.meshes.filter((m) => m.worldVisible);
+    const all = this.scene.meshes.filter((m) => m.worldVisible && m.drawn);
     this.opaque = all.filter((m) => !m.material.isTransparent);
     this.blended = all.filter((m) => m.material.isTransparent);
     this.casters = this.opaque.filter((m) => m.castShadow);

@@ -6,7 +6,7 @@
 
 <p align="center"><a href="https://idev-games.github.io/iDev-Engine/examples/world.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/engine-readme.gif" width="720" alt="A first-person stunt drone flying the endless generated world: along a dirt path, past a red barn, up through the pine canopy and out over the forest to the horizon" /></a><br /><sub>The <a href="https://idev-games.github.io/iDev-Engine/examples/world.html">world demo</a>, recorded live from the engine: a stunt drone over an endless world generated from a seed. Everything on screen, the trees, grass, buildings, sky and sound, is code.</sub></p>
 
-> **Status: v0.8.92 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
+> **Status: v0.9.0 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
 
 <p align="center">
 <a href="https://idev-games.github.io/iDev-Engine/app.html?demo=battle"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/castle-readme.gif" width="49%" alt="A castle collapsing under a blast, rubble and soldiers thrown into ragdolls" /></a>
@@ -144,7 +144,7 @@ from code with its own documentation.
 **What exists today (0.7):** everything above, plus an endless streamed world (`WorldGen`, `DayNight`, buildings, props, life), generated people (`lowPolyPerson`, `addFace`, `shell`, `hand`, `foot`, skinned rigs), procedural ambience (`Ambience`), plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
 metal-rough, emissive and AO maps, transparency, point and spot lights, a movable sun, image-based lighting (environments), shadows, SSAO, bloom, fog, `Raycaster` picking, glTF 2.0 import
 with skinning and animation, first-person and orbit cameras, a player-versus-rubble collider, procedural terrain you can reshape and paint, procedural models, rigid bodies with joints, motors and suspension, a drivable `Vehicle`, a character controller, floating in GPU water, effects (fire, smoke, sparks), a HUD and world labels (`engine.ui`) and procedural sound (`engine.audio`).
-**Not built yet:** color grading and motion blur, water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true per-photo texture splatting (a generated four-layer splat exists: `Terrain.addSplat`, 0.7.2), in-game text input. If you need one of
+**Not built yet:** water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true per-photo texture splatting (a generated four-layer splat exists: `Terrain.addSplat`, 0.7.2), in-game text input. If you need one of
 those today, say so to the user instead of faking it.
 
 ### Which class for which job
@@ -292,7 +292,7 @@ In YOUR project (the package installed, no clone) the same loop is `npx idev-eng
 
 - KTX2 / Basis compressed textures (meshopt-compressed files from `gltfpack -cc` load fine; Draco needs your own decoder: `loadGLTF(..., { draco })`).
 - Exact convex-hull colliders (any mesh can already be approximated with boxes: `physics.addMesh(mesh, { shape: 'mesh' })`).
-- Color grading and motion blur (bloom, FXAA, SSAO, depth of field, TAA and tone mapping exist); mesh level of detail.
+- Mesh level of detail for your own meshes (foliage and crowds have it).
 - Terrain splatting uses four generated layers (grass, dirt, rock, sand): your own ground photos as layers, a snow layer and sand on hilly ground are not done. Models and textures cannot be replaced by your own files by name yet (sounds can). 2D and sprites are out of scope.
 - A stable API: it is a preview until 1.0 (the main entry point is the supported surface; `idev-engine/advanced` has no promise).
 - Crowd ragdolls (GPU, thousands at once) are **passive**: they fall and lie down but do not balance or get up. The **active** balancing ragdoll is a CPU solver for one hero character. Individual people can fall as CPU ragdolls (`RigRagdoll`, 11 bodies in the rigid-body world).

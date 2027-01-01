@@ -22,6 +22,8 @@ For an AI assistant (or a person) starting a game with `npm i idev-engine`. Read
 | Ground | The world has an endless flat ground at y = 0. `engine.addTerrain()` adds a hill heightfield (`terrain.heightAt(x, z)`, `terrain.ground`); crowds and GPU ragdolls still stand on y = 0. |
 | Browser only | `engine.ui`, `engine.input`, `engine.audio`, `Engine` itself. Models, `WorldGen`, `Animal`, `WorldQuery`, `Inventory` and the modelling tools also run in plain Node (the library imports there). |
 
+**Jagged edges?** Temporal anti-aliasing is off until you ask: `engine.renderer.taa = true`. Most games want it (it also calms foliage and far trees, which need it). It switches itself off while a water surface is drawn.
+
 ## 2. A first game with no particle physics
 
 The engine's headline is a GPU particle world (destruction, sand, water). A normal game does not need it: pass `particles: false` and

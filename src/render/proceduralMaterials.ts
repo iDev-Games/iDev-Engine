@@ -27,7 +27,7 @@ export interface SurfaceOptions {
 interface Spec { color: number; tile: number; bump: number; rough: number; metal: number }
 const SPECS: Record<SurfaceKind, Spec> = {
   cloth: { color: 0xb03a2e, tile: 0.35, bump: 2.2, rough: 0.92, metal: 0 },
-  leather: { color: 0x6a4527, tile: 0.5, bump: 2.6, rough: 0.62, metal: 0 },
+  leather: { color: 0x6a4527, tile: 0.2, bump: 2.6, rough: 0.62, metal: 0 },
   steel: { color: 0xc4cad0, tile: 0.8, bump: 0.8, rough: 0.44, metal: 1 },
   stone: { color: 0x8a8782, tile: 2.2, bump: 3.2, rough: 0.9, metal: 0 },
   brick: { color: 0xa5563a, tile: 3.0, bump: 3.0, rough: 0.88, metal: 0 },

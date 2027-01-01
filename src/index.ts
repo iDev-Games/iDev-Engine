@@ -45,6 +45,9 @@ export { Geometry, boxGeometry, planeGeometry, sphereGeometry, cylinderGeometry,
 export { Material, Texture, type MaterialOptions } from './render/material';
 export { proceduralMaterial, type SurfaceKind, type SurfaceOptions } from './render/proceduralMaterials';
 export { Object3D, Group, Mesh, InstancedMesh, PointLight, SpotLight, Scene, Skeleton } from './render/sceneMesh';
+export type { Merged, MergeOptions } from './render/merge';
+export { Cloth, type ClothAnchor, type Collider, type ClothOptions, type RopeOptions, type RibbonOptions, type SheetOptions, type SkirtOptions, type HairOptions } from './physics/cloth';
+export { ClothSim, type SimSphere, type SimCapsule } from './physics/clothSim';
 export { meshesFromModel, meshesByKind, type ModelMeshes, type ModelMeshesOptions } from './render/modelMeshes';
 export { AnimationClip, AnimationMixer, AnimationAction, type AnimationTrack } from './render/animation';
 export { loadGLTF, type GltfOptions, type GltfResult } from './render/gltf';

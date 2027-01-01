@@ -238,6 +238,8 @@ fn weathered(albedo: vec3<f32>, wp: vec3<f32>, lp: vec3<f32>, ng: vec3<f32>) -> 
 struct Shaded { rgb: vec3<f32>, alpha: f32, keep: bool };
 
 fn shade(in: VSOut, front: bool) -> Shaded {
+  // a MIRRORED mesh (negative scale) turns every triangle round: its fronts arrive as backs (the normal matrix has a negative determinant exactly then)
+  let facing = front != (dot(cross(in.r0, in.r1), in.r2) < 0.0);
   // every texture is sampled up front, in uniform control flow (derivatives and sampling must not sit behind a branch; the triplanar switch
   // comes from the material uniform, which is uniform)
   var texel = vec4<f32>(0.0);
@@ -342,10 +344,10 @@ fn shade(in: VSOut, front: bool) -> Shaded {
 
   var n = normalize(in.normal);
   let flipBack = mu.windT.y < 0.5;                       // foliage keeps its authored (sky-leaning / crown-outward) normal on the back of a card
-  if (!front && flipBack) { n = -n; }
+  if (!facing && flipBack) { n = -n; }
   if (useTriN) {
     n = triN;
-    if (!front && flipBack) { n = -n; }
+    if (!facing && flipBack) { n = -n; }
   } else if (mu.maps.x > 0.5) {
     var tn = ntex.xyz * 2.0 - 1.0;
     tn = vec3<f32>(tn.xy * mu.extra.x, tn.z);

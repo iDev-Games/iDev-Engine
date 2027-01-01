@@ -1,3 +1,4 @@
+import type { Cloth } from './physics/cloth';
 import { Boat } from './physics/boat';
 import { ParticleWorld, MAX_BODY_COLLIDERS, type Material } from './physics/particles';
 import { FluidRenderer } from './render/fluidRenderer';
@@ -207,6 +208,19 @@ export class Engine {
     const apply = () => { if (this.world.setTerrain(t)) for (const c of this.crowds) c.terrainBuffersReplaced(); this.physics?.setTerrain(t); };
     apply();
     if (t) { const a = t.onChange(apply), b = t.onScroll(apply); this.terrainOff = () => { a(); b(); }; }
+  }
+
+  /**
+   * Put a `Cloth` (rope, ribbon, sheet, skirt or hair) in the world: adds its mesh to the scene and simulates it every frame. Returns the same object; call the returned
+   * `remove` to take it out again. @experimental
+   */
+  addCloth(cloth: Cloth): Cloth & { remove(): void } {
+    this.scene.add(cloth.mesh);
+    const off = this.onFrame((dt) => {
+      const m = this.camera.matrices(this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight));
+      cloth.update(dt, m.eye);
+    });
+    return Object.assign(cloth, { remove: () => { off(); this.scene.remove(cloth.mesh); cloth.mesh.geometry.dispose(); } });
   }
 
   /** Cast a ray (world space) against the meshes in `engine.scene`: all hits, nearest first. */
