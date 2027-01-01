@@ -21,6 +21,8 @@ export interface RenderViewOptions {
   every?: number;
   /** Vertical field of view in radians (default 0.8). */
   fov?: number;
+  /** How far this view draws, in cells (default 4000). */
+  far?: number;
   eye?: V3;
   target?: V3;
 }
@@ -31,6 +33,7 @@ export class RenderView {
   up: V3 = [0, 1, 0];
   fov: number;
   near = 0.3;
+  far: number;
   mirror: boolean;
   every: number;
   enabled = true;
@@ -50,6 +53,7 @@ export class RenderView {
     this.mirror = o.mirror ?? false;
     this.every = o.every ?? 1;
     this.fov = o.fov ?? 0.8;
+    this.far = o.far ?? 4000;
     this.eye = o.eye ?? [0, 3, 0];
     this.target = o.target ?? [0, 3, 10];
     const mk = (format: GPUTextureFormat, usage: number, label: string) => device.createTexture({ size: [width, height], format, usage, label });
@@ -104,7 +108,7 @@ export class RenderView {
       // the viewer's image behind the glass
       const e: V3 = [g.eye[0] - 2 * toViewer * n[0], g.eye[1] - 2 * toViewer * n[1], g.eye[2] - 2 * toViewer * n[2]];
       const c: V3 = [g.centre[0] - e[0], g.centre[1] - e[1], g.centre[2] - e[2]];
-      const d = dot(c, n), cx = dot(c, r), cy = dot(c, u), far = 4000, near = d + 0.02, kz = far / (far - near);
+      const d = dot(c, n), cx = dot(c, r), cy = dot(c, u), far = this.far, near = d + 0.02, kz = far / (far - near);
       const rows: [V3, number][] = [
         [[0, 1, 2].map((i) => (2 * d / g.width) * r[i] - (2 * cx / g.width) * n[i]) as V3, 0],
         [[0, 1, 2].map((i) => (2 * d / g.height) * u[i] - (2 * cy / g.height) * n[i]) as V3, 0],
@@ -118,7 +122,7 @@ export class RenderView {
     }
     const eye = this.eye, aspect = this.width / this.height;
     const { view, right, up, forward } = lookAt(eye, this.target, this.up);
-    const viewProj = mul(perspective(this.fov, aspect, this.near, 4000), view);
+    const viewProj = mul(perspective(this.fov, aspect, this.near, this.far), view);
     if (this.mirror) { for (let c = 0; c < 4; c++) viewProj[c * 4] = -viewProj[c * 4]; return { eye, viewProj, right: [-right[0], -right[1], -right[2]], up, forward, tanHalf: Math.tan(this.fov / 2), aspect }; }
     return { eye, viewProj, right, up, forward, tanHalf: Math.tan(this.fov / 2), aspect };
   }

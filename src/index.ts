@@ -140,6 +140,7 @@ export { Decals, decalPixels, type DecalKind, type DecalOptions } from './render
 export { ParticleWorld, substepsFor, packParticleColor, type Material as PhysicsMaterial } from './physics/particles';
 export { OccupancyGrid } from './physics/occupancy';
 export { MusicPlayer, songStep, type Song, type SongTrack, type Instrument } from './audio/music';
+export { SampleSound, type SampleOptions } from './audio/samples';
 export { FollowCamera, type FollowCameraOptions } from './game/followCamera';
 export type { AutoplayOptions, AutoplayResult } from './game/testmode';
 export { ParticleOwnership, Owner, boxSlots, MAX_OWNERS, MAX_OWNER_PARTS, MAX_TOTAL_PARTS, type OwnerOptions, type ClaimOptions, type ReleaseOptions, type TransferOptions, type OwnershipArea } from './physics/ownership';

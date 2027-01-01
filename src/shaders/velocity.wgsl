@@ -48,7 +48,7 @@ fn vsFull(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
 
 @fragment
 fn fsCamera(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-  let sd = min(textureLoad(depthTex, vec2<i32>(frag.xy), 0).r, 4000.0);        // the sky moves like a point at infinity
+  let sd = min(textureLoad(depthTex, vec2<i32>(frag.xy), 0).r, 60000.0);        // the sky moves like a point at infinity
   let uv = frag.xy / vu.proj.zw;
   let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
   let ray = vu.fwd.xyz + vu.right.xyz * (ndc.x * vu.proj.x * vu.proj.y) + vu.up.xyz * (ndc.y * vu.proj.x);

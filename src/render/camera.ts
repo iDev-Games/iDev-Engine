@@ -11,8 +11,10 @@ export class OrbitCamera {
   distance = 210;
   target: Vec3 = [64, 14, 64];
   fov = (50 * Math.PI) / 180;
+  /** How far the camera draws, in cells (default 4000 = 2 km): nothing beyond it is seen. `override.far` wins when set. Distant things also fade into haze: `renderer.atmosphere.fog`. */
+  far = 4000;
   /** When set (vehicle chase / cockpit cameras) the orbit parameters are ignored; dragging then turns the head. */
-  override: { eye: Vec3; target: Vec3; fov?: number; near?: number; /** Roll about the view direction in radians (positive tilts the head to the right: leaning round a corner). */ roll?: number; /** The camera's up vector (unit, at right angles to the view): for a view that can turn upside down (a flip, a loop). Replaces `roll`. */ up?: Vec3 } | null = null;
+  override: { eye: Vec3; target: Vec3; fov?: number; near?: number; far?: number; /** Roll about the view direction in radians (positive tilts the head to the right: leaning round a corner). */ roll?: number; /** The camera's up vector (unit, at right angles to the view): for a view that can turn upside down (a flip, a loop). Replaces `roll`. */ up?: Vec3 } | null = null;
   /** false while something else (the first-person controller) owns the mouse. */
   inputEnabled = true;
   /** Near plane of the orbit camera (the model inspector uses a tiny one for close-ups) and the closest the wheel zooms. */
@@ -100,7 +102,7 @@ export class OrbitCamera {
         upv = [r[0] / rl * s, c, r[2] / rl * s];
       }
       const { view, right, up, forward } = lookAt(o.eye, o.target, upv);
-      const proj = perspective(o.fov ?? this.fov, aspect, o.near ?? 0.3, 4000);
+      const proj = perspective(o.fov ?? this.fov, aspect, o.near ?? 0.3, o.far ?? this.far);
       return { viewProj: mul(proj, view), right, up, forward, eye: o.eye };
     }
     const cp = Math.cos(this.pitch);
@@ -110,7 +112,7 @@ export class OrbitCamera {
       this.target[2] + this.distance * cp * Math.cos(this.yaw),
     ];
     const { view, right, up, forward } = lookAt(eye, this.target, [0, 1, 0]);
-    const proj = perspective(this.fov, aspect, this.nearPlane, 4000);
+    const proj = perspective(this.fov, aspect, this.nearPlane, this.far);
     return { viewProj: mul(proj, view), right, up, forward, eye };
   }
 
@@ -121,7 +123,7 @@ export class OrbitCamera {
     const { right, up, forward, eye } = this.matrices(w / h);
     const ndcX = (px / w) * 2 - 1;
     const ndcY = 1 - (py / h) * 2;
-    const t = Math.tan(this.fov / 2);
+    const t = Math.tan((this.override?.fov ?? this.fov) / 2);          // the field of view the picture is drawn with
     const d: Vec3 = [0, 0, 0];
     for (let i = 0; i < 3; i++) d[i] = forward[i] + right[i] * ndcX * t * (w / h) + up[i] * ndcY * t;
     const l = Math.hypot(d[0], d[1], d[2]);

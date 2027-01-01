@@ -297,7 +297,7 @@ export class Scene {
   update(): void { for (const r of this.roots) r.updateWorldMatrix(); for (const r of this.overlay) r.updateWorldMatrix(); }
 }
 
-interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; version: number; skin?: GPUBuffer; morph?: GPUBuffer }
+interface GeoGpu { vb: GPUBuffer; ib: GPUBuffer; indexCount: number; version: number; cpu?: ArrayBuffer; skin?: GPUBuffer; morph?: GPUBuffer }
 interface MeshGpu {
   inst: GPUBuffer; cap: number; uni: GPUBuffer; uSent?: Float32Array; last: Float32Array; joints?: GPUBuffer; jointCap: number; jointFrame?: number;
   bg: Map<GPUBuffer, Map<GPURenderPipeline, { key: unknown[]; group: GPUBindGroup }>>;    // per camera buffer: a mirror view has its own
@@ -318,7 +318,7 @@ export class MeshPass {
   /** Joint matrices of the skeletons met this frame (a car of fifteen meshes shares one skeleton: its matrices are worked out once). */
   private skinCache = new Map<Skeleton, Float32Array>();
   private geos = new WeakMap<Geometry, GeoGpu>();
-  private boundsCache = new WeakMap<Geometry, { c: V3; r: number }>();
+  private boundsCache = new WeakMap<Geometry, { c: V3; r: number; version: number }>();
   private meshes = new WeakMap<Mesh, MeshGpu>();
   private lightBuf: GPUBuffer;
   private white: GPUTexture;
@@ -402,7 +402,12 @@ export class MeshPass {
 
   private geo(g: Geometry): GeoGpu {
     let r = this.geos.get(g);
-    if (r && r.version !== g.version) { this.device.queue.writeBuffer(r.vb, 0, g.interleave()); r.version = g.version; }
+    if (r && r.version !== g.version) {                       // touched: repack and upload the vertices that changed, into a copy kept for meshes that move
+      const [first, count] = g.takeChanges(r.version);
+      if (!r.cpu) r.cpu = g.interleave(); else g.interleave(r.cpu, first, count);
+      if (count) this.device.queue.writeBuffer(r.vb, first * 36, r.cpu, first * 36, count * 36);
+      r.version = g.version;
+    }
     if (!r) {
       const vdata = g.interleave();
       const vb = this.device.createBuffer({ size: Math.max(16, vdata.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, label: 'meshVB' });
@@ -430,9 +435,9 @@ export class MeshPass {
   /** Bounding sphere of a (single) mesh in world space. */
   private worldSphere(m: Mesh): { c: V3; r: number } {
     let b = this.boundsCache.get(m.geometry);
-    if (!b) {
+    if (!b || b.version !== m.geometry.version) {             // (a mesh that moves its own vertices must not be culled by where it started)
       const { min, max } = m.geometry.bounds();
-      b = { c: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2], r: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 };
+      b = { c: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2], r: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2, version: m.geometry.version };
       this.boundsCache.set(m.geometry, b);
     }
     const w = m.worldMatrix;

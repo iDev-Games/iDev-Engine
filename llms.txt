@@ -120,6 +120,9 @@ those today, say so to the user instead of faking it.
 | Blocks that belong to something (a body of rubble, a blueprint, a thrown ball) | `world.ownership.create({ slots })`, `claim` / `transfer` / `release` / `adopt`, `owner.setPart`, `world.queryBox`, `world.readSolids` | docs/guide ("PARTICLE OWNERSHIP") |
 | Test the game without a human | `engine.autoplay({ bot, probe, check, seed })`, `engine.input.hold` / `setAxis` | docs/guide ("Game basics") |
 | Music, volumes | `engine.audio.playSong(song)`, `.intensity`, `audio.setVolume('music', v)` | |
+| Your own samples, placed and kept in time | `audio.playSamples(data, { loop, at })`, `.follow(t)`, `.time`, `.stop()` | |
+| Render distance | `engine.camera.far = 12000` (cells), thin the haze with `renderer.atmosphere.fog` | |
+| Cloth, hair, a mesh that moves | write `geometry.positions`, then `geometry.touch(first, count)` | |
 | Third-person camera, menus | `FollowCamera`, `ui.menu(title, items, { onBack })`, `ui.menuOpen` | |
 | Your own GPU pass over the particles | `engine.onCompute((encoder, dt) => ...)`, `world.gpuBuffers()` | docs/guide ("Custom compute passes") |
 | See how the pieces fit in a whole game | `docs/examples/snake.ts` | `examples/snake.html` |

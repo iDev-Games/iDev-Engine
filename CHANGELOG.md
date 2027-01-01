@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.92
+
+From a game with a street band, dancers and a lot of hair:
+
+- A mesh that moves its own vertices is much cheaper: `geometry.touch()` repacks into a kept buffer (about 23 times faster at 40,000 vertices) and `touch(first, count)` sends only what changed.
+- Fixed: such a mesh could be culled by the shape it started with.
+- Fixed: `camera.rayFromPixel` (and so `engine.pickMesh`) ignored `camera.override.fov`, so rays missed what was under the pointer when a game camera set its own field of view.
+- Render distance is adjustable: `engine.camera.far` (cells, default 4000 = 2 km as before), `camera.override.far` and `addView({ far })`.
+- `engine.audio.playSamples()`: your own samples as a sound you can loop, place and move, read the time of, and keep in step with `follow(t)`.
+- `engine.audio.output()`: the audio context and bus, for anything else.
+
 ## 0.8.91
 
 Two faults found in the driving game:

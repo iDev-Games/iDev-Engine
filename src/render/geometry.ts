@@ -50,8 +50,24 @@ export class Geometry {
   private disposers: (() => void)[] = [];
   /** Bumped by `touch()`: the renderer copies the vertex data to the GPU again when it changes. */
   version = 0;
-  /** Call after changing `colors` (or `positions` / `normals` / `uvs`) in place so the next frame draws the new values. */
-  touch() { this.version++; }
+  private rangeFrom = 0;                // the dirty range below holds every change made since this version
+  private dirtyLo = Infinity;
+  private dirtyHi = 0;
+  /**
+   * Call after changing `colors` (or `positions` / `normals` / `uvs`) in place so the next frame draws the new values. `touch(first, count)` says only those vertices changed, so only
+   * they are packed and uploaded (one lock of hair in a large mesh); with no arguments, all of them.
+   */
+  touch(first = 0, count = this.vertexCount - first) {
+    const a = Math.max(0, Math.floor(first)), b = Math.min(this.vertexCount, Math.floor(first + count));
+    if (b > a) { this.dirtyLo = Math.min(this.dirtyLo, a); this.dirtyHi = Math.max(this.dirtyHi, b); }
+    this.version++;
+  }
+  /** For the renderer: the vertices `[first, count]` that a copy made at `version` has to take again; forgets the range. */
+  takeChanges(version: number): [number, number] {
+    const known = version >= this.rangeFrom, first = known ? this.dirtyLo : 0, end = known ? this.dirtyHi : this.vertexCount;
+    this.rangeFrom = this.version; this.dirtyLo = Infinity; this.dirtyHi = 0;
+    return end > first ? [first, end - first] : [0, 0];
+  }
   /** Called by the renderer to register how to free its GPU copy. */
   onDispose(cb: () => void) { this.disposers.push(cb); }
   /** Free the GPU buffers of this geometry (replace a mesh's geometry, then dispose the old one, or they stay allocated). */
@@ -150,19 +166,21 @@ export class Geometry {
     return { min, max };
   }
 
-  /** GPU vertex layout: position (3 floats), normal (3), uv (2), colour (4 x unorm8) = 36 bytes per vertex. */
-  interleave(): ArrayBuffer {
-    const buf = new ArrayBuffer(this.vertexCount * 36);
-    const f = new Float32Array(buf), u8 = new Uint8Array(buf);
-    for (let i = 0; i < this.vertexCount; i++) {
-      f.set(this.positions.subarray(i * 3, i * 3 + 3), i * 9);
-      f.set(this.normals.subarray(i * 3, i * 3 + 3), i * 9 + 3);
-      f[i * 9 + 6] = this.uvs[i * 2]; f[i * 9 + 7] = this.uvs[i * 2 + 1];
-      const o = i * 36 + 32;
-      if (this.colors) { u8[o] = this.colors[i * 4]; u8[o + 1] = this.colors[i * 4 + 1]; u8[o + 2] = this.colors[i * 4 + 2]; u8[o + 3] = this.colors[i * 4 + 3]; }
-      else { u8[o] = u8[o + 1] = u8[o + 2] = u8[o + 3] = 255; }
+  /**
+   * GPU vertex layout: position (3 floats), normal (3), uv (2), colour (4 x unorm8) = 36 bytes per vertex. Give `into` (and a range) to repack part of an existing buffer
+   * without allocating.
+   */
+  interleave(into: ArrayBuffer = new ArrayBuffer(this.vertexCount * 36), first = 0, count = this.vertexCount - first): ArrayBuffer {
+    const f = new Float32Array(into), u8 = new Uint8Array(into), p = this.positions, n = this.normals, uv = this.uvs, c = this.colors;
+    for (let i = first, end = first + count; i < end; i++) {           // plain indexing on purpose: this runs every frame for cloth and hair
+      const o = i * 9, v = i * 3, b = i * 36 + 32;
+      f[o] = p[v]; f[o + 1] = p[v + 1]; f[o + 2] = p[v + 2];
+      f[o + 3] = n[v]; f[o + 4] = n[v + 1]; f[o + 5] = n[v + 2];
+      f[o + 6] = uv[i * 2]; f[o + 7] = uv[i * 2 + 1];
+      if (c) { u8[b] = c[i * 4]; u8[b + 1] = c[i * 4 + 1]; u8[b + 2] = c[i * 4 + 2]; u8[b + 3] = c[i * 4 + 3]; }
+      else { u8[b] = u8[b + 1] = u8[b + 2] = u8[b + 3] = 255; }
     }
-    return buf;
+    return into;
   }
 }
 

@@ -3,6 +3,7 @@
  * download. The AudioContext can only start after a user gesture, so it is created lazily on the first one.
  */
 import { MusicPlayer, type Song } from './music';
+import { SampleSound, type SampleOptions, type SampleOutput } from './samples';
 import { layoutSpeech, type Syllable } from './speech';
 import type { SoundRecipe } from './recipe';
 import { VehicleSound, synthVehicle, type VehicleSoundOptions, type VehicleState, type VehicleEvent } from './vehicle';
@@ -43,6 +44,7 @@ export class Sfx {
    */
   setListener(position: V3, forward: V3, up: V3 = [0, 1, 0]) {
     this.listenerPose = { p: position, f: forward, u: up };
+    for (const s of this.samples) s.refresh();
     const c = this.ctx;
     if (!c) return;
     const l = c.listener;
@@ -226,6 +228,34 @@ export class Sfx {
     return player;
   }
 
+  private samples = new Set<SampleSound>();
+  /**
+   * Play YOUR OWN samples (mono `Float32Array`, `[left, right]`, an `AudioBuffer`, or the name of a loaded sound) as a sound you can hold: loop it, put it `at` a place and move it,
+   * read `time`, change `rate` and `volume`, `seek`, `follow(t)` to keep it in step with something on screen, `stop()`. Before the first click or key press it waits. @experimental
+   */
+  playSamples(source: Float32Array | Float32Array[] | AudioBuffer | string, o: SampleOptions = {}): SampleSound {
+    const data = typeof source === 'string' ? this.bank.get(source) : source instanceof Float32Array ? [source] : source;
+    if (!data) throw new Error(`playSamples: no sound loaded as "${source as string}"`);
+    const offline = this.offline, mine = offline ? { ctx: this.ctx!, bus: this.master!, listener: () => this.listenerPose.p } : null;
+    const out = (): SampleOutput | null => {
+      if (mine) return mine;
+      const bus = o.bus === 'music' ? this.musicBus : this.master;
+      return this.ctx && bus && !this.offline ? { ctx: this.ctx, bus, listener: () => this.listenerPose.p } : null;
+    };
+    const sound = new SampleSound(data, o, out, (s) => this.samples.delete(s));
+    if (!offline) { this.samples.add(sound); this.ensure(); }
+    return sound;
+  }
+
+  /**
+   * The Web Audio graph, for what the engine has no call for: the context and the node to connect into (`'sfx'` or `'music'`, so the volume controls apply). Null before the first
+   * click or key press. @experimental
+   */
+  output(bus: 'sfx' | 'music' = 'sfx'): { context: BaseAudioContext; input: AudioNode } | null {
+    const c = this.ensure() ?? this.ctx, input = bus === 'music' ? this.musicBus : this.master;
+    return c && input ? { context: c, input } : null;
+  }
+
   private ensure(): AudioContext | undefined {
     if (this.muted || !this.gesture) return undefined;
     if (!this.ctx) {
@@ -238,6 +268,7 @@ export class Sfx {
     }
     if (this.ctx.state === 'suspended' && !this.offline) void this.ctx.resume();
     if (this.pendingMusic) { const m = this.pendingMusic; this.pendingMusic = null; queueMicrotask(() => this.playMusic(m.name, m)); }
+    if (this.samples.size) queueMicrotask(() => { for (const s of this.samples) s.start(); });
     return this.ctx;
   }
 
