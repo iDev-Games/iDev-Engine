@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- `renderer.background = 0x000000`: no ground, no sky and no haze, just a colour, and the pass that drew them is skipped.
+
 ## 0.9.0
 
 Characters and towns: what games had to write for themselves.

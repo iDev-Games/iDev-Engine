@@ -138,6 +138,19 @@ export class FluidRenderer {
   /** 0 = normal world, 1 = studio (neutral ground, flat backdrop), 2 = key (flat backdrop only, for silhouettes). Used by the model inspector. */
   studio: { mode: 0 | 1 | 2; color: [number, number, number] } = { mode: 0, color: [0.2, 0.2, 0.22] };
   /**
+   * What is behind everything: null (default) is the world, with its endless ground and sky. A colour (sRGB hex, 0x000000 for black) draws NEITHER: no ground, no sky, no distance
+   * haze, just that colour, and the pass that drew them is skipped. For rooms, boards, menus and space. Lighting and physics are unchanged (the ground still holds things up).
+   */
+  background: number | null = null;
+  /** The linear value that comes out of tone mapping as `background` on screen. */
+  private backdrop(): [number, number, number] {
+    const hex = this.background ?? 0, inverse = (v: number) => {
+      const y = Math.min(0.999, Math.pow(v / 255, 2.2)), a = 2.51 - y * 2.43, b = 0.03 - y * 0.59;          // tonemap (fluid_common.wgsl) run backwards
+      return (-b + Math.sqrt(b * b + 4 * a * y * 0.14)) / (2 * a);
+    };
+    return [inverse((hex >> 16) & 255), inverse((hex >> 8) & 255), inverse(hex & 255)];
+  }
+  /**
    * The sun: `direction` points TOWARDS the sun (any length, but not straight down for the shadows' sake), `intensity` multiplies its light
    * (1 = default). It drives the lighting of everything (voxels, crowds, meshes, terrain), the sun shadows, the sky's sun disc and the fog
    * glow. The sky colour and ambient light do not change with it: a low sun with a blue sky is a stylised sunset, not a simulated one.
@@ -557,9 +570,10 @@ export class FluidRenderer {
     c.set([this.world.solidCount, this.showFrame ? 1 : 0, time, this.world.vehicleStart], 56);
     c.set([this.world.wheelStart, this.softMeshes.length > 0 && !this.showNodes ? 1 : 0, this.cockpit ? 1 : 0, this.hideBondedNodes && !this.showNodes ? 1 : 0], 60);   // veh: first tyre id, hide vehicle nodes, cockpit   // ids below this are drawn as solids, the rest as water
     c.set([...this.sun.direction, this.sun.intensity], 64);                 // Cam.sun precedes Cam.studio in fluid_common.wgsl
-    c.set([this.studio.mode, ...this.studio.color], 68);
+    const back = this.background === null ? null : this.backdrop();
+    c.set(back ? [2, ...back] : [this.studio.mode, ...this.studio.color], 68);
     c.set(this.dof && this.dof.focus > 0 ? [this.dof.focus, this.dof.aperture ?? 10, this.dof.range ?? 4, 0] : [0, 0, 0, 0], 72);
-    { const a = this.atmosphere; c.set([a.night, a.overcast, a.fog, a.rain, ...a.skyTop, 0, ...a.skyHorizon, 0, ...a.sunColor, 0, ...a.ambient, a.ambientStrength, ...a.cloudTint, a.cloudCover], 76); }
+    { const a = this.atmosphere; c.set([a.night, a.overcast, back ? 0 : a.fog, a.rain, ...a.skyTop, 0, ...a.skyHorizon, 0, ...a.sunColor, 0, ...a.ambient, a.ambientStrength, ...a.cloudTint, a.cloudCover], 76); }
     { const f = this.volumetricFog; c.set([f.density, f.falloff, f.shafts, f.range], 100); }
     this.device.queue.writeBuffer(this.camBuf, 0, c);
 
@@ -603,15 +617,17 @@ export class FluidRenderer {
       const pass = encoder.beginRenderPass({
         label: 'scene',
         colorAttachments: [
-          { view: t.sceneColor.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+          { view: t.sceneColor.createView(), clearValue: { r: back?.[0] ?? 0, g: back?.[1] ?? 0, b: back?.[2] ?? 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
           { view: t.sceneDepth.createView(), clearValue: { r: 1e9, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
         ],
         timestampWrites: ts(FLUID_SLOTS.scene),
       });
-      pass.setPipeline(this.pScene);
-      pass.setBindGroup(0, this.bgSceneCam);
-      pass.setBindGroup(1, this.shadows.bindGroup(this.pScene));
-      pass.draw(3);
+      if (!back || sphere[3] > 0 || boat?.enabled) {           // with a plain background the clear is the whole picture (the demo ball and boat are drawn by this shader)
+        pass.setPipeline(this.pScene);
+        pass.setBindGroup(0, this.bgSceneCam);
+        pass.setBindGroup(1, this.shadows.bindGroup(this.pScene));
+        pass.draw(3);
+      }
       if (this.showFrame) {
         pass.setPipeline(this.pLines);
         pass.setBindGroup(0, this.bgLinesCam);

@@ -123,6 +123,7 @@ those today, say so to the user instead of faking it.
 | Your own samples, placed and kept in time | `audio.playSamples(data, { loop, at })`, `.follow(t)`, `.time`, `.stop()` | |
 | Cloth, hair, rope, flags, skirts | `engine.addCloth(Cloth.hair({ on: rig.nodes.head }))`; also `.rope` `.ribbon` `.sheet` `.skirt` | `examples/cloth.ts` |
 | Thousands of objects | share geometry and material (batched automatically); `engine.scene.merge(group)` for static one-off shapes | |
+| No ground or sky (a board, a room, space) | `engine.renderer.background = 0x000000` | |
 | Rooms and lamps | `env.box = { min, max }` (reflections at the walls), `renderer.lightShadowSize = 1024` | |
 | Jagged edges | `renderer.taa = true` (off by default) | |
 | Render distance | `engine.camera.far = 12000` (cells), thin the haze with `renderer.atmosphere.fog` | |
