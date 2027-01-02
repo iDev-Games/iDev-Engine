@@ -19,7 +19,7 @@ For an AI assistant (or a person) starting a game with `npm i idev-engine`. Read
 | Colours | `0xRRGGBB` **sRGB hex** everywhere on the API (`Material.color`, `emissive`, `setColorAt`, vertex colours as sRGB bytes). Lighting is done in linear space for you. |
 | Textures | Base-colour and emissive maps are sRGB; normal, metal-rough and AO maps are linear (`Texture.fromImage(device, url, { srgb: false })`). Or skip files: `proceduralMaterial(device, 'wood' / 'rust' / 'concrete' / ..., { color })`. |
 | Lights | The sun and sky are the world's (`engine.renderer.sun`, `DayNight`). `PointLight` / `SpotLight` light MESHES only: up to `scene.maxLights` per frame (default 16, at most 32); with more, the nearest to the camera win. |
-| Ground | The world has an endless flat ground at y = 0. `engine.addTerrain()` adds a hill heightfield (`terrain.heightAt(x, z)`, `terrain.ground`); crowds and GPU ragdolls still stand on y = 0. |
+| Ground | The world has an endless flat ground at y = 0. `engine.addTerrain()` adds a hill heightfield (`terrain.heightAt(x, z)`, `terrain.ground`); crowds, GPU ragdolls and rigid bodies follow the hills. |
 | Browser only | `engine.ui`, `engine.input`, `engine.audio`, `Engine` itself. Models, `WorldGen`, `Animal`, `WorldQuery`, `Inventory` and the modelling tools also run in plain Node (the library imports there). |
 
 **Jagged edges?** Temporal anti-aliasing is off until you ask: `engine.renderer.taa = true`. Most games want it (it also calms foliage and far trees, which need it). It switches itself off while a water surface is drawn.
@@ -139,6 +139,10 @@ write it as `.mjs`). The inspector's proportion checks compare against a human b
 Everything prints one JSON object and writes its pictures next to where you run it: look at them. `inspect`, `sound`, `fit`, `trace` and `landmarks` are
 available; the tools that drive the repository's demo pages (`tour`, `timelapse`, `budget`, live sessions) still need a clone of https://github.com/iDev-Games/iDev-Engine.
 Runnable examples are in `docs/examples/` (see its INDEX.md): copy a page and its script into a Vite project.
+
+## Multiplayer
+
+`engine.entities.define(kind, { spawn, despawn, get, set, control })`, then `new NetSession(engine.entities, await connect({ app, room, host }), { host })`; each frame `net.control(myEntity, keys, dt); net.update(dt)`. No server needed. The host calls `engine.keepRunning()`. Read docs/guide ("Multiplayer and saved games") first, and copy `docs/examples/net.ts`.
 
 ## 5. Gotchas that cost time
 

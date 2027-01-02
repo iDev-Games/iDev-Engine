@@ -21,3 +21,7 @@ public/img/engine4.gif
 docs/guide/
 dist-tools/
 docs/examples/
+
+# inspector output lands where the command is run
+/inspect*.png
+/inspect*.json

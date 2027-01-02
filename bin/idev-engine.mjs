@@ -8,6 +8,8 @@
  *   npx idev-engine perf  <target> [--seconds 5] [--wait 2000]           frame pacing (average, p50, p95, worst, fps) from requestAnimationFrame at the display's refresh rate: 60 fps / 16.7 ms is the ceiling, so it says
  *                                                                         whether the game keeps up, not how much headroom it has (for headroom use the engine's own `engine.status()` / GPU timer in an eval)
  *   npx idev-engine doctor                                               is there a browser, does it have WebGPU?
+ *   npx idev-engine net <url | folder> [--clients 2] [--latency 80] [--loss 2]   play a multiplayer game with itself and measure it (tools/net.mjs)
+ *   npx idev-engine relay [--port 8787]                                  the multiplayer relay server (see docs/guide/ "Multiplayer")
  *
  * The MODELLER and SOUND tools of the repository also run from the package (prebuilt pages, nothing to clone): each prints one JSON object and writes pictures next to where you run it.
  *   npx idev-engine inspect --model my-model.mjs [--views front,q1,head] [--out sheet.png]   contact sheet + proportions of YOUR model (an ES module: default export a ModelDef, or a function returning one;
@@ -55,6 +57,10 @@ if (TOOL_COMMANDS.includes(cmd)) {
   // the repository's modeller and sound tools, run on the prebuilt pages in dist-tools with `idev-engine` mapped to dist-lib
   const pkg = join(here, '..');
   const r = spawnSync(process.execPath, [join(pkg, 'tools', 'idev.mjs'), cmd, ...argv, '--static', join(pkg, 'dist-tools'), '--pkg', join(pkg, 'dist-lib')], { stdio: 'inherit' });
+  process.exit(r.status ?? 1);
+}
+if (cmd === 'relay' || cmd === 'net') {
+  const r = spawnSync(process.execPath, [join(here, '..', 'tools', cmd === 'net' ? 'net.mjs' : 'netserver.mjs'), ...argv], { stdio: 'inherit' });
   process.exit(r.status ?? 1);
 }
 if (!['shot', 'eval', 'perf', 'doctor'].includes(cmd)) {

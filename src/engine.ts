@@ -20,6 +20,7 @@ import { Clock, Scenes } from './game/kit';
 import { autoplay, type AutoplayOptions, type AutoplayResult } from './game/testmode';
 import { Sfx } from './audio/sfx';
 import { hideLoading } from './core/loading';
+import { Entities } from './net/entities';
 import type { AnimationMixer } from './render/animation';
 
 export interface EngineOptions {
@@ -80,6 +81,8 @@ export class Engine {
   readonly timer: GpuTimer;
   /** Meshes and point lights you add yourself: `engine.scene.add(new Mesh(boxGeometry(), new Material({ color: 0xff8800 })))`. */
   readonly scene = new Scene();
+  /** Game things as plain data: `define` kinds, `spawn` them, `snapshot()` them into a save file or hand them to a `NetSession` for multiplayer. @experimental */
+  readonly entities = new Entities();
   /** Animation mixers updated every frame before your `onFrame` callbacks: `engine.mixers.push(mixer)`. */
   readonly mixers: AnimationMixer[] = [];
   /** The rigid-body world made by `enablePhysics`, if any. */
@@ -324,6 +327,30 @@ export class Engine {
     this.raf = 0;
   }
 
+  private ticker: Worker | null = null;
+  /**
+   * Keep the game running while the tab is hidden (browsers stop the frame loop there). A multiplayer HOST needs this, or everyone freezes when they switch tabs:
+   * simulation, `onFrame`, clock and mixers go on about 30 times a second, without drawing. `keepRunning(false)` undoes it. Browser only. @experimental
+   */
+  keepRunning(on = true) {
+    if (!on) { this.ticker?.terminate(); this.ticker = null; return; }
+    if (this.ticker || this.disposed) return;
+    // a worker's timer is not slowed down in a hidden tab, as the page's own timers are
+    const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 33)'], { type: 'text/javascript' }));
+    this.ticker = new Worker(url);
+    URL.revokeObjectURL(url);
+    this.ticker.onmessage = () => { if (document.hidden) this.hiddenFrame(); };
+  }
+
+  /** One step of the loop while hidden (also what tests call). */
+  private hiddenFrame() {
+    if (!this.running || this.disposed || this.lostInfo) return;
+    const now = performance.now();
+    const dt = Math.max(0, Math.min((now - this.last) / 1000, 0.1));
+    this.last = now;
+    this.runFrame(dt, false);
+  }
+
   /** Be told when the GPU device is lost (rendering has already stopped). Returns an unsubscribe function. */
   onDeviceLost(cb: (info: { reason: string; message: string }) => void): () => void {
     this.lostListeners.push(cb);
@@ -344,6 +371,7 @@ export class Engine {
   dispose() {
     if (this.disposed) return;
     this.stop();
+    this.keepRunning(false);
     this.disposed = true;
     this.listeners = [];
     this.lostListeners = [];

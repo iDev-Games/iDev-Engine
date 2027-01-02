@@ -22,6 +22,14 @@
 // ---- the one-stop facade ---------------------------------------------------------------------------
 export { Engine, type EngineOptions, type EngineStatus } from './engine';
 
+// ---- multiplayer and saved worlds (new in 0.10, experimental) -------------------------------------------
+export { Entities, type EntityKind, type EntityInfo, type Spec, type SpecEntity, type FieldBlend, type State } from './net/entities';
+export { NetSession, mix, type NetOptions, type NetStats } from './net/session';
+export { connect, PUBLIC_MATCHMAKER, type ConnectOptions } from './net/connect';
+export { loopback, webSocketTransport, type Transport, type Loopback, type LoopbackOptions } from './net/transport';
+export { p2pHost, p2pTransport, joinCode, STUN, type P2POptions, type P2PHost, type Invite, type Joining } from './net/p2p';
+export { nostrTransport, DEFAULT_RELAYS, type RoomOptions } from './net/signal';
+
 // ---- crowds and animation ---------------------------------------------------------------------------
 export { Crowd, STATE, type SoldierInit } from './crowd/crowd';
 export { CLIP, type ClipDef, type JointAnim } from './animation/clips';

@@ -89,7 +89,7 @@
     <p class="sub">The WebGPU game engine for worlds that break, flow and move. Physics that runs on the GPU, a full 3D engine around it, and documentation written for the AI assistants that will use it.</p>
     <div class="grid">
       <div class="card"><div class="body"><span class="tag">GPU physics</span><h3>Scale a CPU cannot reach</h3>
-        <p>A castle of about 200,000 particles and 1.65 million bonds collapses at about 3 ms per frame of physics. Up to 1 million water particles, 5 million grains, 100,000 soldiers, 4,000 ragdolls from one blast. All in the browser.</p></div></div>
+        <p>A castle of about 200,000 particles and 1.65 million bonds collapses at about 4 to 7 ms of GPU physics per frame. Up to 1 million water particles, 5 million grains, 100,000 soldiers, 4,000 ragdolls from one blast. All in the browser.</p></div></div>
       <div class="card"><div class="body"><span class="tag">The Continuum</span><h3>One world, not separate toys</h3>
         <p>Solids, rubble, sand, water, crowds, ragdolls, terrain and your own bodies share one simulated GPU world. One explosion breaks the wall, flings the soldiers beside it and drops the rubble into the flood, with no CPU round trips.</p></div></div>
       <div class="card"><div class="body"><span class="tag">Built for AI</span><h3>Fast to write, check and iterate</h3>
@@ -104,7 +104,7 @@
     <p class="sub">The solver needs compute shaders, storage buffers, atomics and indirect draws. WebGL has none of them, so a WebGL engine can only approximate this at a fraction of the scale. Numbers on the left are measured on our development GPU (see Measured below); the right column is what is typical for three.js or Babylon.js plus a CPU physics library.</p>
     <table>
       <tr><th></th><th>iDev Engine (WebGPU)</th><th>WebGL engine + CPU physics (typical)</th></tr>
-      <tr><td>Destructible structures</td><td>~200,000 particles, 1.65 million bonds, ~3 ms/frame</td><td>hundreds of rigid bodies, or pre-fractured meshes</td></tr>
+      <tr><td>Destructible structures</td><td>~200,000 particles, 1.65 million bonds, ~4-7 ms/frame</td><td>hundreds of rigid bodies, or pre-fractured meshes</td></tr>
       <tr><td>Water</td><td>up to ~1 million particles</td><td>height fields, shader tricks, a few thousand particles</td></tr>
       <tr><td>Sand and rubble</td><td>up to 5 million grains</td><td>thousands</td></tr>
       <tr><td>Armies</td><td>100,000 skinned soldiers + a castle at ~14 ms</td><td>thousands of instances, logic on the CPU</td></tr>
@@ -145,7 +145,7 @@
         <h3 class="how">What that gives you</h3>
         <ul class="tick">
           <li><b>Emergence instead of scripting.</b> A tower falls because its bonds were cut, not because an animation played, so every blast is different.</li>
-          <li><b>Scale.</b> About 200,000 particles and 1.65 million bonds in one castle at roughly 3 ms of physics per frame; 1 million water particles; 5 million grains.</li>
+          <li><b>Scale.</b> About 200,000 particles and 1.65 million bonds in one castle at roughly 4 to 7 ms of physics per frame; 1 million water particles; 5 million grains.</li>
           <li><b>One call for everything.</b> One blast point affects the walls, the soldiers, the ragdolls and the rubble together, with no glue code between systems.</li>
           <li><b>Any model can be matter.</b> Procedural models voxelize straight into destructible or crumpling bodies.</li>
         </ul>
@@ -193,19 +193,15 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
 
 <section>
   <div class="wrap">
-    <h2>New in 0.8</h2>
-    <p class="sub">A forest to the horizon, first-person hands, and a stunt drone to fly the endless world with.</p>
+    <h2>New in 0.10: play together</h2>
+    <p class="sub">Multiplayer and saved games, with the same game code in three setups.</p>
     <ul class="tick">
-      <li><b>A modelling language in code.</b> One toolkit builds everything you see, and it is all yours to use: <code>LowPoly</code> lofts and surface patches, tapered limbs, cloth with folds, bevelled boxes and openings; <code>PolyMesh</code> with Catmull-Clark subdivision, creases, inset and bevel; solid boolean cuts; a signed-distance sculptor that blends capsules, ellipsoids and displacement into skinned people and hands; ambient occlusion baked into the model; <code>trace</code> to start a model from a reference sheet; and an inspector that checks proportions, silhouettes and defects against a photo. Houses, barns, ruins, wells, cars, rifles and faces are all made this way.</li>
-      <li><b>A forest to the horizon.</b> Real trees up close, octahedral impostors beyond 110 m (a picture baked from the full tree from 144 directions, swaying in the wind), culled and counted by compute shaders: a forest to the horizon at game frame rates (the whole world demo is about 6 ms of GPU time per frame). Grass and bushes are GPU-driven too.</li>
-      <li><b>First-person hands.</b> A gloved arm on its own skeleton with finger poses, hands always in view, small idle movements while you stand still, a trigger finger and a support hand on the rifle.</li>
-      <li><b>A stunt drone.</b> Press <code>F</code> in the <a href="examples/world.html">world demo</a>: the mouse pitches and rolls it without limit (loops, flips, barrel rolls), <code>WASD</code> fly along the view, three gears with boosts, hard hits tumble it into static and put you back on your feet, a headlamp at night.</li>
-      <li><b>Sound you can look at.</b> An assistant cannot hear, so <code>idev sound</code> renders a sound offline and shows it as numbers and a spectrogram, checks it against what that kind of sound should look like, and compares it with a recording. Every sound in the engine was rebuilt with it, characters get a muffled voice that follows their lips, and <code>idev sound --from</code> turns a recording into code: a recipe of noise and tone layers that plays with no audio file.</li>
-      <li><b>A real loader.</b> The world demo no longer freezes the tab while it starts: named stages with a progress bar, and the slow models are built on workers.</li>
-      <li><b>Abandoned buildings to fly through.</b> Derelict concrete frames stand alone in the world (fallen floors, snapped columns, rebar, graffiti, a brick chimney), each with a clear line through the first floor for the stunt drone. Houses, barns, props and wells got real surfaces and details too.</li>
-      <li><b>People with faces.</b> Sculpted bodies with a jaw, blinking eyes, a gaze, speech, breathing and gestures; villagers are built in a worker so nothing hitches.</li>
-      <li><b>A better picture, and faster.</b> Volumetric fog and sun shafts, skin that glows at the edge of the light, anti-aliased speculars; a CPU profiler in the tools and far fewer uploads per frame.</li>
+      <li><b>Directly between browsers, with no server of yours to run.</b> One player hosts, friends join by room name over WebRTC. Public relays or an invite code introduce them.</li>
+      <li><b>Through a small relay</b> (<code>idev-engine relay</code>) when two networks cannot connect directly.</li>
+      <li><b>On a dedicated Node server</b> (<code>idev-engine/server</code>) for worlds that stay on, with sign-in and saving.</li>
+      <li><b>Your save file is the same data.</b> Describe your things as <code>engine.entities</code>, then <code>snapshot()</code> and <code>restore()</code>.</li>
     </ul>
+    <p class="sub">Try <a href="examples/net.html">Gold rings</a>. Honest limits: if the host leaves the game ends, some pairs of networks cannot connect directly, and it has not yet been tried across many real ones.</p>
   </div>
 </section>
 
@@ -241,7 +237,7 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
       </a>
       <a class="card" href="examples/houses.html?view=ruin&amp;seed=4" style="color:inherit;text-decoration:none">
         <img src="img/ruin.jpg" alt="An abandoned concrete frame with fallen floors and a brick chimney" loading="lazy" />
-        <div class="body"><span class="tag">New in 0.8</span><h3>Abandoned buildings</h3>
+        <div class="body"><span class="tag">Procedural buildings</span><h3>Abandoned buildings</h3>
           <p>Derelict concrete frames with fallen floors, snapped columns, rebar, graffiti and a brick chimney, standing alone in the world. Each has a guaranteed clear line through the first floor: built for FPV drone videos.</p></div>
       </a>
       <a class="card" href="examples/houses.html" style="color:inherit;text-decoration:none">
@@ -347,7 +343,7 @@ engine.start();</code></pre>
       <tr><td>Castle + armies</td><td>100,000 soldiers and a 100,000-voxel castle: about 14 ms per frame. 3,000 attackers and 320 defenders: about 6.4 ms.</td></tr>
       <tr><td>The world demo</td><td>Forest to the horizon, grass, houses, villagers, volumetric fog and temporal anti-aliasing together: about 6.4 ms of GPU time per frame, 54 fps in the headless test browser (measured 28 December 2026; the headless run is limited by the CPU, a real browser is not).</td></tr>
       <tr><td>Soldiers alone</td><td>20,000: 3.0 ms, 50,000: 6.4 ms, 100,000: 12.7 ms, 200,000: 23.7 ms (roughly linear).</td></tr>
-      <tr><td>Destruction</td><td>A castle of about 200,000 particles and 1.65 million bonds stands still, then collapses after one explosive at about 3 ms per frame of physics.</td></tr>
+      <tr><td>Destruction</td><td>A castle of about 200,000 particles and 1.65 million bonds stands still, then collapses after one explosive at about 4 to 7 ms of GPU physics per frame (re-measured 2 January 2027).</td></tr>
       <tr><td>Water / grains</td><td>1,048,576 water particles and up to 5,000,000 grains are supported (see the AI guide for per-kernel timings).</td></tr>
       <tr><td>Ragdolls</td><td>The balancing dummy stands for 20 minutes of idle time at any frame rate and recovers from shoves in any direction with a few steps; a hard enough shove makes it fall. 4,000 crowd soldiers blasted into GPU ragdolls at once cost about 2 ms per frame.</td></tr>
     </table>
@@ -357,10 +353,10 @@ engine.start();</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.9.1 preview</h2>
+      <h2>Status: v0.10.0 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
-        <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), color grading and motion blur, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), your own ground photos as splat layers and a snow layer (terrain splatting uses four generated layers), replacing models and textures by name (sounds can be replaced), and 2D or sprites.</li>
+        <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), in-game text input, AI behaviours and navmesh for characters, drivable planes and boats, host migration and lag compensation in multiplayer, water that flows over terrain, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), your own ground photos as splat layers and a snow layer (terrain splatting uses four generated layers), replacing models and textures by name (sounds can be replaced), and 2D or sprites.</li>
         <li>Player-versus-rubble collision (<code>PlayerCollider</code>) is a single-player helper: it maps the solids around one player and is not meant for crowds.</li>
         <li>Crowd ragdolls run on the GPU by the thousand but are passive: they fall and lie down, collide with the ground only, and do not get up. A single person can also fall as a CPU ragdoll (<code>RigRagdoll</code>); the balancing ragdoll is a CPU solver for one hero character.</li>
         <li>The API is not stable yet and will change before 1.0 (the main entry point is the supported surface; <code>idev-engine/advanced</code> has no promise).</li>
@@ -371,7 +367,7 @@ engine.start();</code></pre>
       <h2>Requirements and license</h2>
       <ul class="tick">
         <li>A browser with WebGPU and a GPU that supports it. It has only been tested on one development machine, so performance on other hardware is unmeasured.</li>
-        <li>TypeScript 5+ and Vite or any ES-module bundler; the library has no runtime dependencies (the optional <code>idev-engine</code> command uses <code>ws</code>).</li>
+        <li>TypeScript 5+ and Vite or any ES-module bundler; the library has no runtime dependencies (the relay, the game server and the command line tools use <code>ws</code>).</li>
         <li>MIT licensed.</li>
       </ul>
       <p style="margin-top:22px"><a class="btn" href="docs.html">Read the docs</a></p>

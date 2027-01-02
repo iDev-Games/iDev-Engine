@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.0
+
+Multiplayer and saved games, and nothing else. Other things once planned for this release (the UI toolkit with text input, navmesh and AI behaviours, plane and boat, understorey and biomes, mobile tiers measured on a real device, flowing water and the API freeze) are not in it; they move to 0.11 or later.
+
+- `engine.entities`: game things as plain data, with `snapshot()` / `restore()` for save files.
+- `NetSession`: one host owns the truth; players move at once and are corrected, others are blended; events and world facts; `interest` filtering.
+- Three setups with the same game code: direct between browsers (WebRTC; `connect()`, invite codes, public relays or your own Cloudflare matchmaker), through a relay (`idev-engine relay`), or a dedicated Node server (`startGameServer` from `idev-engine/server`, with sign-in and saving).
+- `engine.keepRunning()`: the game goes on in a hidden tab (a host needs it).
+- `idev-engine net`: plays a multiplayer game with itself through pretend delay and loss and measures it.
+- A new example, `examples/net.ts`.
+
 ## 0.9.1
 
 - `renderer.background = 0x000000`: no ground, no sky and no haze, just a colour, and the pass that drew them is skipped.

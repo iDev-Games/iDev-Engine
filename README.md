@@ -6,7 +6,7 @@
 
 <p align="center"><a href="https://idev-games.github.io/iDev-Engine/examples/world.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/engine-readme.gif" width="720" alt="A first-person stunt drone flying the endless generated world: along a dirt path, past a red barn, up through the pine canopy and out over the forest to the horizon" /></a><br /><sub>The <a href="https://idev-games.github.io/iDev-Engine/examples/world.html">world demo</a>, recorded live from the engine: a stunt drone over an endless world generated from a seed. Everything on screen, the trees, grass, buildings, sky and sound, is code.</sub></p>
 
-> **Status: v0.9.1 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
+> **Status: v0.10.0 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
 
 <p align="center">
 <a href="https://idev-games.github.io/iDev-Engine/app.html?demo=battle"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/castle-readme.gif" width="49%" alt="A castle collapsing under a blast, rubble and soldiers thrown into ragdolls" /></a>
@@ -34,22 +34,11 @@
 
 All demos: https://idev-games.github.io/iDev-Engine/examples.html (needs a WebGPU browser: Chrome, Edge, Safari 26 or Firefox).
 
-## New in 0.8
+## New in 0.10: multiplayer
 
-- **A modelling language in code.** Everything you see is built with one toolkit, and you can use all of it: `LowPoly` lofts, surface patches, tapered limbs, cloth with folds, bevelled boxes and openings; `PolyMesh` with Catmull-Clark subdivision and creases, inset and bevel; solid boolean cuts; a signed-distance sculptor (`sculptPerson`, `fpsArm`) that blends capsules, ellipsoids and displacement into skinned characters; ambient occlusion baked into the model; `trace` to turn a reference sheet into a starting model; and `idev inspect` to check proportions, silhouettes and lint against a photo. Houses, barns, ruins, wells, cars, rifles and people are all made this way, with no model files.
-- **A forest to the horizon.** Close up a tree is a real mesh; beyond about 110 m it is an octahedral IMPOSTOR (one quad showing a picture baked from the full tree from 144 directions, blended from the four nearest views, swaying in the wind), and a compute shader culls, levels and counts them, so a forest reaches the horizon at game frame rates (the whole world demo, forest and grass and houses and fog, is about 6 ms of GPU time per frame) (`FoliageOptions.impostor`, `ImpostorAtlas`, `ImpostorBatch`). Grass and bushes are GPU-driven too (`FoliageOptions.gpu`, `InstancedMesh.gpu`, one indirect draw per level of detail).
-- **First-person hands.** `fpsArm` and `ViewmodelArms`: a gloved arm (or a bare one) on its own 17-joint skeleton with finger poses, hands that are always in view, small idle movements while you stand still, a trigger finger and a support hand on the rifle, and a swing when you run.
-- **A stunt drone.** The world demo is first person only: press `F` and a first-person drone takes off from where you stand. The mouse pitches it without limit and rolls it (loops, flips, barrel rolls: a banked drone turns), `WASD` fly along the view, left and right mouse climb and dive, `Q` / `E` shift three gears, hard hits crash it (it tumbles, the picture breaks into static and you are back on your feet), and it has a headlamp, motor whine and wind (`Camera.override.up`, `Sfx.setDrone`, `Sfx.setStatic`).
-- **Abandoned buildings to fly through, and a house worth walking into.** Derelict concrete frames stand alone in the world with fallen floors, snapped columns, rebar, graffiti and a brick chimney, each with a guaranteed clear line for the stunt drone. Houses got roof tiles, floorboards, limewash walls, shutters, curtains, ceiling beams and a stone stoop; barns are board and batten; props and wells are rebuilt with real surfaces.
-- **A real loader.** The world demo no longer freezes the tab while it starts: stages with a progress bar, heavy models built on workers.
-- **Sound you can look at.** `idev sound` renders any sound offline and shows it as numbers and a picture (loudness, attack, decay, brightness, a spectrogram), checks it against what that kind of sound should look like, and compares it with a recording; every sound in the engine was rebuilt with it (layered gunshots and blasts, reverbs made in code, a firing-rate engine, stereo wind, rain), and `Sfx.speak` gives characters a muffled, formant-synthesised voice that follows their lips (`Sfx.render`, `soundMetrics`, `soundLint`, `compareSounds`). `idev sound --from recording.wav` goes the other way: it fits a recording to a recipe of noise and tone layers and writes it as TypeScript (`audio.recipe(coin)`), so even a real sound ships with no audio file.
-- **Abandoned buildings to fly through.** Derelict concrete frames stand alone in the world (fallen floors, snapped columns, rebar, graffiti, a brick chimney), each with a clear line through the first floor for the stunt drone. Houses, barns, props and wells got real surfaces and details too (roof tiles, floorboards, shutters, curtains, board-and-batten).
-- **People with faces.** `sculptPerson` makes a whole person from a blended distance field (a jaw, eyes that blink and look, a beard), `PersonFace` and `PersonAnimator` give them gaze, speech, breathing and gestures; the world's villagers are built in a worker so a house coming into range never hitches the frame.
-- **A better picture.** Volumetric fog with sun shafts, cheap subsurface scattering on skin, specular anti-aliasing, temporal anti-aliasing in the world demo, a headlamp.
-- **Faster to move through.** `idev eval --profile` records a CPU profile with callers; the renderer no longer re-uploads unchanged uniforms, instance capacity or skeletons; the median frame while flying fast went from 23 to 13.5 ms.
-- **Modelling tools.** `landmarks` (compare a face to a reference picture feature by feature), `trace`, `PolyMesh`, close-up `hand*` views in the inspector.
+This release is multiplayer and saved games only.
 
-See the [CHANGELOG](CHANGELOG.md) for details.
+Play together in three ways with the same game code: **directly between browsers with no server to run** (WebRTC), through a small relay, or on a dedicated Node server for always-on worlds. Describe your things as `engine.entities`, start a `NetSession`, and the same data is your save file. Try it: [`examples/net.ts`](examples/net.ts) and "Multiplayer and saved games" in the [AI guide](docs/AI_GUIDE.md). Some pairs of networks cannot connect directly, and this has not yet been tried across many real ones.
 
 ## Why iDev Engine
 
@@ -62,7 +51,7 @@ characters), so a whole game fits in one stack.
 
 | | iDev Engine (WebGPU, measured on an NVIDIA RTX 4070) | three.js / Babylon.js plus a CPU physics library (typical) |
 |---|---|---|
-| Destructible structures | a castle of about 200,000 particles and 1.65 million bonds stands, then collapses after one blast at about 3 ms per frame of physics | hundreds of rigid bodies, or meshes fractured in advance |
+| Destructible structures | a castle of about 200,000 particles and 1.65 million bonds stands, then collapses after one blast, at about 4 to 7 ms of GPU physics per frame | hundreds of rigid bodies, or meshes fractured in advance |
 | Water | position-based water, up to about 1 million particles | height fields and shader tricks, or a few thousand particles |
 | Sand, rubble, grains | up to 5 million soft-sphere grains | thousands |
 | Armies | 100,000 skinned, animated soldiers plus a 100,000-voxel castle at about 14 ms per frame | thousands of instances, logic on the CPU |
@@ -141,7 +130,7 @@ large armies or crowds, ragdolls, terrain you reshape, BeamNG-style vehicle dama
 a browser game that must look and run like a native one; or simply when you want a general 3D engine you can drive entirely
 from code with its own documentation.
 
-**What exists today (0.7):** everything above, plus an endless streamed world (`WorldGen`, `DayNight`, buildings, props, life), generated people (`lowPolyPerson`, `addFace`, `shell`, `hand`, `foot`, skinned rigs), procedural ambience (`Ambience`), plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
+**What exists today (0.10):** multiplayer and saved games, cloth, motion blur, mirrors, everything above, plus an endless streamed world (`WorldGen`, `DayNight`, buildings, props, life), generated people (`lowPolyPerson`, `addFace`, `shell`, `hand`, `foot`, skinned rigs), procedural ambience (`Ambience`), plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
 metal-rough, emissive and AO maps, transparency, point and spot lights, a movable sun, image-based lighting (environments), shadows, SSAO, bloom, fog, `Raycaster` picking, glTF 2.0 import
 with skinning and animation, first-person and orbit cameras, a player-versus-rubble collider, procedural terrain you can reshape and paint, procedural models, rigid bodies with joints, motors and suspension, a drivable `Vehicle`, a character controller, floating in GPU water, effects (fire, smoke, sparks), a HUD and world labels (`engine.ui`) and procedural sound (`engine.audio`).
 **Not built yet:** water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true per-photo texture splatting (a generated four-layer splat exists: `Terrain.addSplat`, 0.7.2), in-game text input. If you need one of
@@ -178,7 +167,7 @@ those today, say so to the user instead of faking it.
 
 ## Terraforming
 
-Terrain is a height grid you can change at any moment. Raise a hill, dig a crater, flatten a pad for a building: the meshes are rebuilt for just the chunks you touched, the heights are re-uploaded to the GPU, and everything that stands on the ground (soldiers, ragdolls, voxel towers, rubble, your own code through `heightAt`) follows. Try it live in the [terrain example](https://idev-games.github.io/iDev-Engine/examples/terrain.html): click raises a hill, Shift+click digs, F walks on it (jump with Space, crouch with C), B blasts a marching legion into ragdolls that tumble down the slope, X blows up a voxel tower.
+Terrain is a height grid you can change at any moment. Raise a hill, dig a crater, flatten a pad for a building: the meshes are rebuilt for just the chunks you touched, the heights are re-uploaded to the GPU, and everything that stands on the ground (soldiers, ragdolls, voxel towers, rubble, your own code through `heightAt`) follows. Try it live in the [world demo](https://idev-games.github.io/iDev-Engine/examples/world.html), which walks and drives over terrain made this way.
 
 ```ts
 const terrain = engine.addTerrain({ size: 256, height: 34, seed: 7 });   // procedural hills, or Terrain.fromHeightmap(url)
@@ -232,11 +221,11 @@ engine.start();
 https://cdn.jsdelivr.net/npm/idev-engine/dist-lib/idev-engine.min.js
 ```
 
-That URL always serves the latest release; for a page you want to keep working, pin the version (`idev-engine@0.8` instead of `idev-engine`). No bundler? Load it like this (pinned; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
+That URL always serves the latest release; for a page you want to keep working, pin the version (`idev-engine@0.10` instead of `idev-engine`). No bundler? Load it like this (pinned; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
 
 ```html
 <script type="module">
-  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.8/dist-lib/idev-engine.min.js';
+  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.10/dist-lib/idev-engine.min.js';
   const engine = await Engine.create(document.getElementById('c'));
   // ...
 </script>
@@ -254,8 +243,10 @@ More: [`examples/`](examples) (`crowd.ts`, `ragdoll.ts` use only the public API)
 | **Procedural modelling** | `buildModel`: box, cylinder, sphere, cone, wedge, capsule, frustum, arc, lathe + procedural patterns; `voxelizeModel` turns any model into destructible physics |
 | **Ragdolls** | `Ragdoll` (active: muscles, capture-point balance, stepping, bracing) and `crowd.blast()` (thousands of passive GPU ragdolls at once) |
 | **Vehicles** | `new Vehicle(engine.physics!, engine.scene)`: a drivable car (4 wheels on hinge motors, steering, brakes) made of rigid bodies; `car.drive(throttle, steer, brake)` |
-| **Materials** | `proceduralMaterial(device, 'leather')` and fourteen more (cloth, steel, gold, rust, rubber, paint, leaf, stone, brick, wood, bark, skin, sand, plaster): tiling PBR surfaces generated from noise, attached to the object by triplanar mapping (`Material.triplanar`), no image files |
-| **Post-processing** | PBR tone mapping, bloom, SSAO, FXAA, plus optional depth of field and temporal anti-aliasing (`renderer.dof`, `renderer.taa`) |
+| **Materials** | `proceduralMaterial(device, 'leather')`, twenty kinds (cloth, steel, rust, stone, brick, wood, bark, skin, sand, plaster, concrete, roof tiles and more): tiling PBR surfaces generated from noise, attached to the object by triplanar mapping (`Material.triplanar`), no image files |
+| **Post-processing** | PBR tone mapping, bloom, SSAO, FXAA, plus optional depth of field, temporal anti-aliasing, motion blur and colour grading (`renderer.dof`, `.taa`, `.motionBlur`, `.grade`) |
+| **Multiplayer and saves** | `engine.entities`, `NetSession`, `connect()`: direct between browsers, a relay, or a dedicated Node server |
+| **Cloth** | `Cloth.sheet` / `.rope` / `.ribbon` / `.skirt` / `.hair`, `engine.addCloth` |
 | **Navigation** | `FlowField`: pathfinding around walls, cliffs and buildings; a crowd of 100,000 follows it on the GPU at no per-soldier cost (`crowd.setFlowField(nav)`) |
 | **Game kit** | `engine.input` (keyboard, mouse, gamepad and on-screen touch behind named actions), `engine.clock` (timers, tweens), `engine.scenes`, `saveGame` / `loadGame`, sound files and music |
 | **UI, text and sound** | `engine.ui` (HUD text, bars, buttons, menus, labels that follow world points, floating numbers) and `engine.audio` (procedural explosions, impacts, splashes, vehicle engine; your own sound files and music load with `audio.load` / `playMusic`) |
@@ -290,6 +281,14 @@ In YOUR project (the package installed, no clone) the same loop is `npx idev-eng
 
 ## Not built yet
 
+What we know is missing. There are no dates for any of it.
+
+- **In-game text input** and a fuller UI toolkit (`engine.ui` has text, bars, buttons and menus).
+- **AI behaviours and navmesh** for characters (`FlowField` steers crowds).
+- **Drivable planes and boats.** There is a car and a stunt drone.
+- **Multiplayer:** no host migration (if the host leaves, the game ends), no TURN server of ours (some pairs of networks cannot connect directly; use the relay), no lag compensation for shooting, and the GPU particle world is not synchronised (send events such as "explosion here"). It has not been tried across many real networks.
+- **Water that flows over terrain**, richer biomes and undergrowth, and cascaded shadows.
+- **Phones:** touch controls work, but performance on mobile has not been measured.
 - KTX2 / Basis compressed textures (meshopt-compressed files from `gltfpack -cc` load fine; Draco needs your own decoder: `loadGLTF(..., { draco })`).
 - Exact convex-hull colliders (any mesh can already be approximated with boxes: `physics.addMesh(mesh, { shape: 'mesh' })`).
 - Mesh level of detail for your own meshes (foliage and crowds have it).

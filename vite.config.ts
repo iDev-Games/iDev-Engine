@@ -52,6 +52,7 @@ export default defineConfig({
         rovers: resolve(__dirname, 'examples/rovers.html'),
         camera: resolve(__dirname, 'examples/camera.html'),
         cloth: resolve(__dirname, 'examples/cloth.html'),
+        net: resolve(__dirname, 'examples/net.html'),
         quickstart: resolve(__dirname, 'examples/quickstart.html'),
       },
     },

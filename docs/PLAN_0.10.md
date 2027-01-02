@@ -1,5 +1,7 @@
 # 0.10 scope: "multiplayer-ready" (internal planning, never published)
 
+**Decided 2027-01-02: 0.10.0 is multiplayer and saved games ONLY.** Everything else once listed for it (the UI toolkit with text input, navmesh and AI behaviours, plane and boat, understorey and biomes, mobile tiers measured on a real device, flowing water and the API freeze) is 0.11 or later.
+
 Was 0.9 until 2027-01-01, when 0.9 became "characters and towns" (PLAN_0.9.md). The text below still says 0.9 / 0.10 in places: read one release later.
 
 Direction (from the owner): no editor. The engine is built for AI assistants: one loop where code, models, sound and measurement all live.
@@ -66,9 +68,30 @@ Work:
 
 UI toolkit and text input, navmesh/AI behaviours, plane and boat, colour grading and motion blur, understorey and biomes, mobile tiers measured on a real device, API freeze (`@stable`), flowing water. No editor, no visual scripting.
 
+## Decisions, 2027-01-02 (these replace the wording above where they differ)
+
+- `engine.entities` (not `engine.scene.spawn`: `scene` already means meshes). `define` kinds, `spawn/despawn/get/list/read/write`, `setFact` for world edits, `snapshot()/restore()` = save file = join message.
+- Authority is per kind: `host` (walkers, drones: send controls, predict, replay after correction) or `owner` (vehicles and anything the physics world steps: the player simulates it and sends state; can be cheated, fine for co-op).
+- The host is a player's browser tab; the relay (`tools/netserver.mjs`, `idev-engine relay`) holds no game state. A headless Node host is possible later (physics is pure TS) and is not in 0.10.
+- `loopback()` transport with latency / jitter / loss is public: it is how a game tests itself without a server.
+- Core (entities, transports, session, relay) drafted and tested in Node; see the order below for what is left: move into `src/net/`, `engine.entities`, world sample `?net=host|join`, `idev net`, smoke tests, AI_GUIDE.
+
 ## Order of work
 
 1. A (scene spec) then B (save): small, and C depends on them.
 2. D steps 1-3 can run in parallel in time (independent of A-C): sound render and `idev sound`.
 3. C (netcode) with the `idev net` harness built FIRST so every change is measurable.
 4. D rest, E.
+
+## Status, 2027-01-02: in the engine (src/net, tools/net*.mjs, tools/matchmaker, examples/net.ts)
+
+Owner's direction: a complete suite, so a developer has an option for every kind of game. Three setups, one game code:
+serverless (WebRTC; the host is a player), relay (same, through a small server), dedicated (`startGameServer`, Node; MMO-like: sign-in, saving, interest filtering; not sharding or databases).
+Introductions for serverless: a Cloudflare Worker on the owner's free plan (docs/draft-net/cloudflare, NOT deployed yet), public Nostr relays (4 of 5 worked; relay.damus.io unreachable here), or copy-paste codes.
+No TURN on the owner's account: everyone would use it and it bills past 1,000 GB a month. Developers pass their own `iceServers`.
+
+Tested: Node (session under delay and loss, relay, dedicated server), headless Edge on one PC (codes, relay introduction, relay fallback, public relays 0.7-0.8 s), Worker logic with stand-ins.
+Not tested: two real networks, a deployed Worker, anything in a game.
+
+Left for release: deploy the matchmaker and set PUBLIC_MATCHMAKER (src/net/connect.ts); try two real networks; full smoke run.
+Not done from the plan: prediction for physics-driven vehicles (owner authority instead); a car / drone multiplayer demo.
