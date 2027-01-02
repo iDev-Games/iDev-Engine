@@ -3,7 +3,7 @@
  * Play a multiplayer game with itself and measure it: a relay with pretend delay and loss, a host and N players in separate headless browsers, and how far what each player
  * sees is from what the host says.
  *
- *   npx idev-engine net <url | project folder> [--page game.html] [--clients 2] [--seconds 15] [--latency 80] [--loss 2] [--max-error 1] [--out net.png]
+ *   npx idev-engine net <url | project folder> [--page game.html] [--clients 2] [--seconds 15] [--latency 80] [--loss 2] [--max-error 1] [--host-leaves] [--out net.png]
  *
  * The page must (1) start a session from its address: `?host&room=R&relay=ws://...` or `?join&room=R&relay=ws://...` (plus `&bot`, to move by itself), and
  * (2) set `window.__net` to its `NetSession`. `examples/net.ts` does both. Prints ONE JSON object and saves one picture per player (net.host.png, net.p1.png ...).
@@ -180,11 +180,27 @@ async function main() {
     out.screenshots.push(name);
     out.errors.push(...pages[i].errors);
   }
+  if (opts['host-leaves']) {
+    // close the host's page and see that the first player takes the room over and the others follow
+    const began = Date.now();
+    await pages[0].send('Page.navigate', { url: 'about:blank' });
+    let took = false;
+    while (!took && Date.now() - began < 60_000) {
+      await sleep(250);
+      took = (await pages[1].evalJs('window.__net.host && window.__net.ready')) === true;
+      for (let i = 2; took && i < pages.length; i++) took = (await pages[i].evalJs(`window.__net.ready && window.__net.players !== undefined && !window.__net.migrating`)) === true;
+    }
+    await sleep(1500);
+    const playersAfter = took ? await pages[1].evalJs('window.__net.players.length') : 0;
+    out.migration = { ok: took && playersAfter === players - 1, seconds: +((Date.now() - began) / 1000).toFixed(1), playersWithNewHost: playersAfter };
+    if (!out.migration.ok) out.ok = false;
+    for (const p of pages.slice(1)) out.errors.push(...p.errors.splice(0).filter((e) => !out.errors.includes(e)));
+  }
   if (out.errors.length) out.ok = false;
   console.log(JSON.stringify(out, null, 2));
   if (!out.ok) process.exitCode = 3;
 }
 
-setTimeout(() => { console.error(JSON.stringify({ fatal: 'idev-engine net: timed out' })); cleanup(); process.exit(124); }, (seconds + 180) * 1000).unref();
+setTimeout(() => { console.error(JSON.stringify({ fatal: 'idev-engine net: timed out' })); cleanup(); process.exit(124); }, (seconds + 260) * 1000).unref();
 main().catch((e) => { console.log(JSON.stringify({ command: 'net', fatal: String(e?.message ?? e) }, null, 2)); process.exitCode = 1; })
   .finally(async () => { cleanup(); await relay?.close(); process.exit(process.exitCode ?? 0); });

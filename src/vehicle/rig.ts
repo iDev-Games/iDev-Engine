@@ -1,5 +1,5 @@
 import type { OrbitCamera } from '../render/camera';
-import type { FluidRenderer } from '../render/fluidRenderer';
+import type { SceneRenderer } from '../render/fluidRenderer';
 import { SoftMesh } from '../render/softMesh';
 import { buildRestModel, transformMesh, type Vec3 } from '../modeling/model';
 import type { ParticleWorld } from '../physics/particles';
@@ -10,9 +10,9 @@ import type { ParticleWorld } from '../physics/particles';
  */
 export class VehicleRig {
   readonly meshes: SoftMesh[] = [];
-  private constructor(private fluid: FluidRenderer) {}
+  private constructor(private fluid: SceneRenderer) {}
 
-  static async create(device: GPUDevice, world: ParticleWorld, fluid: FluidRenderer, _camera?: OrbitCamera): Promise<VehicleRig | null> {
+  static async create(device: GPUDevice, world: ParticleWorld, fluid: SceneRenderer, _camera?: OrbitCamera): Promise<VehicleRig | null> {
     const v = world.crashVox, d = world.dropInfo;
     if (!v || !d) return null;
     const rig = new VehicleRig(fluid);

@@ -4,7 +4,7 @@ import { lintModel, lintSmoothness, lintSurfaces } from '../modeling/lint';
 import { rasterize } from '../modeling/raster';
 import { buildModel, type ModelDef, type BuiltModel, buildRestModel } from '../modeling/model';
 import type { ParticleWorld } from '../physics/particles';
-import type { FluidRenderer } from '../render/fluidRenderer';
+import type { SceneRenderer } from '../render/fluidRenderer';
 import type { OrbitCamera } from '../render/camera';
 
 /**
@@ -53,7 +53,7 @@ export class Inspector {
   allBounds = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
   views: Record<string, InspectView> = {};
 
-  private constructor(private device: GPUDevice, private world: ParticleWorld, private fluid: FluidRenderer, private camera: OrbitCamera) {}
+  private constructor(private device: GPUDevice, private world: ParticleWorld, private fluid: SceneRenderer, private camera: OrbitCamera) {}
 
   private infoEl?: HTMLDivElement;
   private infoOn = true;
@@ -99,7 +99,7 @@ export class Inspector {
     ].join(String.fromCharCode(10));
   }
 
-  static async create(device: GPUDevice, world: ParticleWorld, fluid: FluidRenderer, camera: OrbitCamera, q: URLSearchParams): Promise<Inspector> {
+  static async create(device: GPUDevice, world: ParticleWorld, fluid: SceneRenderer, camera: OrbitCamera, q: URLSearchParams): Promise<Inspector> {
     const r = new Inspector(device, world, fluid, camera);
     await r.setup({
       unit: q.get('unit') ?? 'legionary',

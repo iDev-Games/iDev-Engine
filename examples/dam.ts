@@ -22,7 +22,7 @@ function canyon(): Terrain {
 // GPU world. Keys: R = rebuild, C = cinematic camera, T = slow motion, H = hide the text (for recording), Shift+click = a bigger charge.
 async function main() {
   const canvas = document.getElementById('c') as HTMLCanvasElement;
-  const engine = await Engine.create(canvas, { material: 'mixed', maxParticles: 300_000 });
+  const engine = await Engine.create(canvas, { particleMaterial: 'mixed', maxParticles: 300_000 });
   const valley = canyon();
   engine.scene.add(valley);
   engine.useTerrain(valley);

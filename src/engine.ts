@@ -1,7 +1,7 @@
 import type { Cloth } from './physics/cloth';
 import { Boat } from './physics/boat';
 import { ParticleWorld, MAX_BODY_COLLIDERS, type Material } from './physics/particles';
-import { FluidRenderer } from './render/fluidRenderer';
+import { SceneRenderer } from './render/fluidRenderer';
 import { OrbitCamera } from './render/camera';
 import { Crowd } from './crowd/crowd';
 import { UNITS, type UnitSpec } from './modeling/registry';
@@ -35,7 +35,7 @@ export interface EngineOptions {
    */
   particles?: boolean;
   /** Initial material of the physics world. Default 'solid'. */
-  material?: Material;
+  particleMaterial?: Material;
   /** Fixed physics tick in seconds (default 1/60). */
   tick?: number;
   /** Sun shadow map resolution (square, default 4096 = 64 MiB; use 2048 or 1024 for low-end GPUs). Clamped to the device limit. */
@@ -73,12 +73,12 @@ export interface EngineStatus {
  * engine.camera.target = [64, 2, 64];
  * engine.start();
  * ```
- * Everything underneath (`engine.world`, `engine.fluid`, `engine.device`) is public for programs that need more control.
+ * Everything underneath (`engine.world`, `engine.renderer`, `engine.device`) is public for programs that need more control.
  */
 export class Engine {
   readonly crowds: Crowd[] = [];
-  readonly boat = new Boat();
-  readonly timer: GpuTimer;
+  private readonly boat = new Boat();
+  private readonly timer: GpuTimer;
   /** Meshes and point lights you add yourself: `engine.scene.add(new Mesh(boxGeometry(), new Material({ color: 0xff8800 })))`. */
   readonly scene = new Scene();
   /** Game things as plain data: `define` kinds, `spawn` them, `snapshot()` them into a save file or hand them to a `NetSession` for multiplayer. @experimental */
@@ -150,16 +150,15 @@ export class Engine {
     readonly device: GPUDevice,
     readonly canvas: HTMLCanvasElement,
     readonly world: ParticleWorld,
-    /** @deprecated old name of `renderer`; kept as an alias until 1.0. */
-    readonly fluid: FluidRenderer,
+    readonly renderer: SceneRenderer,
     readonly camera: OrbitCamera,
     private tick: number,
   ) {
     this.timer = new GpuTimer(device, 8);
     this.boat.enabled = false;
-    fluid.crowds = this.crowds;
-    fluid.showFrame = false;
-    fluid.meshPass = new MeshPass(device, this.scene);
+    renderer.crowds = this.crowds;
+    renderer.showFrame = false;
+    renderer.meshPass = new MeshPass(device, this.scene);
   }
 
   /**
@@ -237,7 +236,6 @@ export class Engine {
   }
 
   /** The scene renderer: PBR, sun shadows, SSAO, crowds, soft meshes. `shadowFocus` sets what the sun shadow covers. */
-  get renderer(): FluidRenderer { return this.fluid; }
 
   /** True when this browser can run the engine (WebGPU present). Does not request an adapter. */
   static isSupported(): boolean {
@@ -273,8 +271,8 @@ export class Engine {
     const context = canvas.getContext('webgpu')!;
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device, format, alphaMode: 'opaque' });
-    const world = await ParticleWorld.create(device, opts.grid ?? (opts.particles === false ? [16, 8, 16] : [128, 64, 128]), opts.maxParticles ?? (opts.particles === false ? 64 : 65_536), opts.material ?? 'solid');
-    const fluid = await FluidRenderer.create(device, context, format, world, opts.shadowSize ?? 4096);
+    const world = await ParticleWorld.create(device, opts.grid ?? (opts.particles === false ? [16, 8, 16] : [128, 64, 128]), opts.maxParticles ?? (opts.particles === false ? 64 : 65_536), opts.particleMaterial ?? 'solid');
+    const fluid = await SceneRenderer.create(device, context, format, world, opts.shadowSize ?? 4096);
     const camera = new OrbitCamera(canvas);
     const engine = new Engine(device, canvas, world, fluid, camera, opts.tick ?? 1 / 60);
     engineRef = engine;
@@ -497,11 +495,11 @@ export class Engine {
     this.scenes.update(dt);
     for (const m of this.mixers) m.update(dt);
     for (const l of this.listeners) l(dt, this.time);
-    this.fluid.frameTime += dt;
+    this.renderer.frameTime += dt;
     if (render) {
-      this.fluid.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.fluid.drawParticleSolids ?? this.world.settings.material !== 'water' });
+      this.renderer.render(encoder, this.camera, this.sphere, this.time, this.timer, this.boat, { water: this.world.settings.material === 'water' || this.world.settings.material === 'mixed', solids: this.renderer.drawParticleSolids ?? this.world.settings.material !== 'water' });
       this.timer.encodeResolve(encoder);
-      this.fluid.frameTime = 0;
+      this.renderer.frameTime = 0;
     }
     this.device.queue.submit([encoder.finish()]);
     if (render) void this.timer.afterSubmit();

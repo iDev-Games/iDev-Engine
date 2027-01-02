@@ -1,6 +1,6 @@
 {
   "name": "idev-engine",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "The WebGPU game engine for worlds that break, flow and move: GPU physics (destruction, water, sand, armies of a hundred thousand, ragdolls, reshapeable terrain), a full 3D renderer, rigid bodies and a character controller. No asset files, built to be driven by AI coding assistants. TypeScript, MIT.",
   "license": "MIT",
   "author": "iDev Games",
@@ -26,6 +26,10 @@
     "./advanced": {
       "types": "./dist-lib/types/advanced.d.ts",
       "import": "./dist-lib/advanced.js"
+    },
+    "./tools": {
+      "types": "./dist-lib/types/tools.d.ts",
+      "import": "./dist-lib/tools.js"
     },
     "./server": {
       "types": "./tools/netserver.d.ts",
@@ -100,9 +104,10 @@
     "preview": "vite preview",
     "docs:check": "node tools/docs-check.mjs",
     "smoke": "node tools/smoke.mjs",
+    "api": "node tools/api-check.mjs",
     "test:net": "node tools/net-tests/run.mjs",
     "site:sync": "node tools/site-sync.mjs",
-    "prepublishOnly": "npm run build:lib && node tools/smoke.mjs --lib",
+    "prepublishOnly": "npm run build:lib && npm run api && node tools/smoke.mjs --lib",
     "ai": "node tools/idev.mjs",
     "live": "node tools/live.mjs",
     "test:meshopt": "node tools/meshopt-test.mjs",

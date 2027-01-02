@@ -1486,7 +1486,7 @@ async function main() {
     { const tk = performance.now() / 1000; for (const k of keyPickups) { k.mesh.quaternion = yawQ(tk * 1.8 + k.x); k.mesh.position = [k.x, terrain.heightAt(k.x, k.z) + 0.95 + Math.sin(tk * 2.2 + k.z) * 0.12, k.z]; } }                  // keys turn and bob
     vm.visible = gunOn && mode === 'walk' && !talking;
     handsVm.visible = !!freeArms && !gunOn && mode === 'walk' && !talking;
-    fps.fov = 72 - 20 * vm.aimT;                                                                     // aiming zooms the view a little
+    fps.fov = ((72 - 20 * vm.aimT) * Math.PI) / 180;                                                                     // aiming zooms the view a little
     fps.canLean = vm.visible && vm.aiming;                                                           // Q / E lean while aiming (E still opens doors otherwise)
     if (vm.visible) { const sp = Math.hypot(fps.x - lastWalk[0], fps.z - lastWalk[1]) / Math.max(dt, 1e-3); vm.sprinting = sp > 11 && !vm.aiming; arms?.update(dt, sp > 1.5 || vm.aiming); vm.update(dt, { eye: [fps.eyeX, fps.eyeY, fps.eyeZ], yaw: fps.yaw, pitch: fps.pitch, roll: fps.lean * fps.leanRoll, speed: sp, grounded: fps.grounded }); }
     if (handsVm.visible) { const sp = Math.hypot(fps.x - lastWalk[0], fps.z - lastWalk[1]) / Math.max(dt, 1e-3); handsVm.sprinting = sp > 11; freeArms?.update(dt, sp > 1.5);

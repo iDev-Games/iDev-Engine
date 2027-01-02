@@ -31,6 +31,7 @@ A feature is not finished until an AI reading the docs could use it without read
 - Modelling loop: keep a session (`node tools/live.mjs start`, then `look`; docs/AI_GUIDE.md "Live preview session"): 2-3 s per look instead of 10+. `stop` it when done.
 - Models: always check them with `npm run ai -- inspect` (contact sheet + proportions) against a reference image.
 - Measure before optimising; benchmark runs vary +-10% and are invalid if the GPU is busy elsewhere.
+- Public API: every export is in a tier (`tools/api-tiers.json`). `npm run api` fails when a stable signature changes; `npm run api -- --update` records additions.
 - Before saying something works: `npx tsc --noEmit`, `npm run build`, and `npm run smoke` (every demo/example, any error fails). After ANY shader edit also run `node tools/naga-check.mjs` (Firefox compiles WGSL with Naga, which rejects things Chrome's Tint accepts; needs cargo).
 - Release checklist: `npm run build:all`, `npm run smoke`, `npm pack --dry-run` (only dist-lib, bin, tools/script.mjs, QUICKSTART, the generated docs/guide/, MODELS, llms.txt, README,
   LICENSE, CHANGELOG ship; never docs/ENGINE_BRIEF.md or docs/AI_GUIDE.md: `prepack` builds docs/guide/ from it), bump the version and CHANGELOG, `npm publish`.

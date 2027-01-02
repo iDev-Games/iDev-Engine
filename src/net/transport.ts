@@ -128,6 +128,10 @@ export function webSocketTransport(url: string, o: { room?: string; host?: boole
       else { const i = s.indexOf('\n'); deliver(() => t.onMessage?.(s.slice(0, i), s.slice(i + 1))); }
     };
     ws.onerror = () => { if (!id) reject(new Error(`could not reach the relay at ${url} (start one with: npx idev-engine relay)`)); };
-    ws.onclose = (ev) => { if (!closed && id) t.onClose?.(ev.reason || 'connection lost'); };
+    ws.onclose = (ev) => {
+      // closed before the welcome: without this the caller would wait for ever
+      if (!id) reject(new Error(ev.reason ? `relay: ${ev.reason}` : `the relay at ${url} closed the connection`));
+      else if (!closed) t.onClose?.(ev.reason || 'connection lost');
+    };
   });
 }

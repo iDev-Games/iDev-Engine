@@ -1,0 +1,1309 @@
+ARCHER_CLIPS: ClipDef[]
+AnimLayer.fade: number
+AnimLayer.gen: (time: number) => Pose
+AnimLayer.joints?: string[] | undefined
+AnimLayer.target: number
+AnimLayer.time: number
+AnimLayer.weight: number
+AnimationAction.constructor(clip: AnimationClip): AnimationAction
+AnimationAction.loop: boolean
+AnimationAction.playing: boolean
+AnimationAction.readonly clip: AnimationClip
+AnimationAction.speed: number
+AnimationAction.time: number
+AnimationAction.weight: number
+AnimationClip.constructor(name: string, tracks: AnimationTrack[]): AnimationClip
+AnimationClip.name: string
+AnimationClip.readonly duration: number
+AnimationClip.tracks: AnimationTrack[]
+AnimationMixer.constructor(): AnimationMixer
+AnimationMixer.play: (clip: AnimationClip, opts?: { loop?: boolean; speed?: number; weight?: number; }) => AnimationAction
+AnimationMixer.readonly actions: AnimationAction[]
+AnimationMixer.stop: (action: AnimationAction) => void
+AnimationMixer.update: (dt: number) => void
+AnimationTrack.interpolation: "LINEAR" | "STEP"
+AnimationTrack.path: "translation" | "rotation" | "scale" | "weights"
+AnimationTrack.stride?: number | undefined
+AnimationTrack.target: Object3D
+AnimationTrack.times: Float32Array<ArrayBufferLike>
+AnimationTrack.values: Float32Array<ArrayBufferLike>
+BallJoint.a: RigidBody
+BallJoint.anchorA: V3
+BallJoint.anchorB: V3
+BallJoint.b: RigidBody | null
+BallJoint.constructor(a: RigidBody, b: RigidBody | null, anchorA: V3, anchorB: V3): BallJoint
+BallJoint.prepare: () => void
+BallJoint.solve: (h: number) => void
+Bar.constructor(el: HTMLElement, fill: HTMLElement, onRemove: () => void): Bar
+Bar.hide: () => Bar
+Bar.readonly el: HTMLElement
+Bar.remove: () => void
+Bar.set: (text: string) => Bar
+Bar.show: () => Bar
+Bar.value: number
+Blend.mirrorTo?: string | undefined
+Blend.rings?: [number, number] | [number, number, number, number] | undefined
+Blend.to: string
+Blend.weights?: number[] | undefined
+BodyOptions.angularDamping?: number | undefined
+BodyOptions.angularVelocity?: V3 | undefined
+BodyOptions.canSleep?: boolean | undefined
+BodyOptions.ccd?: boolean | undefined
+BodyOptions.friction?: number | undefined
+BodyOptions.group?: number | undefined
+BodyOptions.kinematic?: boolean | undefined
+BodyOptions.linearDamping?: number | undefined
+BodyOptions.mask?: number | undefined
+BodyOptions.mass?: number | undefined
+BodyOptions.mesh?: Mesh | undefined
+BodyOptions.meshOffset?: V3 | undefined
+BodyOptions.position?: V3 | undefined
+BodyOptions.pushParticles?: boolean | undefined
+BodyOptions.quaternion?: Q | undefined
+BodyOptions.restitution?: number | undefined
+BodyOptions.shape: ShapeDef
+BodyOptions.userData?: unknown
+BodyOptions.velocity?: V3 | undefined
+BuiltModel.height: number
+BuiltModel.indexCount: number
+BuiltModel.indices: Uint32Array<ArrayBuffer>
+BuiltModel.jointNames: string[]
+BuiltModel.name: string
+BuiltModel.skeleton: Float32Array<ArrayBuffer>
+BuiltModel.skin?: Uint32Array<ArrayBufferLike> | undefined
+BuiltModel.vertexCount: number
+BuiltModel.vertices: ArrayBuffer
+BurstOptions.count?: number | undefined
+BurstOptions.direction?: V3 | undefined
+BurstOptions.drag?: number | undefined
+BurstOptions.gravity?: number | undefined
+BurstOptions.life?: [number, number] | undefined
+BurstOptions.position: V3
+BurstOptions.radius?: number | undefined
+BurstOptions.size?: [number, number] | undefined
+BurstOptions.speed?: [number, number] | undefined
+BurstOptions.spread?: number | undefined
+BurstOptions.style?: string | undefined
+CLIP: { readonly idle: 0; readonly walk: 1; readonly run: 2; readonly attack: 3; readonly die: 4; }
+CharacterController.airControl: number
+CharacterController.constructor(world: PhysicsWorld, o?: CharacterOptions): CharacterController
+CharacterController.groundBody: RigidBody | null
+CharacterController.groundNormal: V3
+CharacterController.grounded: boolean
+CharacterController.jumpSpeed: number
+CharacterController.mass: number
+CharacterController.move: (wishX: number, wishZ: number, dt: number, jump?: boolean) => void
+CharacterController.position: V3
+CharacterController.readonly height: number
+CharacterController.readonly radius: number
+CharacterController.stepHeight: number
+CharacterController.teleport: (p: V3) => void
+CharacterController.vx: number
+CharacterController.vy: number
+CharacterController.vz: number
+CharacterOptions.airControl?: number | undefined
+CharacterOptions.height?: number | undefined
+CharacterOptions.jumpSpeed?: number | undefined
+CharacterOptions.mass?: number | undefined
+CharacterOptions.maxSlope?: number | undefined
+CharacterOptions.position?: V3 | undefined
+CharacterOptions.radius?: number | undefined
+CharacterOptions.stepHeight?: number | undefined
+ClipDef.freq: number
+ClipDef.joints: Record<string, JointAnim>
+ClipDef.name: string
+Clock.after: (seconds: number, fn: () => void) => Handle
+Clock.clear: () => void
+Clock.constructor(): Clock
+Clock.every: (seconds: number, fn: () => void) => Handle
+Clock.readonly pending: number
+Clock.timeScale: number
+Clock.tween: <T extends object>(obj: T, to: Partial<Record<keyof T, number>>, seconds: number, o?: { ease?: Ease; delay?: number; onUpdate?: (k: number) => void; onDone?: () => void; }) => Handle
+Clock.update: (dt: number) => void
+CompoundChild.position?: V3 | undefined
+CompoundChild.quaternion?: Q | undefined
+CompoundChild.shape: SimpleShape
+ConeJoint.a: RigidBody
+ConeJoint.anchorA: V3
+ConeJoint.anchorB: V3
+ConeJoint.b: RigidBody | null
+ConeJoint.constructor(a: RigidBody, b: RigidBody | null, anchorA: V3, anchorB: V3, swing?: number, twist?: number): ConeJoint
+ConeJoint.prepare: () => void
+ConeJoint.solve: (h: number) => void
+ConeJoint.swing: number
+ConeJoint.twist: number
+Crowd.arrive: "fight" | "hold"
+Crowd.autoRagdoll: boolean
+Crowd.blast: (center: [number, number, number], radius: number, strength?: number, up?: number) => void
+Crowd.castle: [number, number, number, number]
+Crowd.census: () => Promise<{ total: number; marching: number; fighting: number; holding: number; dead: number; }>
+Crowd.count: number
+Crowd.cull: (encoder: GPUCommandEncoder, viewProj: Float32Array, eye: [number, number, number]) => void
+Crowd.cullMargin: number
+Crowd.dispose: () => void
+Crowd.draw: (pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap) => void
+Crowd.drawShadow: (pass: GPURenderPassEncoder, lightBuf: GPUBuffer) => void
+Crowd.farDistance: number
+Crowd.hitRadius: number
+Crowd.hitSpeed: number
+Crowd.knock: (index: number, velocity: [number, number, number]) => void
+Crowd.lodDistance: number
+Crowd.maxDistance: number
+Crowd.onDispose: (() => void) | null
+Crowd.order: (indices: ArrayLike<number>, targets: readonly (readonly [number, number])[] | readonly [number, number]) => void
+Crowd.pose: (encoder: GPUCommandEncoder) => void
+Crowd.poseEvery: number
+Crowd.ragdollSlots: number
+Crowd.ragdollStats: () => Promise<{ allocated: number; awake: number; capacity: number; } | { allocated: number; awake: number; capacity: number; }>
+Crowd.ragdolls: CrowdRagdolls | null
+Crowd.read: () => Promise<{ x: number; y: number; z: number; heading: number; team: number; dead: boolean; moving: boolean; }[]>
+Crowd.readonly capacity: number
+Crowd.readonly model: BuiltModel
+Crowd.readonly models: [BuiltModel, BuiltModel, BuiltModel]
+Crowd.readonly soldierBuffer: GPUBuffer
+Crowd.runDistance: number
+Crowd.runSpeed: number
+Crowd.setFlowField: (field: FlowField | null) => void
+Crowd.setScale: (index: number, scale: number) => void
+Crowd.setTerrain: (t: Terrain | null) => void
+Crowd.spawn: (list: SoldierInit[]) => void
+Crowd.static create: (device: GPUDevice, world: ParticleWorld, detailed: ModelDef, cheap: ModelDef, clips: ClipDef[], capacity: number, opts?: { ragdollSlots?: number; }) => Promise<Crowd>
+Crowd.terrainBuffersReplaced: () => void
+Crowd.update: (encoder: GPUCommandEncoder, simDt: number, time: number) => void
+Crowd.visibleCounts: () => Promise<{ lod0: number; lod1: number; lod2: number; }>
+Crowd.walkSpeed: number
+Crowd.wireframe: boolean
+DecalOptions.life?: number | undefined
+DecalOptions.offset?: number | undefined
+DecalOptions.rotation?: number | undefined
+DecalOptions.size?: number | undefined
+Decals.add: (kind: DecalKind, point: V3, normal: V3, o?: DecalOptions) => number
+Decals.clear: () => void
+Decals.constructor(device: GPUDevice, scene: Scene, opts?: { max?: number; }): Decals
+Decals.count: (kind?: string) => number
+Decals.define: (kind: DecalKind, rgba: Uint8Array | Uint8ClampedArray, size: number) => Decals
+Decals.dispose: () => void
+Decals.max: number
+Decals.update: (dt: number) => void
+DistanceJoint.a: RigidBody
+DistanceJoint.anchorA: V3
+DistanceJoint.anchorB: V3
+DistanceJoint.b: RigidBody | null
+DistanceJoint.constructor(a: RigidBody, b: RigidBody | null, anchorA: V3, anchorB: V3, length: number, rope?: boolean, stiffness?: number): DistanceJoint
+DistanceJoint.length: number
+DistanceJoint.prepare: () => void
+DistanceJoint.rope: boolean
+DistanceJoint.solve: (h: number) => void
+DistanceJoint.stiffness: number
+EffectStyle.color: number
+EffectStyle.emissive?: number | undefined
+EffectStyle.emissiveIntensity?: number | undefined
+EffectStyle.fadeIn?: number | undefined
+EffectStyle.fadeOut?: number | undefined
+EffectStyle.opacity?: number | undefined
+Effects.burst: (o: BurstOptions) => void
+Effects.clear: () => void
+Effects.constructor(engine: Engine, opts?: { maxParticles?: number; }): Effects
+Effects.dust: (position: V3, radius?: number) => void
+Effects.emit: (position: V3, rate: number, look: Omit<BurstOptions, "position" | "count">) => Emitter
+Effects.explosion: (position: V3, radius?: number) => void
+Effects.fire: (position: V3, size?: number) => Emitter
+Effects.readonly count: number
+Effects.readonly styles: Record<string, EffectStyle>
+Effects.smoke: (position: V3, size?: number, count?: number) => void
+Effects.sparks: (position: V3, count?: number, direction?: V3) => void
+Effects.splash: (position: V3, size?: number) => void
+Effects.update: (dt: number) => void
+Emitter.active: boolean
+Emitter.position: V3
+Emitter.rate: number
+Emitter.stop: () => void
+Engine.adapterInfo: string
+Engine.addCrowd: (unit: string | UnitSpec, capacity?: number, opts?: { ragdollSlots?: number; }) => Promise<Crowd>
+Engine.addTerrain: (opts?: TerrainOptions) => Terrain
+Engine.buoyancy: boolean
+Engine.dispose: () => void
+Engine.enablePhysics: (opts?: { gravity?: [number, number, number]; }) => PhysicsWorld
+Engine.explode: (x: number, y: number, z: number, radius: number, impulse?: number) => number
+Engine.onDeviceLost: (cb: (info: { reason: string; message: string; }) => void) => () => void
+Engine.onFrame: (cb: (dt: number, time: number) => void) => () => void
+Engine.paused: boolean
+Engine.physics: PhysicsWorld | null
+Engine.pickMesh: (px: number, py: number) => RayHit | null
+Engine.random: () => number
+Engine.raycast: (origin: [number, number, number], direction: [number, number, number], maxDistance?: number) => RayHit[]
+Engine.readonly audio: Sfx
+Engine.readonly camera: OrbitCamera
+Engine.readonly canvas: HTMLCanvasElement
+Engine.readonly clock: Clock
+Engine.readonly crowds: Crowd[]
+Engine.readonly device: GPUDevice
+Engine.readonly effects: Effects
+Engine.readonly input: Input
+Engine.readonly menuOpen: boolean
+Engine.readonly mixers: AnimationMixer[]
+Engine.readonly renderer: SceneRenderer
+Engine.readonly scene: Scene
+Engine.readonly scenes: Scenes
+Engine.readonly ui: UI
+Engine.readonly world: ParticleWorld
+Engine.removeCrowd: (crowd: Crowd) => void
+Engine.renderScale: number
+Engine.seed: (n: number) => void
+Engine.start: () => void
+Engine.static create: (canvas: HTMLCanvasElement, opts?: EngineOptions) => Promise<Engine>
+Engine.static isSupported: () => boolean
+Engine.status: () => EngineStatus
+Engine.step: (dt?: number, count?: number) => void
+Engine.stop: () => void
+Engine.terrain: Terrain | null
+Engine.time: number
+Engine.useTerrain: (t: Terrain | null) => void
+EngineOptions.grid?: [number, number, number] | undefined
+EngineOptions.maxParticles?: number | undefined
+EngineOptions.particleMaterial?: Material | undefined
+EngineOptions.particles?: boolean | undefined
+EngineOptions.shadowSize?: number | undefined
+EngineOptions.tick?: number | undefined
+EngineStatus.adapter: string
+EngineStatus.budget: BudgetStatus
+EngineStatus.canvas: [number, number]
+EngineStatus.crowds: { count: number; capacity: number; }[]
+EngineStatus.deviceLost: { reason: string; message: string; } | null
+EngineStatus.disposed: boolean
+EngineStatus.frames: number
+EngineStatus.gpuErrors: string[]
+EngineStatus.renderScale: number
+EngineStatus.running: boolean
+EngineStatus.scene: { meshes: number; lights: number; }
+EngineStatus.time: number
+EngineStatus.world: { material: string; particles: number; capacity: number; grid: [number, number, number]; }
+Environment.box: { min: [number, number, number]; max: [number, number, number]; centre?: [number, number, number]; } | null
+Environment.destroy: () => void
+Environment.intensity: number
+Environment.readonly device: GPUDevice
+Environment.readonly mips: number
+Environment.readonly sh: Float32Array<ArrayBufferLike>
+Environment.readonly sunDirectionLocal: [number, number, number]
+Environment.readonly sunStrength: number
+Environment.readonly texture: GPUTexture
+Environment.readonly view: GPUTextureView
+Environment.rotation: number
+Environment.showBackground: boolean
+Environment.static fromEquirect: (device: GPUDevice, image: EquirectImage, opts?: EnvironmentOptions) => Environment
+Environment.static fromHDR: (device: GPUDevice, bytes: ArrayBuffer | Uint8Array, opts?: EnvironmentOptions) => Environment
+Environment.static fromImage: (device: GPUDevice, source: string | Blob | ImageBitmap, opts?: EnvironmentOptions) => Promise<Environment>
+Environment.static gradient: (device: GPUDevice, g?: GradientOptions, opts?: EnvironmentOptions) => Environment
+Environment.sunDirection: () => [number, number, number]
+EnvironmentOptions.intensity?: number | undefined
+EnvironmentOptions.size?: number | undefined
+EquirectImage.data: Float32Array<ArrayBufferLike>
+EquirectImage.height: number
+EquirectImage.width: number
+FOOTMAN_CLIPS: ClipDef[]
+FixedJoint.a: RigidBody
+FixedJoint.anchorA: V3
+FixedJoint.anchorB: V3
+FixedJoint.b: RigidBody | null
+FixedJoint.constructor(a: RigidBody, b: RigidBody | null, anchorA: V3, anchorB: V3): FixedJoint
+FixedJoint.prepare: () => void
+FixedJoint.solve: (h: number) => void
+FlowField.blockCircle: (x: number, z: number, radius: number, margin?: number) => FlowField
+FlowField.blockFromTerrain: (terrain: { heightAt(x: number, z: number): number; }, maxSlope?: number) => FlowField
+FlowField.blockRect: (x0: number, z0: number, x1: number, z1: number, margin?: number) => FlowField
+FlowField.clearBlocked: () => FlowField
+FlowField.clearRect: (x0: number, z0: number, x1: number, z1: number) => FlowField
+FlowField.constructor(o: { origin?: V2; size: number; cell?: number; }): FlowField
+FlowField.costAt: (x: number, z: number) => number
+FlowField.dirAt: (x: number, z: number) => V2
+FlowField.isFree: (x: number, z: number) => boolean
+FlowField.path: (x: number, z: number, max?: number) => V2[]
+FlowField.readonly blocked: Uint8Array<ArrayBufferLike>
+FlowField.readonly cell: number
+FlowField.readonly cost: Float64Array<ArrayBufferLike>
+FlowField.readonly dir: Float32Array<ArrayBufferLike>
+FlowField.readonly n: number
+FlowField.readonly origin: V2
+FlowField.readonly size: number
+FlowField.setGoals: (goals: V2[]) => FlowField
+FlowField.solve: () => number
+FlowField.version: number
+FollowCamera.constructor(camera: OrbitCamera, o?: FollowCameraOptions): FollowCamera
+FollowCamera.distance: number
+FollowCamera.height: number
+FollowCamera.look: (x: number, y: number) => void
+FollowCamera.pitch: number
+FollowCamera.readonly forward: [number, number]
+FollowCamera.readonly right: [number, number]
+FollowCamera.release: () => void
+FollowCamera.snap: () => void
+FollowCamera.update: (dt: number, target: V3, heading?: number) => void
+FollowCamera.yaw: number
+FollowCameraOptions.blocked?: ((x: number, y: number, z: number) => boolean) | undefined
+FollowCameraOptions.distance?: number | undefined
+FollowCameraOptions.fov?: number | undefined
+FollowCameraOptions.height?: number | undefined
+FollowCameraOptions.maxPitch?: number | undefined
+FollowCameraOptions.minPitch?: number | undefined
+FollowCameraOptions.pitch?: number | undefined
+FollowCameraOptions.recentre?: number | undefined
+FollowCameraOptions.stiffness?: number | undefined
+FpsController.air: number
+FpsController.canLean: boolean
+FpsController.character: { position: [number, number, number]; grounded: boolean; move(wishX: number, wishZ: number, dt: number, jump?: boolean): void; } | null
+FpsController.clicks: (() => void)[]
+FpsController.constructor(canvas: HTMLCanvasElement, camera: OrbitCamera, collide: (x: number, z: number) => [number, number], opts?: FpsOptions): FpsController
+FpsController.crouchEyeHeight: number
+FpsController.crouchWalk: number
+FpsController.disable: () => void
+FpsController.dispose: () => void
+FpsController.enable: () => void
+FpsController.eyeHeight: number
+FpsController.eyeX: number
+FpsController.eyeY: number
+FpsController.eyeZ: number
+FpsController.fov: number
+FpsController.gravity: number
+FpsController.ground: ((x: number, z: number) => number) | null
+FpsController.input: Input | null
+FpsController.jumpSpeed: number
+FpsController.lean: number
+FpsController.leanDistance: number
+FpsController.leanRoll: number
+FpsController.pitch: number
+FpsController.qeTurn: boolean
+FpsController.ray: () => { origin: [number, number, number]; dir: [number, number, number]; }
+FpsController.readonly crouching: boolean
+FpsController.readonly enabled: boolean
+FpsController.readonly feetY: number
+FpsController.readonly forward: [number, number]
+FpsController.readonly grounded: boolean
+FpsController.readonly right: [number, number]
+FpsController.run: number
+FpsController.update: (dt: number) => void
+FpsController.vy: number
+FpsController.walk: number
+FpsController.x: number
+FpsController.yaw: number
+FpsController.z: number
+GameScene.enter?: ((data?: unknown) => void) | undefined
+GameScene.exit?: (() => void) | undefined
+GameScene.update?: ((dt: number) => void) | undefined
+Geometry.bounds: () => { min: [number, number, number]; max: [number, number, number]; }
+Geometry.constructor(data: GeometryData): Geometry
+Geometry.dispose: () => void
+Geometry.interleave: (into?: ArrayBuffer, first?: number, count?: number) => ArrayBuffer
+Geometry.morphBuffer: () => Float32Array
+Geometry.morphedPositions: (weights: ArrayLike<number>) => Float32Array
+Geometry.onDispose: (cb: () => void) => void
+Geometry.readonly colors: Uint8Array<ArrayBufferLike> | null
+Geometry.readonly hasMorph: boolean
+Geometry.readonly indexCount: number
+Geometry.readonly indices: Uint32Array<ArrayBufferLike>
+Geometry.readonly isSkinned: boolean
+Geometry.readonly joints: Uint16Array<ArrayBufferLike> | null
+Geometry.readonly morphTargets: { positions: Float32Array; normals: Float32Array | null; name: string; }[]
+Geometry.readonly normals: Float32Array<ArrayBufferLike>
+Geometry.readonly positions: Float32Array<ArrayBufferLike>
+Geometry.readonly uvs: Float32Array<ArrayBufferLike>
+Geometry.readonly vertexCount: number
+Geometry.readonly weights: Float32Array<ArrayBufferLike> | null
+Geometry.skinBuffer: () => ArrayBuffer
+Geometry.takeChanges: (version: number) => [number, number]
+Geometry.touch: (first?: number, count?: number) => void
+Geometry.version: number
+GeometryData.colors?: number[] | Uint8Array<ArrayBufferLike> | undefined
+GeometryData.indices?: number[] | Uint32Array<ArrayBufferLike> | Uint16Array<ArrayBufferLike> | undefined
+GeometryData.joints?: number[] | Uint8Array<ArrayBufferLike> | Uint16Array<ArrayBufferLike> | undefined
+GeometryData.morphTargets?: MorphTarget[] | undefined
+GeometryData.normals?: Float32Array<ArrayBufferLike> | number[] | undefined
+GeometryData.positions: Float32Array<ArrayBufferLike> | number[]
+GeometryData.uvs?: Float32Array<ArrayBufferLike> | number[] | undefined
+GeometryData.weights?: Float32Array<ArrayBufferLike> | number[] | undefined
+GltfOptions.baseUrl?: string | undefined
+GltfOptions.draco?: ((compressed: Uint8Array, attributeIds: Record<string, number>) => Promise<{ indices: Uint32Array | Uint16Array; attributes: Record<string, { data: Float32Array; itemSize: number; }>; }>) | undefined
+GltfOptions.position?: [number, number, number] | undefined
+GltfOptions.quaternion?: [number, number, number, number] | undefined
+GltfOptions.scale?: number | undefined
+GltfResult.animations: AnimationClip[]
+GltfResult.asset: Record<string, unknown>
+GltfResult.materials: Material[]
+GltfResult.meshes: Mesh[]
+GltfResult.root: Group
+GltfResult.textures: Texture[]
+GltfResult.warnings: string[]
+GradientOptions.ground?: [number, number, number] | undefined
+GradientOptions.horizon?: [number, number, number] | undefined
+GradientOptions.sunColor?: [number, number, number] | undefined
+GradientOptions.sunDirection?: [number, number, number] | undefined
+GradientOptions.sunSize?: number | undefined
+GradientOptions.zenith?: [number, number, number] | undefined
+GroundSurface.height: (x: number, z: number) => number
+GroundSurface.normal: (x: number, z: number) => V3
+Group.add: (...objects: Object3D[]) => Group
+Group.constructor(): Group
+Group.getWorldPosition: () => V3
+Group.name: string
+Group.parent: Object3D | null
+Group.position: V3
+Group.quaternion: Q4
+Group.readonly children: Object3D[]
+Group.readonly worldMatrix: Float32Array<ArrayBuffer>
+Group.readonly worldVisible: boolean
+Group.remove: (...objects: Object3D[]) => Group
+Group.scale: V3
+Group.setEuler: (x: number, y: number, z: number) => Group
+Group.setMatrix: (m: ArrayLike<number> | null) => Group
+Group.traverse: (fn: (o: Object3D) => void) => void
+Group.updateWorldMatrix: (parentWorld?: Float32Array) => void
+Group.visible: boolean
+HUMAN_JOINTS: JointDef[]
+Handle.cancel: () => void
+Handle.readonly active: boolean
+HingeJoint.a: RigidBody
+HingeJoint.alignBeta: number
+HingeJoint.anchorA: V3
+HingeJoint.anchorB: V3
+HingeJoint.angle: number
+HingeJoint.axisA: V3
+HingeJoint.axisB: V3
+HingeJoint.b: RigidBody | null
+HingeJoint.constructor(a: RigidBody, b: RigidBody | null, anchorA: V3, anchorB: V3, axisA: V3, axisB: V3, limits?: [number, number] | null): HingeJoint
+HingeJoint.limits: [number, number] | null
+HingeJoint.motor: { speed: number; maxTorque: number; } | null
+HingeJoint.prepare: () => void
+HingeJoint.solve: (h: number) => void
+HingeJoint.spring: { stiffness: number; damping: number; target?: number; } | null
+Input.axis: (name: string) => number
+Input.bind: (name: string, ...sources: string[]) => Input
+Input.bindAxis: (name: string, o: { neg?: string[]; pos?: string[]; pad?: string; touch?: string; invert?: boolean; }) => Input
+Input.constructor(engine: Engine): Input
+Input.consumeLook: () => { x: number; y: number; }
+Input.deadZone: number
+Input.dispose: () => void
+Input.down: (name: string) => boolean
+Input.hold: (name: string, down?: boolean) => void
+Input.lookDelta: (dt: number) => { x: number; y: number; }
+Input.pressed: (name: string) => boolean
+Input.readonly gamepad: boolean
+Input.releaseAll: () => void
+Input.released: (name: string) => boolean
+Input.setAxis: (name: string, value: number) => void
+Input.touch: boolean | "auto"
+Input.update: () => void
+InstancedMesh.add: (...objects: Object3D[]) => InstancedMesh
+InstancedMesh.autoBatch: boolean
+InstancedMesh.castShadow: boolean
+InstancedMesh.constructor(geometry: Geometry, material: Material, count: number): InstancedMesh
+InstancedMesh.currentPositions: () => Float32Array
+InstancedMesh.dirty: boolean
+InstancedMesh.drawn: boolean
+InstancedMesh.frustumCulled: boolean
+InstancedMesh.geometry: Geometry
+InstancedMesh.getWorldPosition: () => V3
+InstancedMesh.gpu: { buffer: GPUBuffer; args: GPUBuffer; } | null
+InstancedMesh.material: Material
+InstancedMesh.morphWeights: number[]
+InstancedMesh.motionVectors: boolean
+InstancedMesh.name: string
+InstancedMesh.parent: Object3D | null
+InstancedMesh.pickable: boolean
+InstancedMesh.position: V3
+InstancedMesh.quaternion: Q4
+InstancedMesh.readonly children: Object3D[]
+InstancedMesh.readonly count: number
+InstancedMesh.readonly instanceCount: number
+InstancedMesh.readonly matrices: Float32Array<ArrayBuffer>
+InstancedMesh.readonly worldMatrix: Float32Array<ArrayBuffer>
+InstancedMesh.readonly worldVisible: boolean
+InstancedMesh.remove: (...objects: Object3D[]) => InstancedMesh
+InstancedMesh.renderOrder: number
+InstancedMesh.scale: V3
+InstancedMesh.setColorAt: (i: number, color: number | ArrayLike<number>) => void
+InstancedMesh.setEuler: (x: number, y: number, z: number) => InstancedMesh
+InstancedMesh.setMatrix: (m: ArrayLike<number> | null) => InstancedMesh
+InstancedMesh.setMatrixAt: (i: number, m: ArrayLike<number>) => void
+InstancedMesh.setMorph: (target: number | string, weight: number) => void
+InstancedMesh.setTRSAt: (i: number, p: ArrayLike<number>, q: ArrayLike<number>, s: ArrayLike<number>) => void
+InstancedMesh.skeleton: Skeleton | null
+InstancedMesh.traverse: (fn: (o: Object3D) => void) => void
+InstancedMesh.updateWorldMatrix: (parentWorld?: Float32Array) => void
+InstancedMesh.visible: boolean
+InstancedMesh.visibleCount: number
+JointAnim.harm?: number | undefined
+JointAnim.keys?: { rx?: Key[]; ry?: Key[]; rz?: Key[]; tx?: Key[]; ty?: Key[]; tz?: Key[]; } | undefined
+JointAnim.rx?: Chan | undefined
+JointAnim.ry?: Chan | undefined
+JointAnim.rz?: Chan | undefined
+JointAnim.tx?: Chan | undefined
+JointAnim.ty?: Chan | undefined
+JointAnim.tz?: Chan | undefined
+JointDef.name: string
+JointDef.offset: Vec3
+JointDef.parent?: string | undefined
+LEGIONARY_CLIPS: ClipDef[]
+LEGIONARY_CLOTH: Record<string, Record<string, JointAnim>>
+Label.constructor(el: HTMLElement, target: V3 | (() => V3), onRemove: () => void): Label
+Label.hide: () => Label
+Label.maxDistance: number
+Label.readonly el: HTMLElement
+Label.remove: () => void
+Label.set: (text: string) => Label
+Label.show: () => Label
+Label.target: V3 | (() => V3)
+MAX_JOINTS: 24
+Material.alphaCutoff: number
+Material.aoMap: Texture | null
+Material.clearcoat: number
+Material.color: number
+Material.constructor(o?: MaterialOptions): Material
+Material.emissive: number
+Material.emissiveIntensity: number
+Material.emissiveMap: Texture | null
+Material.keepNormals: boolean
+Material.map: Texture | null
+Material.metalness: number
+Material.metalnessRoughnessMap: Texture | null
+Material.normalMap: Texture | null
+Material.normalScale: number
+Material.opacity: number
+Material.readonly isTransparent: boolean
+Material.roughness: number
+Material.splat: { tile: number; macro: number; } | null
+Material.subsurface: { strength: number; color: number; }
+Material.translucency: number
+Material.transparent: boolean
+Material.triplanar: number
+Material.triplanarSpace: "object" | "world"
+Material.waterRipple: number
+Material.waterSpeed: number
+Material.weather: { strength?: number; scale?: number; dirt?: number; moss?: number; } | null
+Material.windHeight: number
+Material.windScale: number
+Material.windSpeed: number
+Material.windStrength: number
+MaterialOptions.alphaCutoff?: number | undefined
+MaterialOptions.aoMap?: Texture | null | undefined
+MaterialOptions.clearcoat?: number | undefined
+MaterialOptions.color?: number | undefined
+MaterialOptions.emissive?: number | undefined
+MaterialOptions.emissiveIntensity?: number | undefined
+MaterialOptions.emissiveMap?: Texture | null | undefined
+MaterialOptions.keepNormals?: boolean | undefined
+MaterialOptions.map?: Texture | null | undefined
+MaterialOptions.metalness?: number | undefined
+MaterialOptions.metalnessRoughnessMap?: Texture | null | undefined
+MaterialOptions.normalMap?: Texture | null | undefined
+MaterialOptions.normalScale?: number | undefined
+MaterialOptions.opacity?: number | undefined
+MaterialOptions.roughness?: number | undefined
+MaterialOptions.splat?: { tile?: number; macro?: number; } | null | undefined
+MaterialOptions.subsurface?: { strength?: number; color?: number; } | null | undefined
+MaterialOptions.translucency?: number | undefined
+MaterialOptions.transparent?: boolean | undefined
+MaterialOptions.triplanar?: number | undefined
+MaterialOptions.triplanarSpace?: "object" | "world" | undefined
+MaterialOptions.water?: { speed?: number; ripple?: number; } | undefined
+MaterialOptions.weather?: { strength?: number; scale?: number; dirt?: number; moss?: number; } | null | undefined
+MaterialOptions.wind?: { strength: number; scale?: number; speed?: number; height?: number; } | undefined
+MergeOptions.cell?: number | undefined
+Merged.readonly group: Group
+Merged.readonly meshes: number
+Merged.readonly objects: number
+Merged.release: () => void
+Mesh.add: (...objects: Object3D[]) => Mesh
+Mesh.autoBatch: boolean
+Mesh.castShadow: boolean
+Mesh.constructor(geometry: Geometry, material: Material): Mesh
+Mesh.currentPositions: () => Float32Array
+Mesh.drawn: boolean
+Mesh.frustumCulled: boolean
+Mesh.geometry: Geometry
+Mesh.getWorldPosition: () => V3
+Mesh.material: Material
+Mesh.morphWeights: number[]
+Mesh.motionVectors: boolean
+Mesh.name: string
+Mesh.parent: Object3D | null
+Mesh.pickable: boolean
+Mesh.position: V3
+Mesh.quaternion: Q4
+Mesh.readonly children: Object3D[]
+Mesh.readonly instanceCount: number
+Mesh.readonly worldMatrix: Float32Array<ArrayBuffer>
+Mesh.readonly worldVisible: boolean
+Mesh.remove: (...objects: Object3D[]) => Mesh
+Mesh.renderOrder: number
+Mesh.scale: V3
+Mesh.setEuler: (x: number, y: number, z: number) => Mesh
+Mesh.setMatrix: (m: ArrayLike<number> | null) => Mesh
+Mesh.setMorph: (target: number | string, weight: number) => void
+Mesh.skeleton: Skeleton | null
+Mesh.traverse: (fn: (o: Object3D) => void) => void
+Mesh.updateWorldMatrix: (parentWorld?: Float32Array) => void
+Mesh.visible: boolean
+MeshColliderOptions.fill?: boolean | undefined
+MeshColliderOptions.maxBoxes?: number | undefined
+MeshColliderOptions.resolution?: number | undefined
+MeshColliderOptions.scale?: number | V3 | undefined
+MeshColliderResult.boxes: number
+MeshColliderResult.resolution: number
+MeshColliderResult.shape: ShapeDef
+ModelDef.joints: JointDef[]
+ModelDef.name: string
+ModelDef.parts: Part[]
+ModelMeshes.body: Mesh
+ModelMeshes.nodes?: Record<string, Mesh> | undefined
+ModelMeshes.parts: Record<string, Mesh>
+ModelMeshes.wheels: Mesh[]
+ModelMeshesOptions.fallback?: string | undefined
+ModelMeshesOptions.materials: Record<string, Material>
+ModelMeshesOptions.nested?: boolean | undefined
+ModelMeshesOptions.origin?: Vec3 | undefined
+ModelMeshesOptions.root?: string | undefined
+ModelMeshesOptions.skinned?: boolean | undefined
+ModelMeshesOptions.wheelJoints?: string[] | undefined
+MusicPlayer.constructor(song: Song, source: () => MusicOutput | null, volume?: number, fade?: number): MusicPlayer
+MusicPlayer.intensity: number
+MusicPlayer.readonly playing: boolean
+MusicPlayer.readonly song: Song
+MusicPlayer.stop: (fade?: number) => void
+Object3D.add: (...objects: Object3D[]) => Object3D
+Object3D.constructor(): Object3D
+Object3D.getWorldPosition: () => V3
+Object3D.name: string
+Object3D.parent: Object3D | null
+Object3D.position: V3
+Object3D.quaternion: Q4
+Object3D.readonly children: Object3D[]
+Object3D.readonly worldMatrix: Float32Array<ArrayBuffer>
+Object3D.readonly worldVisible: boolean
+Object3D.remove: (...objects: Object3D[]) => Object3D
+Object3D.scale: V3
+Object3D.setEuler: (x: number, y: number, z: number) => Object3D
+Object3D.setMatrix: (m: ArrayLike<number> | null) => Object3D
+Object3D.traverse: (fn: (o: Object3D) => void) => void
+Object3D.updateWorldMatrix: (parentWorld?: Float32Array) => void
+Object3D.visible: boolean
+OrbitCamera.constructor(canvas: HTMLElement): OrbitCamera
+OrbitCamera.dispose: () => void
+OrbitCamera.distance: number
+OrbitCamera.far: number
+OrbitCamera.fov: number
+OrbitCamera.inputEnabled: boolean
+OrbitCamera.lookPitch: number
+OrbitCamera.lookYaw: number
+OrbitCamera.matrices: (aspect: number) => { viewProj: Float32Array<ArrayBufferLike>; right: Vec3; up: Vec3; forward: Vec3; eye: Vec3; }
+OrbitCamera.minDistance: number
+OrbitCamera.nearPlane: number
+OrbitCamera.onClick?: ((x: number, y: number) => void) | undefined
+OrbitCamera.override: { eye: Vec3; target: Vec3; fov?: number; near?: number; far?: number; roll?: number; up?: Vec3; } | null
+OrbitCamera.pitch: number
+OrbitCamera.rayFromPixel: (px: number, py: number) => { origin: Vec3; dir: Vec3; }
+OrbitCamera.target: Vec3
+OrbitCamera.yaw: number
+Part.bend?: number | undefined
+Part.blend?: Blend[] | undefined
+Part.color: number
+Part.colors?: number[] | undefined
+Part.creaseAngle?: number | undefined
+Part.creases?: { rings?: number[]; points?: number[]; } | undefined
+Part.faces?: number[][] | undefined
+Part.holes?: [number, number, number, number][] | undefined
+Part.inside?: boolean | undefined
+Part.joint: string
+Part.metal?: number | undefined
+Part.mirrorTo?: string | undefined
+Part.name: string
+Part.normals?: (Vec3 | undefined)[] | undefined
+Part.openEnd?: boolean | undefined
+Part.openStart?: boolean | undefined
+Part.pattern?: Pattern | undefined
+Part.physics?: boolean | undefined
+Part.pos?: Vec3 | undefined
+Part.profile?: [number, number][] | undefined
+Part.rings?: Vec3[][] | undefined
+Part.rot?: Vec3 | undefined
+Part.rotMat?: number[] | undefined
+Part.rough?: number | undefined
+Part.segments?: number | undefined
+Part.shape: Shape
+Part.size: Vec3
+Part.smooth?: boolean | undefined
+Part.team?: boolean | undefined
+Part.tess?: number | undefined
+Part.variant?: number | undefined
+Part.verts?: Vec3[] | undefined
+ParticleWorld.addBody: (vox: { x: Int32Array; y: Int32Array; z: Int32Array; count: number; }, opts?: { asleep?: boolean; vel?: (x: number, y: number, z: number) => [number, number, number]; color?: number | ArrayLike<number> | ((x: number, y: number, z: number, i: number) => number); reuse?: boolean; }) => { first: number; count: number; ids: Uint32Array; } | null
+ParticleWorld.clearParticles: () => void
+ParticleWorld.count: number
+ParticleWorld.explode: (x: number, y: number, z: number, radius: number, impulse?: number) => void
+ParticleWorld.initEmptySolid: (maxParticles: number) => void
+ParticleWorld.knock: (x: number, y: number, z: number, radius: number, velocity: [number, number, number]) => void
+ParticleWorld.pick: (origin: [number, number, number], dir: [number, number, number], maxDist?: number) => Promise<{ kind: "particle" | "floor" | "none"; point: [number, number, number]; }>
+ParticleWorld.promoteChunks: () => Promise<{ promoted: number; members: number; candidates: number; } | null>
+ParticleWorld.pushBrick: (origin: [number, number, number], dir: [number, number, number], speed?: number) => Promise<{ kind: "particle" | "floor" | "none"; point: [number, number, number]; }>
+ParticleWorld.remove: (ids: ArrayLike<number>) => Promise<number[]>
+ParticleWorld.reset: (n: number) => void
+PhysicsWorld.addBody: (o: BodyOptions) => RigidBody
+PhysicsWorld.addJoint: <J extends Joint>(j: J) => J
+PhysicsWorld.addMesh: (mesh: Mesh, o?: Partial<Omit<BodyOptions, "shape">> & { shape?: "box" | "sphere" | "capsule" | "mesh" | ShapeDef; meshResolution?: number; }) => RigidBody
+PhysicsWorld.blast: (x: number, y: number, z: number, radius: number, speed: number) => number
+PhysicsWorld.bodies: RigidBody[]
+PhysicsWorld.constructor(opts?: { groundY?: number; }): PhysicsWorld
+PhysicsWorld.fixedDt: number
+PhysicsWorld.gpuSpheres: (max?: number) => Float32Array
+PhysicsWorld.gravity: V3
+PhysicsWorld.ground: GroundSurface | null
+PhysicsWorld.iterations: number
+PhysicsWorld.onContact: ((a: RigidBody, b: RigidBody, point: V3, speed: number) => void) | null
+PhysicsWorld.overlapSphere: (center: V3, radius: number) => RigidBody[]
+PhysicsWorld.pushOutCapsule: (x: number, y: number, z: number, radius: number, height: number) => [number, number, number]
+PhysicsWorld.queryContacts: (view: ShapeView, ignore?: RigidBody) => { body: RigidBody | null; n: V3; depth: number; p: V3; lift?: number; liftDir?: V3; }[]
+PhysicsWorld.raycast: (origin: V3, dir: V3, maxDistance?: number) => RayBodyHit | null
+PhysicsWorld.removeBody: (b: RigidBody) => void
+PhysicsWorld.removeJoint: (j: Joint) => void
+PhysicsWorld.setTerrain: (t: Terrain | null) => void
+PhysicsWorld.sleepDelay: number
+PhysicsWorld.stats: { bodies: number; awake: number; contacts: number; pairs: number; ms: number; }
+PhysicsWorld.step: (dt: number) => void
+PhysicsWorld.substeps: number
+PhysicsWorld.update: (dt: number) => void
+PhysicsWorld.waterDensity: number
+PhysicsWorld.waterDrag: number
+PhysicsWorld.waterFlow: ((x: number, z: number) => [number, number] | null) | null
+PhysicsWorld.waterLevel: ((x: number, z: number) => number | null) | null
+PointLight.add: (...objects: Object3D[]) => PointLight
+PointLight.castShadow: boolean
+PointLight.color: number
+PointLight.constructor(position?: V3, color?: number, intensity?: number, range?: number): PointLight
+PointLight.getWorldPosition: () => V3
+PointLight.intensity: number
+PointLight.name: string
+PointLight.parent: Object3D | null
+PointLight.position: V3
+PointLight.quaternion: Q4
+PointLight.range: number
+PointLight.readonly children: Object3D[]
+PointLight.readonly worldMatrix: Float32Array<ArrayBuffer>
+PointLight.readonly worldVisible: boolean
+PointLight.remove: (...objects: Object3D[]) => PointLight
+PointLight.scale: V3
+PointLight.setEuler: (x: number, y: number, z: number) => PointLight
+PointLight.setMatrix: (m: ArrayLike<number> | null) => PointLight
+PointLight.traverse: (fn: (o: Object3D) => void) => void
+PointLight.updateWorldMatrix: (parentWorld?: Float32Array) => void
+PointLight.visible: boolean
+RIFLEMAN_CLIPS: ClipDef[]
+Ragdoll.assist: number
+Ragdoll.assistY: number
+Ragdoll.d: DummyBodies
+Ragdoll.info: { tilt: number; pelvisY: number; capture: number; com: V3; state: State; }
+Ragdoll.kd: number
+Ragdoll.kp: number
+Ragdoll.readonly w: ArticulatedWorld
+Ragdoll.recenterRate: number
+Ragdoll.reset: () => void
+Ragdoll.shove: (body: number, dir: V3, impulse: number, at?: V3) => void
+Ragdoll.shoveRay: (o: V3, dir: V3, impulse: number) => number
+Ragdoll.state: State
+Ragdoll.static create: { (engine: { device: GPUDevice; world: ParticleWorld; renderer: SceneRenderer; camera: OrbitCamera; }): Promise<Ragdoll>; (device: GPUDevice, world: ParticleWorld, renderer: SceneRenderer, camera: OrbitCamera): Promise<Ragdoll>; }
+Ragdoll.steps: number
+Ragdoll.update: (dtReal: number) => void
+RayBodyHit.body: RigidBody
+RayBodyHit.distance: number
+RayBodyHit.normal: V3
+RayBodyHit.point: V3
+RayHit.distance: number
+RayHit.faceIndex: number
+RayHit.instanceId: number
+RayHit.mesh: Mesh
+RayHit.normal: V3
+RayHit.point: V3
+Raycaster.constructor(): Raycaster
+Raycaster.static first: (objects: Scene | Object3D | Object3D[], origin: ArrayLike<number>, direction: ArrayLike<number>, maxDistance?: number) => RayHit | null
+Raycaster.static intersect: (objects: Scene | Object3D | Object3D[], origin: ArrayLike<number>, direction: ArrayLike<number>, maxDistance?: number) => RayHit[]
+RigAnimator.clearOverlay: (name: string) => RigAnimator
+RigAnimator.constructor(nodes: Record<string, Object3D>, root: string): RigAnimator
+RigAnimator.evaluate: () => Pose
+RigAnimator.overlay: (name: string, gen: (time: number) => Pose, o?: { joints?: string[]; fade?: number; weight?: number; }) => RigAnimator
+RigAnimator.play: (gen: (time: number) => Pose, fade?: number) => RigAnimator
+RigAnimator.readonly nodes: Record<string, Object3D>
+RigAnimator.readonly root: string
+RigAnimator.time: number
+RigAnimator.update: (dt: number) => void
+RigidBody.aabbMax: V3
+RigidBody.aabbMin: V3
+RigidBody.angularDamping: number
+RigidBody.angularVelocity: V3
+RigidBody.applyForce: (f: V3, point?: V3) => void
+RigidBody.applyImpulse: (impulse: V3, point?: V3) => void
+RigidBody.axes: [V3, V3, V3]
+RigidBody.canSleep: boolean
+RigidBody.ccd: boolean
+RigidBody.constructor(o: BodyOptions): RigidBody
+RigidBody.force: V3
+RigidBody.friction: number
+RigidBody.group: number
+RigidBody.invIw: (v: V3) => V3
+RigidBody.iw: number[]
+RigidBody.linearDamping: number
+RigidBody.mask: number
+RigidBody.mesh: Mesh | null
+RigidBody.meshOffset: V3
+RigidBody.moveTo: (position: V3, quaternion?: Q) => void
+RigidBody.position: V3
+RigidBody.pushParticles: boolean
+RigidBody.quaternion: Q
+RigidBody.readonly colliders: Collider[]
+RigidBody.readonly comShift: V3
+RigidBody.readonly id: number
+RigidBody.readonly invIL: number[]
+RigidBody.readonly invMass: number
+RigidBody.readonly isStatic: boolean
+RigidBody.readonly kinematic: boolean
+RigidBody.readonly shape: ShapeDef
+RigidBody.refresh: () => void
+RigidBody.restitution: number
+RigidBody.setTransform: (position: V3, quaternion?: Q) => void
+RigidBody.sleepTime: number
+RigidBody.sleeping: boolean
+RigidBody.torque: V3
+RigidBody.userData: unknown
+RigidBody.velocity: V3
+RigidBody.volume: () => number
+RigidBody.wake: () => void
+STATE: { readonly march: 0; readonly fight: 1; readonly dead: 2; readonly preview: 3; readonly hold: 4; }
+SampleOptions.at?: V3 | undefined
+SampleOptions.bus?: "sfx" | "music" | undefined
+SampleOptions.loop?: boolean | undefined
+SampleOptions.offset?: number | undefined
+SampleOptions.range?: number | undefined
+SampleOptions.rate?: number | undefined
+SampleOptions.sampleRate?: number | undefined
+SampleOptions.volume?: number | undefined
+SampleSound.at: V3 | undefined
+SampleSound.constructor(data: Float32Array[] | AudioBuffer, o: SampleOptions, source: () => SampleOutput | null, gone: (s: SampleSound) => void): SampleSound
+SampleSound.follow: (t: number, speed?: number) => void
+SampleSound.rate: number
+SampleSound.readonly duration: number
+SampleSound.readonly playing: boolean
+SampleSound.readonly time: number
+SampleSound.refresh: () => void
+SampleSound.seek: (t: number) => void
+SampleSound.start: () => void
+SampleSound.stop: (fade?: number) => void
+SampleSound.volume: number
+Scene.add: (...objects: Object3D[]) => Scene
+Scene.addOverlay: (...objects: Object3D[]) => Scene
+Scene.autoBatch: boolean
+Scene.clear: () => Scene
+Scene.constructor(): Scene
+Scene.maxLights: number
+Scene.merge: (root: Object3D, options?: MergeOptions) => Merged
+Scene.readonly lights: PointLight[]
+Scene.readonly meshes: Mesh[]
+Scene.readonly overlay: Object3D[]
+Scene.readonly overlayMeshes: Mesh[]
+Scene.readonly roots: Object3D[]
+Scene.remove: (...objects: Object3D[]) => Scene
+Scene.removeOverlay: (...objects: Object3D[]) => Scene
+Scene.update: () => void
+Scenes.add: (name: string, scene: GameScene) => Scenes
+Scenes.constructor(): Scenes
+Scenes.go: (name: string, data?: unknown) => void
+Scenes.onChange: ((name: string, previous: string | null) => void) | null
+Scenes.readonly current: string | null
+Scenes.update: (dt: number) => void
+Sfx.axeChop: (at?: V3) => void
+Sfx.cannon: (at?: V3) => void
+Sfx.casing: (at?: V3, delay?: number) => void
+Sfx.chirp: (kind?: "tweet" | "trill" | "coo" | "chirp" | "caw", o?: { at?: V3; volume?: number; pitch?: number; }) => void
+Sfx.click: () => void
+Sfx.constructor(): Sfx
+Sfx.cricket: (at?: V3, volume?: number) => void
+Sfx.exhaustPop: (at?: V3, strength?: number) => void
+Sfx.explosion: (at?: V3) => void
+Sfx.footstep: (surface?: "grass" | "dirt" | "gravel" | "wood" | "stone" | "water", strength?: number, at?: V3) => void
+Sfx.getVolume: (which: "master" | "sfx" | "music") => number
+Sfx.gunshot: (at?: V3, o?: { close?: boolean; }) => void
+Sfx.has: (name: string) => boolean
+Sfx.impact: (speed: number, mass?: number, at?: V3) => void
+Sfx.load: (name: string, source: string | Blob | ArrayBuffer) => Promise<void>
+Sfx.loadAll: (files: Record<string, string | Blob | ArrayBuffer>) => Promise<void>
+Sfx.lose: () => void
+Sfx.muted: boolean
+Sfx.output: (bus?: "sfx" | "music") => { context: BaseAudioContext; input: AudioNode; } | null
+Sfx.overrideFor: (method: string, kind?: string) => string | null
+Sfx.play: (name: string, o?: { volume?: number; rate?: number; at?: V3; loop?: boolean; }) => AudioBufferSourceNode | null
+Sfx.playMusic: (name: string, o?: { volume?: number; fade?: number; loop?: boolean; }) => void
+Sfx.playSamples: (source: Float32Array | Float32Array[] | AudioBuffer | string, o?: SampleOptions) => SampleSound
+Sfx.playSong: (song: Song, o?: { volume?: number; fade?: number; intensity?: number; }) => MusicPlayer
+Sfx.readonly musicPlaying: boolean
+Sfx.readonly state: string
+Sfx.recipe: (r: SoundRecipe, at?: V3, o?: { level?: number; }) => void
+Sfx.render: (play: ((s: Sfx) => void) | null, o?: { seconds?: number; sampleRate?: number; seed?: number; events?: { t: number; run: (s: Sfx) => void; }[]; }) => Promise<{ left: Float32Array; right: Float32Array; sampleRate: number; }>
+Sfx.setDrone: (rpm: number | null, speed?: number) => void
+Sfx.setEngine: (speed: number | null, load?: number) => void
+Sfx.setListener: (position: V3, forward: V3, up?: V3) => void
+Sfx.setRain: (level: number) => void
+Sfx.setRumble: (level: number) => void
+Sfx.setStatic: (level: number) => void
+Sfx.setTyres: (speed: number, rough?: number) => void
+Sfx.setVolume: (which: "master" | "sfx" | "music", value: number) => void
+Sfx.setWind: (level: number) => void
+Sfx.speak: (what: string | Syllable[], o?: { pitch?: number; mood?: "calm" | "excited" | "angry" | "sad"; speed?: number; volume?: number; at?: V3; muffled?: number; voice?: unknown; }) => number
+Sfx.splash: (size?: number, at?: V3) => void
+Sfx.static readonly OVERRIDABLE: readonly ["explosion", "axeChop", "treeFall", "cannon", "gunshot", "impact", "splash", "chirp", "cricket", "footstep", "exhaustPop", "click", "win", "lose"]
+Sfx.stopMusic: (fade?: number) => void
+Sfx.stopSpeaking: (voice?: unknown) => void
+Sfx.toggleMute: () => boolean
+Sfx.treeFall: (delay?: number, pos?: V3) => void
+Sfx.unload: (name: string) => boolean
+Sfx.vehicle: (options?: VehicleSoundOptions) => VehicleSound
+Sfx.vehicleClip: (seconds: number, state: (t: number) => VehicleState, events?: { t: number; kind: VehicleEvent; v?: number; }[], options?: VehicleSoundOptions) => void
+Sfx.win: () => void
+Skeleton.computeMatrices: (out?: Float32Array) => Float32Array
+Skeleton.constructor(joints: Object3D[], inverseBindMatrices: Float32Array): Skeleton
+Skeleton.inverseBindMatrices: Float32Array<ArrayBufferLike>
+Skeleton.joints: Object3D[]
+SoldierInit.clip?: number | undefined
+SoldierInit.heading?: number | undefined
+SoldierInit.phase?: number | undefined
+SoldierInit.scale?: number | undefined
+SoldierInit.speedMul?: number | undefined
+SoldierInit.state?: number | undefined
+SoldierInit.team?: number | undefined
+SoldierInit.tx?: number | undefined
+SoldierInit.tz?: number | undefined
+SoldierInit.x: number
+SoldierInit.y?: number | undefined
+SoldierInit.z: number
+Song.bpm: number
+Song.chords: number[]
+Song.root: number
+Song.scale: number[] | "major" | "minor" | "dorian" | "pentatonic"
+Song.swing?: number | undefined
+Song.tracks: SongTrack[]
+SongTrack.from?: number | undefined
+SongTrack.octave?: number | undefined
+SongTrack.pattern: string
+SongTrack.voice: Instrument
+SongTrack.volume?: number | undefined
+SpotLight.add: (...objects: Object3D[]) => SpotLight
+SpotLight.angle: number
+SpotLight.castShadow: boolean
+SpotLight.color: number
+SpotLight.constructor(position?: V3, direction?: V3, angle?: number, penumbra?: number, color?: number, intensity?: number, range?: number): SpotLight
+SpotLight.direction: V3
+SpotLight.getWorldDirection: () => V3
+SpotLight.getWorldPosition: () => V3
+SpotLight.intensity: number
+SpotLight.name: string
+SpotLight.parent: Object3D | null
+SpotLight.penumbra: number
+SpotLight.position: V3
+SpotLight.quaternion: Q4
+SpotLight.range: number
+SpotLight.readonly children: Object3D[]
+SpotLight.readonly worldMatrix: Float32Array<ArrayBuffer>
+SpotLight.readonly worldVisible: boolean
+SpotLight.remove: (...objects: Object3D[]) => SpotLight
+SpotLight.scale: V3
+SpotLight.setEuler: (x: number, y: number, z: number) => SpotLight
+SpotLight.setMatrix: (m: ArrayLike<number> | null) => SpotLight
+SpotLight.traverse: (fn: (o: Object3D) => void) => void
+SpotLight.updateWorldMatrix: (parentWorld?: Float32Array) => void
+SpotLight.visible: boolean
+SurfaceOptions.bump?: number | undefined
+SurfaceOptions.clearcoat?: number | undefined
+SurfaceOptions.color?: number | undefined
+SurfaceOptions.roughness?: number | undefined
+SurfaceOptions.seed?: number | undefined
+SurfaceOptions.size?: number | undefined
+SurfaceOptions.space?: "object" | "world" | undefined
+SurfaceOptions.tile?: number | undefined
+SurfaceOptions.triplanar?: boolean | undefined
+Terrain.add: (...objects: Object3D[]) => Terrain
+Terrain.addDetail: (device: GPUDevice, seed?: number) => void
+Terrain.addSplat: (device: GPUDevice, o?: { tile?: number; macro?: number; seed?: number; }) => void
+Terrain.clearPaint: () => void
+Terrain.constructor(heights: Float32Array, resolution: number, opts?: TerrainOptions): Terrain
+Terrain.flatten: (x: number, z: number, radius: number, level: number, strength?: number) => void
+Terrain.follow: (x: number, z: number, slack?: number) => boolean
+Terrain.getWorldPosition: () => V3
+Terrain.heightAt: (x: number, z: number) => number
+Terrain.name: string
+Terrain.normalAt: (x: number, z: number) => [number, number, number]
+Terrain.onChange: (cb: () => void) => () => void
+Terrain.onScroll: (cb: () => void) => () => void
+Terrain.paint: (x: number, z: number, radius: number, layer: TerrainLayer, strength?: number, hardness?: number) => void
+Terrain.paintPath: (points: [number, number][], width: number, layer: TerrainLayer, strength?: number) => void
+Terrain.parent: Object3D | null
+Terrain.position: V3
+Terrain.quaternion: Q4
+Terrain.raise: (x: number, z: number, radius: number, amount: number) => void
+Terrain.readonly cell: number
+Terrain.readonly children: Object3D[]
+Terrain.readonly ground: (x: number, z: number) => number
+Terrain.readonly heights: Float32Array<ArrayBufferLike>
+Terrain.readonly material: Material
+Terrain.readonly meshes: Mesh[]
+Terrain.readonly origin: [number, number]
+Terrain.readonly palette: TerrainPalette
+Terrain.readonly pendingChunks: number
+Terrain.readonly resolution: number
+Terrain.readonly size: number
+Terrain.readonly worldMatrix: Float32Array<ArrayBuffer>
+Terrain.readonly worldVisible: boolean
+Terrain.refresh: (notify?: boolean, maxChunks?: number) => void
+Terrain.remove: (...objects: Object3D[]) => Terrain
+Terrain.scale: V3
+Terrain.scroll: (dcx: number, dcz: number, defer?: boolean) => void
+Terrain.scrollMs: { shift: number; mesh: number; listeners: number; }
+Terrain.setEuler: (x: number, y: number, z: number) => Terrain
+Terrain.setHeight: (ix: number, iz: number, h: number) => void
+Terrain.setMatrix: (m: ArrayLike<number> | null) => Terrain
+Terrain.static fromHeightmap: (source: string | Blob | ImageBitmap, opts?: TerrainOptions) => Promise<Terrain>
+Terrain.static fromHeights: (heights: Float32Array | number[], resolution: number, opts?: TerrainOptions) => Terrain
+Terrain.static generate: (opts?: TerrainOptions) => Terrain
+Terrain.static streaming: (sample: (x: number, z: number) => number, opts: TerrainOptions & { range: [number, number]; }, at?: [number, number]) => Terrain
+Terrain.traverse: (fn: (o: Object3D) => void) => void
+Terrain.updateLOD: (eye: [number, number, number]) => [number, number, number]
+Terrain.updateWorldMatrix: (parentWorld?: Float32Array) => void
+Terrain.visible: boolean
+TerrainOptions.baseY?: number | undefined
+TerrainOptions.castShadow?: boolean | undefined
+TerrainOptions.chunk?: number | undefined
+TerrainOptions.detail?: boolean | undefined
+TerrainOptions.detailTile?: number | undefined
+TerrainOptions.edgeBlend?: number | undefined
+TerrainOptions.height?: number | undefined
+TerrainOptions.lod?: boolean | { distances?: [number, number]; } | undefined
+TerrainOptions.origin?: [number, number] | undefined
+TerrainOptions.palette?: Partial<TerrainPalette> | undefined
+TerrainOptions.persist?: boolean | undefined
+TerrainOptions.range?: [number, number] | undefined
+TerrainOptions.resolution?: number | undefined
+TerrainOptions.ridge?: number | undefined
+TerrainOptions.sample?: ((x: number, z: number) => number) | undefined
+TerrainOptions.sandLevel?: number | undefined
+TerrainOptions.scale?: number | undefined
+TerrainOptions.seed?: number | undefined
+TerrainOptions.size?: number | undefined
+TerrainOptions.splat?: boolean | undefined
+TerrainOptions.tint?: ((x: number, z: number) => [number, number] | null) | undefined
+TerrainPalette.dirt: number
+TerrainPalette.grass2: number
+TerrainPalette.grass: number
+TerrainPalette.rock: number
+TerrainPalette.sand: number
+TerrainPalette.snow: number
+TextOptions.anchor?: Anchor | undefined
+TextOptions.bold?: boolean | undefined
+TextOptions.color?: string | undefined
+TextOptions.css?: string | undefined
+TextOptions.size?: number | undefined
+TextOptions.x?: number | undefined
+TextOptions.y?: number | undefined
+Texture.readonly gpu: GPUTexture
+Texture.readonly height: number
+Texture.readonly view: GPUTextureView
+Texture.readonly width: number
+Texture.static fromImage: (device: GPUDevice, source: string | Blob | ImageBitmap, opts?: { srgb?: boolean; mips?: boolean; }) => Promise<Texture>
+Texture.static fromPixels: (device: GPUDevice, width: number, height: number, rgba: Uint8Array | Uint8ClampedArray, opts?: { srgb?: boolean; mips?: boolean; }) => Texture
+Texture.static wrap: (gpu: GPUTexture) => Texture
+UI.bar: (o?: { anchor?: Anchor; x?: number; y?: number; width?: number; height?: number; color?: string; value?: number; }) => Bar
+UI.button: (label: string, onClick: () => void, o?: { anchor?: Anchor; x?: number; y?: number; }) => Widget
+UI.constructor(engine: Engine): UI
+UI.crosshair: () => Widget
+UI.dispose: () => void
+UI.floatText: (pos: V3, text: string, o?: { color?: string; size?: number; life?: number; rise?: number; }) => void
+UI.label: (target: V3 | (() => V3), text: string, o?: { size?: number; color?: string; maxDistance?: number; }) => Label
+UI.menu: (title: string, items: { label: string; onClick: () => void; }[], o?: { anchor?: Anchor; x?: number; y?: number; onBack?: () => void; }) => Widget
+UI.project: (p: V3) => { x: number; y: number; depth: number; } | null
+UI.readonly menuOpen: boolean
+UI.readonly root: HTMLDivElement
+UI.text: (text: string, o?: TextOptions) => Widget
+UI.toast: (text: string, ms?: number) => void
+UNITS: UnitSpec[]
+UnitSpec.clips: ClipDef[]
+UnitSpec.era: "ancient" | "medieval" | "modern"
+UnitSpec.hot?: { module: string; make: string; } | undefined
+UnitSpec.id: string
+UnitSpec.lowModel: ModelDef
+UnitSpec.model: ModelDef
+UnitSpec.role: string
+VoxelSet.color: Uint32Array<ArrayBufferLike>
+VoxelSet.count: number
+VoxelSet.x: Int32Array<ArrayBufferLike>
+VoxelSet.y: Int32Array<ArrayBufferLike>
+VoxelSet.z: Int32Array<ArrayBufferLike>
+VoxelizeOptions.bounds?: { min: Vec3; max: Vec3; } | undefined
+VoxelizeOptions.origin?: Vec3 | undefined
+VoxelizeOptions.scale?: number | undefined
+VoxelizeOptions.solid?: boolean | undefined
+VoxelizeOptions.thickness?: number | undefined
+VoxelizeOptions.yaw?: number | undefined
+Widget.constructor(el: HTMLElement, onRemove: () => void): Widget
+Widget.hide: () => Widget
+Widget.readonly el: HTMLElement
+Widget.remove: () => void
+Widget.set: (text: string) => Widget
+Widget.show: () => Widget
+WorldHit.distance: number
+WorldHit.kind: string
+WorldHit.normal: V3
+WorldHit.object?: unknown
+WorldHit.point: V3
+WorldQuery.add: (name: string, fn: RaySource) => WorldQuery
+WorldQuery.addBuildings: (list: Building[] | (() => Iterable<Building>)) => WorldQuery
+WorldQuery.addCapsules: (list: () => Iterable<{ position: V3; height: number; radius: number; object?: unknown; }>) => WorldQuery
+WorldQuery.addPhysics: (p: PhysicsLike) => WorldQuery
+WorldQuery.addTerrain: (t: TerrainLike, step?: number) => WorldQuery
+WorldQuery.cast: (origin: V3, dir: V3, maxDistance?: number, ignore?: string[]) => WorldHit | null
+WorldQuery.constructor(): WorldQuery
+WorldQuery.visible: (from: V3, to: V3, margin?: number, ignore?: string[]) => boolean
+blendPoses: (a: Pose, b: Pose, t: number) => Pose
+boxGeometry: (width?: number, height?: number, depth?: number) => Geometry
+brightestDirection: (img: EquirectImage) => { direction: [number, number, number]; strength: number; }
+buildModel: (def: ModelDef, opts?: { weld?: boolean; }) => BuiltModel
+class AnimationAction
+class AnimationClip
+class AnimationMixer
+class BallJoint
+class Bar
+class CharacterController
+class Clock
+class ConeJoint
+class Crowd
+class Decals
+class DistanceJoint
+class Effects
+class Engine
+class Environment
+class FixedJoint
+class FlowField
+class FollowCamera
+class FpsController
+class Geometry
+class Group
+class HingeJoint
+class Input
+class InstancedMesh
+class Label
+class Material
+class Mesh
+class MusicPlayer
+class Object3D
+class OrbitCamera
+class ParticleWorld
+class PhysicsWorld
+class PointLight
+class Ragdoll
+class Raycaster
+class RigAnimator
+class RigidBody
+class SampleSound
+class Scene
+class Scenes
+class Sfx
+class Skeleton
+class SpotLight
+class Terrain
+class Texture
+class UI
+class Widget
+class WorldQuery
+cylinderGeometry: (radiusTop?: number, radiusBottom?: number, height?: number, segments?: number, caps?: boolean) => Geometry
+decalPixels: (kind: DecalKind, size?: number, seed?: number) => Uint8Array
+deleteSave: (slot: string) => void
+eulerQuat: (x: number, y: number, z: number) => Q4
+filterModel: (def: ModelDef, joints: string[]) => ModelDef
+findUnit: (id: string) => UnitSpec | undefined
+geometryFromModel: (def: ModelDef) => Geometry
+gradientEquirect: (o?: GradientOptions, width?: number, height?: number) => EquirectImage
+hideLoading: () => void
+interface AnimLayer
+interface AnimationTrack
+interface Blend
+interface BodyOptions
+interface BuiltModel
+interface BurstOptions
+interface CharacterOptions
+interface ClipDef
+interface CompoundChild
+interface DecalOptions
+interface EffectStyle
+interface Emitter
+interface EngineOptions
+interface EngineStatus
+interface EnvironmentOptions
+interface EquirectImage
+interface FollowCameraOptions
+interface GameScene
+interface GeometryData
+interface GltfOptions
+interface GltfResult
+interface GradientOptions
+interface GroundSurface
+interface Handle
+interface JointAnim
+interface JointDef
+interface MaterialOptions
+interface MergeOptions
+interface Merged
+interface MeshColliderOptions
+interface MeshColliderResult
+interface ModelDef
+interface ModelMeshes
+interface ModelMeshesOptions
+interface Part
+interface RayBodyHit
+interface RayHit
+interface SampleOptions
+interface SoldierInit
+interface Song
+interface SongTrack
+interface SurfaceOptions
+interface TerrainOptions
+interface TerrainPalette
+interface TextOptions
+interface UnitSpec
+interface VoxelSet
+interface VoxelizeOptions
+interface WorldHit
+listSaves: () => { slot: string; time: number; }[]
+loadGLTF: (device: GPUDevice, source: string | ArrayBuffer, opts?: GltfOptions) => Promise<GltfResult>
+loadGame: <T>(slot: string, fallback: T, version?: number) => T
+loadStep: (text: string, fraction?: number) => Promise<void>
+meshCollider: (geo: { positions: ArrayLike<number>; indices: ArrayLike<number>; }, o?: MeshColliderOptions) => MeshColliderResult
+meshesByKind: (def: ModelDef, materials: Record<string, Material>, fallback?: string) => Mesh[]
+meshesFromModel: (def: ModelDef, o: ModelMeshesOptions) => ModelMeshes
+parseHDR: (input: ArrayBuffer | Uint8Array) => EquirectImage
+placeParts: (parts: Part[], pos: Vec3, rot?: Vec3) => Part[]
+planeGeometry: (width?: number, depth?: number, segW?: number, segD?: number) => Geometry
+proceduralMaterial: (device: GPUDevice, kind: SurfaceKind, o?: SurfaceOptions) => Material
+sampleKeys: (keys: Key[], t: number) => number
+saveGame: (slot: string, data: unknown, version?: number) => boolean
+smoothNormals: (tris: Tri[], crease: number) => Tri[]
+solveTwoBone: (nodes: Record<string, Object3D>, upper: string, lower: string, end: string, target: V3, o?: { pole?: V3; weight?: number; }) => number
+songStep: (song: Song, step: number) => { track: number; notes: number[]; length: number; }[]
+sphereGeometry: (radius?: number, widthSegments?: number, heightSegments?: number) => Geometry
+torusGeometry: (radius?: number, tube?: number, radialSegments?: number, tubularSegments?: number) => Geometry
+type Anchor = "top-left" | "top" | "top-right" | "left" | "center" | "right" | "bottom-left" | "bottom" | "bottom-right"
+type DecalKind = "bullet" | "scorch" | "blood" | "mud" | (string & {})
+type Ease = "linear" | "in" | "out" | "inOut" | "back" | "bounce" | ((t: number) => number)
+type Instrument = "pad" | "bass" | "pluck" | "bell" | "square" | "kick" | "snare" | "hat"
+type Key = [t: number, value: number]
+type Pattern = "none" | "camo" | "mail" | "cloth" | "leather" | "wood" | "emissive" | "glass" | "stone" | "foliage" | "bark" | "skin"
+type PhysicsMaterial = "grains" | "water" | "solid" | "mixed"
+type RaySource = (origin: V3, dir: V3, max: number) => { distance: number; normal: V3; object?: unknown; } | null
+type Shape = "box" | "cylinder" | "sphere" | "cone" | "wedge" | "capsule" | "frustum" | "arc" | "lathe" | "loft" | "mesh"
+type ShapeDef = SimpleShape | { type: "compound"; children: CompoundChild[]; }
+type SimpleShape = { type: "sphere"; radius: number; } | { type: "box"; half: V3; } | { type: "capsule"; radius: number; halfHeight: number; }
+type SurfaceKind = "cloth" | "leather" | "wood" | "stone" | "bark" | "skin" | "steel" | "brick" | "sand" | "plaster" | "gold" | "rust" | "rubber" | "paint" | "leaf" | "tiles" | "planks" | "limewash" | "timber" | "concrete"
+type TerrainLayer = number | "mud" | keyof TerrainPalette | "road" | "field"
+type Vec3 = [number, number, number]
+voxelizeModel: (def: ModelDef, opts?: VoxelizeOptions) => VoxelSet
+withCloth: (clips: ClipDef[], table: Record<string, Record<string, JointAnim>>) => ClipDef[]

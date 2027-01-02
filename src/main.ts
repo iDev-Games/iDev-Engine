@@ -7,7 +7,7 @@ import { describeModels } from './modeling/describe';
 import { CLIP } from './animation/clips';
 import { ParticleWorld, substepsFor, type Material } from './physics/particles';
 import { ParticleRenderer } from './render/renderer';
-import { FluidRenderer } from './render/fluidRenderer';
+import { SceneRenderer } from './render/fluidRenderer';
 import { Boat } from './physics/boat';
 import { GpuTimer } from './core/timer';
 import { Siege } from './battle/siege';
@@ -83,7 +83,7 @@ async function main() {
   const world = await ParticleWorld.create(device, MAX_GRID, MAX_PARTICLES, startMat);
   const renderer = await ParticleRenderer.create(device, context, format, world);
   const camera = new OrbitCamera(canvas);
-  const fluid = await FluidRenderer.create(device, context, format, world);
+  const fluid = await SceneRenderer.create(device, context, format, world);
   // 0 sort, 1 sim, 2 particle render, 3-7 fluid passes (scene, depth, thickness, blur, shade)
   const timer = new GpuTimer(device, 8);
   // 'surface' = the lit scene renderer (water surface, or lit solids/grains); 'particles' = raw debug dots.

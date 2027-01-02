@@ -89,7 +89,7 @@ export class GpuInstancePlacer {
     if (clear) { u[2] = clear[4]; u[44] = clear[0]; u[45] = clear[1]; u[46] = clear[2]; u[47] = clear[3]; }
     cullPool(this.device).write(gr.slot, u);
   }
-  /** Registered in `FluidRenderer.impostors`: it draws nothing itself, its `prepare` runs the compute passes before the scene pass. */
+  /** Registered in `SceneRenderer.impostors`: it draws nothing itself, its `prepare` runs the compute passes before the scene pass. */
   draw(): void { /* the meshes draw themselves */ }
   prepare(encoder: GPUCommandEncoder): void {
     const cp = cullPipe(this.device);

@@ -32,9 +32,9 @@ export interface VehicleState {
   boost?: number;
   /** Ignition cut 0..1 (a gear change, the limiter). */
   cut?: number;
-  /** Speed in METRES a second (engine cells x 0.5): tyre roar and wind. */
+  /** Speed in cells a second, like every other speed in the engine: tyre roar and wind. */
   speed?: number;
-  /** How fast the tyres are sliding, metres a second (0 = gripping; 14 is a big slide). */
+  /** How fast the tyres are sliding, cells a second (0 = gripping; 28 is a big slide). */
   slip?: number;
   /** 0 = tarmac, 1 = loose gravel. */
   loose?: number;
@@ -53,6 +53,9 @@ export interface VehicleState {
 
 export type VehicleEvent = 'pop' | 'hit' | 'splash';
 
+/** The synthesiser itself works in metres a second; the API is in cells (0.5 m). */
+const toDsp = (s: VehicleState): VehicleState => ({ ...s, ...(s.speed === undefined ? {} : { speed: s.speed * 0.5 }), ...(s.slip === undefined ? {} : { slip: s.slip * 0.5 }) });
+
 /** The worklet's program: the synthesiser's own source and a processor round it. */
 export function vehicleWorkletSource(): string {
   return dspSource.replace(/^export /gm, '') + `
@@ -66,12 +69,12 @@ registerProcessor('idev-vehicle', class extends AudioWorkletProcessor {
 /** The same sound as samples: `state(t)` is asked every 128 samples; `events` happen at their time (seconds). */
 export function synthVehicle(seconds: number, sampleRate: number, state: (t: number) => VehicleState, events: { t: number; kind: VehicleEvent; v?: number }[] = [], options: VehicleSoundOptions = {}): { left: Float32Array; right: Float32Array } {
   const n = Math.ceil(seconds * sampleRate), left = new Float32Array(n), right = new Float32Array(n), voice = new CarVoice(sampleRate, options);
-  Object.assign(voice.p, state(0));
+  Object.assign(voice.p, toDsp(state(0)));
   Object.assign(voice.s, voice.p);                                  // start where it is, not on the way there
   const pending = [...events].sort((a, b) => a.t - b.t);
   for (let at = 0; at < n; at += 128) {
     const t = at / sampleRate, size = Math.min(128, n - at);
-    Object.assign(voice.p, state(t));
+    Object.assign(voice.p, toDsp(state(t)));
     while (pending.length && pending[0].t <= t) { const e = pending.shift()!; voice.event(e.kind, e.v ?? 1); }
     voice.process(left.subarray(at, at + size), right.subarray(at, at + size), size);
   }
@@ -106,7 +109,7 @@ export class VehicleSound {
     const c = this.context();
     if (!c) return;
     if (!this.node) { this.start(c.ctx, c.out, at); return; }
-    this.node.port.postMessage(s);
+    this.node.port.postMessage(toDsp(s));
     this.gain!.gain.setTargetAtTime(c.muted ? 0 : this.volume, c.ctx.currentTime, 0.03);
     if (at && this.pan) { this.pan.positionX.value = at[0]; this.pan.positionY.value = at[1]; this.pan.positionZ.value = at[2]; }
   }
@@ -143,7 +146,7 @@ export class VehicleSound {
         this.pan.positionX.value = at[0]; this.pan.positionY.value = at[1]; this.pan.positionZ.value = at[2];
         this.gain.connect(this.pan); this.pan.connect(out);
       } else this.gain.connect(out);
-      this.node.port.postMessage(this.state);
+      this.node.port.postMessage(toDsp(this.state));
     }, (e) => { console.warn('idev-engine: the vehicle sound could not start (AudioWorklet):', e); });
   }
 }

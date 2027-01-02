@@ -19,6 +19,9 @@ export function startRelay({ port = 8787, maxPlayers = 16, maxRooms = 200, maxMe
   const { WebSocketServer } = require('ws');
   const rooms = new Map();          // name -> { host, clients: Map(id -> socket), serial }
   const server = new WebSocketServer({ port, maxPayload: maxMessage });
+  // a connection that stops answering pings is gone even if nothing ever said so (a pulled cable, a dead phone)
+  const beat = setInterval(() => { for (const c of server.clients) { if (c.silent) c.terminate(); else { c.silent = true; c.ping(); } } }, 5000);
+  beat.unref?.();
   const send = (ws, text) => {
     if (ws.readyState !== 1) return;
     if (ws.bufferedAmount > 4 * 1024 * 1024) { ws.close(1013, 'too slow'); return; }     // a reader that never catches up would hold the relay's memory
@@ -46,6 +49,7 @@ export function startRelay({ port = 8787, maxPlayers = 16, maxRooms = 200, maxMe
     return room;
   };
   server.on('connection', async (ws, req) => {
+    ws.on('pong', () => { ws.silent = false; });
     const q = new URL(req.url, 'ws://relay').searchParams;
     const name = (q.get('room') || 'lobby').slice(0, 64), host = q.get('role') === 'host';
     const refuse = (why) => { send(ws, `!${why}`); ws.close(1008, why); };
@@ -66,13 +70,24 @@ export function startRelay({ port = 8787, maxPlayers = 16, maxRooms = 200, maxMe
       if (!room) { if (rooms.size >= maxRooms) return refuse('the server is full'); room = makeGameRoom(name); }
     }
     if (host) {
+      // a host that had players and has said nothing for 3 s is frozen (a suspended tab stays connected): the next in line may have the room
+      if (room?.served && Date.now() - room.said > 3000) {
+        const old = room;
+        rooms.delete(name);
+        for (const c of old.clients.values()) c.close(1001, 'the host left');
+        old.host.close(1001, 'replaced');
+        room = undefined;
+        log(`room ${name}: the silent host was replaced`);
+      }
       if (room) return refuse(`room "${name}" already has a host`);
       if (rooms.size >= maxRooms) return refuse('the relay is full');
-      room = { host: ws, clients: new Map(), serial: 0 };
+      room = { host: ws, clients: new Map(), serial: 0, served: false, said: Date.now() };
+      const mine = room;
       rooms.set(name, room);
       send(ws, '+host');
       log(`room ${name}: hosted`);
       ws.on('message', (data) => {
+        mine.said = Date.now();
         const s = data.toString(), i = s.indexOf('\n');
         if (i < 0) return;
         const to = s.slice(0, i), text = `host\n${s.slice(i + 1)}`;
@@ -80,6 +95,7 @@ export function startRelay({ port = 8787, maxPlayers = 16, maxRooms = 200, maxMe
         else { const c = room.clients.get(to); if (c) send(c, text); }
       });
       ws.on('close', () => {
+        if (rooms.get(name) !== mine) return;
         rooms.delete(name);
         for (const c of room.clients.values()) c.close(1001, 'the host left');
         log(`room ${name}: closed`);
@@ -94,6 +110,7 @@ export function startRelay({ port = 8787, maxPlayers = 16, maxRooms = 200, maxMe
     const old = room.clients.get(id);
     if (old) { room.clients.delete(id); old.close(1008, 'signed in again elsewhere'); joined(false); }
     room.clients.set(id, ws);
+    room.served = true;
     send(ws, `+${id}`);
     joined(true);
     log(`room ${name}: ${id} joined`);
@@ -115,7 +132,7 @@ export function startRelay({ port = 8787, maxPlayers = 16, maxRooms = 200, maxMe
     server.once('listening', () => resolve({
       port: server.address().port,
       rooms: () => [...rooms].map(([name, r]) => ({ name, players: r.clients.size + 1 })),
-      close: () => new Promise((done) => { for (const c of server.clients) c.terminate(); server.close(() => done()); }),
+      close: () => new Promise((done) => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(() => done()); }),
     }));
   });
 }

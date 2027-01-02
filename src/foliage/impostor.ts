@@ -277,7 +277,7 @@ export class ImpostorBatch {
   /**
    * GPU PLACEMENT: instead of the CPU filling `data` every time the camera moves, the candidates (16 floats each: position + variant, then the three basis axes with the width and height
    * scale) live in a GPU buffer and a compute pass (`impostor_cull.wgsl`) picks the visible ones every frame and counts them into an indirect draw. Call `setCandidates` when the set
-   * changes and `setCull` every frame with the camera; `FluidRenderer` runs `prepare` before the scene pass.
+   * changes and `setCull` every frame with the camera; `SceneRenderer` runs `prepare` before the scene pass.
    */
   enableGpu(candidateCapacity = 1024): void {
     if (this.g) return;
@@ -358,7 +358,7 @@ export class ImpostorBatch {
     pass.end();
   }
 
-  /** Draw into the scene pass (colour + linear depth, depth32float): `FluidRenderer.impostors` calls this. */
+  /** Draw into the scene pass (colour + linear depth, depth32float): `SceneRenderer.impostors` calls this. */
   draw(pass: GPURenderPassEncoder, camBuf: GPUBuffer, shadows: ShadowMap): void {
     if (this.g ? this.g.count === 0 : this.count === 0) return;
     const { draw } = pipes(this.device);

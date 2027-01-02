@@ -32,7 +32,7 @@ const GLYPHS = new Map(Object.entries(FONT).map(([k, v]) => [k, v.split(' ')]));
 export function textWidth(text: string, h: number): number { return (text.length * 6 - 1) * (h / 7); }
 
 /** Layers of shapes painted one over another; later layers cover earlier ones. `build()` returns the texture function. */
-export class Canvas {
+export class PixelCanvas {
   private layers: DecalTexture[] = [];
   constructor(readonly width: number, readonly height = 1) {}
 
@@ -88,7 +88,7 @@ export class Canvas {
 export function plateRes(text: string): [number, number] { return [Math.ceil(textWidth(text, 7)) + 11, 11]; }
 export function plateTexture(text: string, o: { ink?: number; paper?: number; strip?: number } = {}): DecalTexture {
   const [W, H] = plateRes(text), ink = o.ink ?? 0x15171a, paper = o.paper ?? 0xf1f1ec;
-  const c = new Canvas(W, H).fill(paper);
+  const c = new PixelCanvas(W, H).fill(paper);
   c.rect(0, 0, W, 1, ink).rect(0, H - 1, W, H, ink).rect(0, 0, 1, H, ink).rect(W - 1, 0, W, H, ink);
   c.rect(1, 1, 6, H - 1, o.strip ?? 0x1d3f9a);
   c.text(text, 8, 2, 7, ink);
@@ -107,14 +107,14 @@ export function meshTexture(cols: number, rows: number, cell = 0x2b2d31, wire = 
 
 /** A round badge: a chrome ring, a dark blue field and a white diagonal. `aspect` = width / height of the surface so it stays round. */
 export function roundelTexture(aspect = 1, field = 0x1b3a6b, rim = 0xe8ecef): DecalTexture {
-  const c = new Canvas(aspect, 1);
+  const c = new PixelCanvas(aspect, 1);
   c.circle(aspect / 2, 0.5, 0.5, rim).circle(aspect / 2, 0.5, 0.4, field).line(aspect / 2 - 0.16, 0.3, aspect / 2 + 0.16, 0.7, 0.12, rim);
   return c.build();
 }
 
 /** A headlamp lens: a big projector and a smaller one, each a dark ring with a bright centre, and an amber indicator bar. `aspect` = width / height. */
 export function lampTexture(aspect: number, lens = 0xb8c4cc): DecalTexture {
-  const c = new Canvas(aspect, 1).fill(lens);
+  const c = new PixelCanvas(aspect, 1).fill(lens);
   const p = (cx: number, r: number) => c.ring(cx, 0.5, r * 0.8, r, 0x23272c).circle(cx, 0.5, r * 0.8, 0x8d9aa5).circle(cx, 0.5, r * 0.35, 0xe9eef2);
   p(aspect * 0.27, 0.42); p(aspect * 0.6, 0.3);
   c.rect(aspect * 0.8, 0.28, aspect * 0.96, 0.72, 0xd9992e);
@@ -123,7 +123,7 @@ export function lampTexture(aspect: number, lens = 0xb8c4cc): DecalTexture {
 
 /** A shield crest: a boss ring at the centre, a bolt along the axis and pairs of swept feathers above and below it, in one colour on see-through. `aspect` = width / height. */
 export function wingsTexture(aspect: number, color = 0xd8b04a): DecalTexture {
-  const c = new Canvas(aspect, 1), cx = aspect / 2, half = aspect / 2 - 0.03, rb = Math.min(0.12, half * 0.7);
+  const c = new PixelCanvas(aspect, 1), cx = aspect / 2, half = aspect / 2 - 0.03, rb = Math.min(0.12, half * 0.7);
   c.ring(cx, 0.5, rb * 0.62, rb, color).circle(cx, 0.5, rb * 0.25, color);
   c.line(cx, 0.9, cx, 0.5 + rb, 0.035, color).line(cx, 0.1, cx, 0.5 - rb, 0.035, color);
   for (const s of [-1, 1]) for (const up of [1, -1]) for (let j = 0; j < 4; j++) {

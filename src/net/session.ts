@@ -10,9 +10,17 @@
  * engine.onFrame((dt) => { net.control('player:' + net.id, controls(), dt); net.update(dt); });
  * net.on('boom', (p) => engine.explode(...p));   net.emit('boom', [4, 1, 9, 3]);
  * ```
+ *
+ * HOST MIGRATION: give every player the same `reconnect` and the game survives its host leaving. The longest-joined player opens the room again from their copy of the entities and
+ * facts, the others join them, and each keeps their id (so also their character and score). Anything only the host held (timers, plans) is not carried over unless it is in an entity or a fact.
+ * ```ts
+ * const join = (host: boolean) => connect({ app, room, host });
+ * const net = new NetSession(engine.entities, await join(host), { host, reconnect: join });
+ * net.onPromoted = () => { startReferee(); engine.keepRunning(); };
+ * ```
  * @experimental
  */
-import type { FieldBlend, Entities, EntityInfo, Spec, State } from './entities';
+import type { FieldBlend, Entities, EntityInfo, WorldSpec, EntityState } from './entities';
 import type { Transport } from './transport';
 
 export interface NetOptions {
@@ -26,7 +34,22 @@ export interface NetOptions {
    * Host: what each player is told about (default: everything). Called for every player and entity at each update; entities a player owns are always sent. With many players this
    * is what keeps the traffic down: `interest: (id, e, s) => near(engine.entities.read('player:' + id), s, 120)`. Facts and events are not filtered.
    */
-  interest?: (player: string, entity: EntityInfo, state: State) => boolean;
+  interest?: (player: string, entity: EntityInfo, state: EntityState) => boolean;
+  /**
+   * Turns on host migration: how to open a new connection to the same room, as its host or as a player. Give it to the host and to every player. Needs the full world on every
+   * machine, so do not combine it with `interest`.
+   */
+  reconnect?: (host: boolean) => Promise<Transport>;
+  /** This player's id, kept across reconnections (default with `reconnect`: a random one; without: what the transport gives). */
+  player?: string;
+  /** Migration: seconds the next in line has to open the room before the one after tries (default 15). */
+  hostWait?: number;
+  /** Migration: seconds a new host waits for the others before treating them as gone (default 15). */
+  grace?: number;
+  /** Migration: seconds between attempts to reconnect (default 1). */
+  retry?: number;
+  /** Migration: seconds of silence after which a player gives up on the host (default 5). */
+  hostTimeout?: number;
 }
 
 export interface NetStats {
@@ -41,16 +64,18 @@ export interface NetStats {
 }
 
 type Frame = [seq: number, dt: number, input: unknown];
-interface Sample { t: number; s: State }
+interface Sample { t: number; s: EntityState }
 
 type Message =
-  | { k: 'hi'; t: number; spec: Spec }
-  | { k: 's'; t: number; ack: number; e: [string, State][] }
-  | { k: 'spawn'; id: string; kind: string; owner: string | null; state: State }
+  | { k: 'hello'; player: string }
+  | { k: 'order'; host: string; players: string[] }
+  | { k: 'hi'; t: number; spec: WorldSpec; you: string }
+  | { k: 's'; t: number; ack: number; e: [string, EntityState][] }
+  | { k: 'spawn'; id: string; kind: string; owner: string | null; state: EntityState }
   | { k: 'despawn'; id: string }
   | { k: 'fact'; key: string; value?: unknown }
   | { k: 'ev'; name: string; data: unknown }
-  | { k: 'in'; t: number; f: [string, Frame[]][]; own: [string, State][] };
+  | { k: 'in'; t: number; f: [string, Frame[]][]; own: [string, EntityState][] };
 
 const STEP = 1 / 60;       // a predicting player's controls are applied in steps of this, whatever the frame rate
 const FULL_EVERY = 2;      // seconds between updates that carry everything
@@ -66,12 +91,36 @@ export class NetSession {
   onJoin: ((id: string) => void) | null = null;
   onLeave: ((id: string) => void) | null = null;
   onDisconnect: ((reason: string) => void) | null = null;
-  /** Client: the host's world has arrived. */
+  /** Client: the host's world has arrived (again after a migration). */
   onReady: (() => void) | null = null;
-  readonly host: boolean;
+  /** Migration: the host is gone and a new one is being arranged. */
+  onHostLost: (() => void) | null = null;
+  /** Migration: this machine is now the host. Start whatever only the host runs. */
+  onPromoted: (() => void) | null = null;
   readonly stats: NetStats = { players: 0, sent: 0, received: 0, roundTrip: 0, correction: 0 };
   /** Client: true once the host's world has arrived. */
   ready: boolean;
+  /** True while a new host is being arranged. */
+  migrating = false;
+
+  private hosting: boolean;
+  private options: NetOptions;
+  private player: string | null;
+  private closed = false;
+  /** Host: which player each connection is, and the other way round. */
+  private who = new Map<string, string>();
+  private conn = new Map<string, string>();
+  /** Host: connections that have not yet said who they are, and for how long. */
+  private waiting = new Map<string, number>();
+  /** Host, after a migration: players still to come back, and the time they have left. */
+  private expected = new Set<string>();
+  private graceLeft = 0;
+  /** Client: the host, and the players in the order they joined (the next host is first). */
+  private order: string[] = [];
+  private hostPlayer = 'host';
+  private silent = 0;
+  private rejoining = false;
+  private helloAcc = 0;
 
   private rate: number;
   private delay: number;
@@ -100,35 +149,110 @@ export class NetSession {
   private budget = new Map<string, number>();
   private applying = false;
 
-  constructor(readonly entities: Entities, readonly transport: Transport, o: NetOptions = {}) {
-    this.host = !!o.host;
-    this.ready = this.host;
+  constructor(readonly entities: Entities, public transport: Transport, o: NetOptions = {}) {
+    this.hosting = !!o.host;
+    this.options = o;
+    this.player = o.player ?? (o.reconnect ? 'u' + Math.random().toString(36).slice(2, 12) : null);
+    this.ready = this.hosting;
     this.rate = o.rate ?? 20;
     this.delay = o.delay ?? Math.max(0.1, 2 / this.rate);
     this.interest = o.interest;
-    transport.onMessage = (from, text) => this.receive(from, text);
-    transport.onPeer = (id, joined) => this.peer(id, joined);
-    transport.onClose = (reason) => { this.ready = false; this.onDisconnect?.(reason); };
-    if (this.host) {
-      this.unsubscribe = [
-        entities.onSpawn((e) => {
-          const state = entities.kind(e.kind).get(e.obj);
-          if (!this.interest) this.broadcast({ k: 'spawn', id: e.id, kind: e.kind, owner: e.owner, state });
-          else for (const p of this.peers) if (this.sees(p, e, state)) this.introduce(p, e, state);
-        }),
-        entities.onDespawn((id) => {
-          this.lastSent.delete(id);
-          this.buffers.delete(id);
-          if (!this.interest) this.broadcast({ k: 'despawn', id });
-          else for (const [p, k] of this.known) if (k.delete(id)) this.send(p, { k: 'despawn', id });
-        }),
-        entities.onFact((key, value) => this.broadcast({ k: 'fact', key, value })),
-      ];
-    }
+    this.attach(transport);
+    if (this.hosting) this.watch();
   }
 
-  /** This end's id: `'host'`, or what the transport gave. */
-  get id(): string { return this.transport.id; }
+  get host(): boolean { return this.hosting; }
+
+  private attach(transport: Transport): void {
+    this.transport = transport;
+    transport.onMessage = (from, text) => this.receive(from, text);
+    transport.onPeer = (id, joined) => this.peer(id, joined);
+    transport.onClose = (reason) => this.lost(reason);
+    this.silent = 0;
+    this.helloAcc = 0;
+    this.hello();
+  }
+
+  private detach(): void {
+    this.transport.onMessage = this.transport.onPeer = this.transport.onClose = null;
+    this.transport.close();
+  }
+
+  private hello(): void { if (!this.hosting && this.player) this.send('host', { k: 'hello', player: this.player }); }
+
+  /** Host: tell the players what is spawned, removed and set. */
+  private watch(): void {
+    const entities = this.entities;
+    this.unsubscribe = [
+      entities.onSpawn((e) => {
+        const state = entities.kind(e.kind).get(e.obj);
+        if (!this.interest) this.broadcast({ k: 'spawn', id: e.id, kind: e.kind, owner: e.owner, state });
+        else for (const p of this.peers) if (this.sees(p, e, state)) this.introduce(p, e, state);
+      }),
+      entities.onDespawn((id) => {
+        this.lastSent.delete(id);
+        this.buffers.delete(id);
+        if (!this.interest) this.broadcast({ k: 'despawn', id });
+        else for (const [p, k] of this.known) if (k.delete(id)) this.send(p, { k: 'despawn', id });
+      }),
+      entities.onFact((key, value) => this.broadcast({ k: 'fact', key, value })),
+    ];
+  }
+
+  private lost(reason: string): void {
+    if (this.closed || this.migrating) return;
+    this.ready = false;
+    if (this.hosting || !this.options.reconnect) { this.onDisconnect?.(reason); return; }
+    void this.migrate(reason);
+  }
+
+  private async migrate(reason: string): Promise<void> {
+    this.migrating = true;
+    this.detach();
+    this.onHostLost?.();
+    const o = this.options;
+    const at = this.order.indexOf(this.id), index = at < 0 ? this.order.length : at;
+    const wait = (o.hostWait ?? 15) * 1000, began = Date.now(), until = began + wait * (index + 2);
+    while (!this.closed && Date.now() <= until) {
+      // our turn to open the room once those before us have had theirs; if that is refused, someone else did, so join them
+      for (const asHost of Date.now() - began >= index * wait ? [true, false] : [false]) {
+        let next: Transport;
+        try { next = await o.reconnect!(asHost); } catch { continue; }
+        if (this.closed) { next.close(); return; }
+        this.migrating = false;
+        this.rejoining = !asHost;
+        if (asHost) this.promote(next); else { this.clearSession(); this.attach(next); }
+        return;
+      }
+      await new Promise((r) => setTimeout(r, (o.retry ?? 1) * 1000));
+    }
+    this.migrating = false;
+    this.onDisconnect?.(reason);
+  }
+
+  private clearSession(): void {
+    for (const m of [this.pending, this.unsent, this.held, this.buffers, this.lastSent, this.acked, this.budget, this.clientOffsets, this.known, this.joining, this.who, this.conn, this.waiting]) m.clear();
+    this.peers.clear();
+    this.offset = null;
+    this.fullAt = 0;
+  }
+
+  private promote(transport: Transport): void {
+    const old = this.hostPlayer, others = this.order.filter((p) => p !== this.id);
+    this.clearSession();
+    this.hosting = true;
+    this.ready = true;
+    this.hostPlayer = this.id;
+    this.expected = new Set(others);
+    this.graceLeft = this.options.grace ?? 15;
+    this.watch();
+    this.attach(transport);
+    this.onPromoted?.();
+    this.onLeave?.(old);
+  }
+
+  /** This player's id: `'host'` or what the transport gave; with `reconnect`, one that stays the same through a migration. */
+  get id(): string { return this.player ?? this.transport.id; }
   get players(): string[] { return [...this.peers]; }
 
   /**
@@ -185,7 +309,9 @@ export class NetSession {
 
   /** Call every frame after `control`: applies what arrived, moves remote things and sends updates. */
   update(dt: number): void {
+    if (this.migrating) return;
     this.time += dt;
+    this.follow(dt);
     for (const [id, b] of this.budget) this.budget.set(id, Math.min(BUDGET, b + dt));
     this.interpolate();
     this.sendAcc += dt;
@@ -198,47 +324,89 @@ export class NetSession {
 
   /** Stop listening and close the connection. */
   close(): void {
+    this.closed = true;
     for (const u of this.unsubscribe) u();
     this.unsubscribe = [];
-    this.transport.onMessage = this.transport.onPeer = this.transport.onClose = null;
-    this.transport.close();
+    this.detach();
     this.ready = false;
   }
 
+  /** The timers of joining and of migration. */
+  private follow(dt: number): void {
+    if (this.hosting) {
+      for (const [c, w] of this.waiting) { if (w + dt >= 3) { this.waiting.delete(c); this.admit(c, c); } else this.waiting.set(c, w + dt); }
+      if (this.expected.size && (this.graceLeft -= dt) <= 0) {
+        const gone = [...this.expected];
+        this.expected.clear();
+        for (const p of gone) this.onLeave?.(p);
+      }
+      return;
+    }
+    if (!this.ready) {
+      if (this.player && (this.helloAcc += dt) >= 1) { this.helloAcc = 0; this.hello(); }
+      // a room can still be held by a host that is frozen: after a migration, do not wait on it for ever
+      if (this.rejoining && (this.silent += dt) > (this.options.hostTimeout ?? 5)) this.lost('the new host did not answer');
+      return;
+    }
+    if (this.options.reconnect && (this.silent += dt) > (this.options.hostTimeout ?? 5)) this.lost('the host stopped answering');
+  }
+
   private send(to: string | null, m: Message): void {
-    const text = encode(m.k === 'in' ? { ...m, own: JSON.parse(JSON.stringify(m.own, rounded)) as [string, State][] } : m);
+    if (this.hosting && to !== null) to = this.conn.get(to) ?? to;
+    const text = encode(m.k === 'in' ? { ...m, own: JSON.parse(JSON.stringify(m.own, rounded)) as [string, EntityState][] } : m);
     this.stats.sent += text.length * (to === null ? this.peers.size : 1);
     this.transport.send(to, text);
   }
   private broadcast(m: Message): void { if (this.peers.size) this.send(null, m); }
 
   private peer(id: string, joined: boolean): void {
-    if (!this.host) return;
+    if (!this.hosting) return;
     if (joined) {
-      // the world first, then `peers`: what `onJoin` spawns is sent as ordinary spawns
-      const early: Message[] = [];
-      this.joining.set(id, early);
-      this.onJoin?.(id);
-      this.joining.delete(id);
-      const spec = this.entities.snapshot({ all: true });
-      if (this.interest) {
-        spec.entities = spec.entities.filter((s) => { const e = this.entities.info(s.id); return !!e && this.sees(id, e, s.state); });
-        this.known.set(id, new Set(spec.entities.map((s) => s.id)));
-      }
-      this.send(id, { k: 'hi', t: this.time, spec });
-      this.peers.add(id);
-      this.budget.set(id, BUDGET);
-      for (const m of early) this.send(id, m);
-    } else if (this.peers.delete(id)) {
-      this.budget.delete(id);
-      this.known.delete(id);
-      this.acked.delete(id);
-      this.onLeave?.(id);
+      if (this.options.reconnect) this.waiting.set(id, 0);       // they say who they are first, so a returning player is known
+      else this.admit(id, id);
+      return;
     }
+    this.waiting.delete(id);
+    const player = this.who.get(id);
+    if (player === undefined) return;
+    this.who.delete(id);
+    this.conn.delete(player);
+    this.peers.delete(player);
+    this.budget.delete(player);
+    this.known.delete(player);
+    this.acked.delete(player);
+    this.sendOrder();
+    this.onLeave?.(player);
   }
 
-  private sees(player: string, e: EntityInfo, s: State): boolean { return e.owner === player || this.interest!(player, e, s); }
-  private introduce(player: string, e: EntityInfo, state: State): void {
+  private admit(c: string, player: string): void {
+    this.who.set(c, player);
+    this.conn.set(player, c);
+    this.expected.delete(player);
+    // the world first, then `peers`: what `onJoin` spawns is sent as ordinary spawns
+    const early: Message[] = [];
+    this.joining.set(player, early);
+    // someone who still has things in the world is coming back, not joining
+    if (!(this.options.reconnect && this.entities.list().some((e) => e.owner === player))) this.onJoin?.(player);
+    this.joining.delete(player);
+    const spec = this.entities.snapshot({ all: true });
+    if (this.interest) {
+      spec.entities = spec.entities.filter((s) => { const e = this.entities.info(s.id); return !!e && this.sees(player, e, s.state); });
+      this.known.set(player, new Set(spec.entities.map((s) => s.id)));
+    }
+    this.send(player, { k: 'hi', t: this.time, spec, you: player });
+    this.peers.add(player);
+    this.budget.set(player, BUDGET);
+    for (const m of early) this.send(player, m);
+    this.sendOrder();
+  }
+
+  private sendOrder(): void {
+    if (this.options.reconnect) this.broadcast({ k: 'order', host: this.id, players: [...this.peers] });
+  }
+
+  private sees(player: string, e: EntityInfo, s: EntityState): boolean { return e.owner === player || this.interest!(player, e, s); }
+  private introduce(player: string, e: EntityInfo, state: EntityState): void {
     this.known.get(player)?.add(e.id);
     this.send(player, { k: 'spawn', id: e.id, kind: e.kind, owner: e.owner, state });
   }
@@ -251,8 +419,17 @@ export class NetSession {
     this.stats.received += text.length;
     let m: Message;
     try { m = JSON.parse(text) as Message; } catch { return; }
-    if (this.host) {
-      if (!this.peers.has(from)) return;
+    this.silent = 0;
+    if (this.hosting) {
+      if (m.k === 'hello') {
+        if (!this.waiting.delete(from)) return;
+        const p = m.player, free = typeof p === 'string' && /^[\w.:-]{1,64}$/.test(p) && p !== 'host' && p !== this.id && !this.conn.has(p);
+        this.admit(from, free ? p : from);
+        return;
+      }
+      const player = this.who.get(from);
+      if (player === undefined) return;
+      from = player;
       if (m.k === 'in') {
         for (const [id, f] of m.f) this.hostControls(from, id, f);
         if (m.own.length) {
@@ -265,13 +442,16 @@ export class NetSession {
       } else if (m.k === 'ev') this.dispatch(m.name, m.data, from);
       return;
     }
-    if (m.k === 'hi') {
+    if (m.k === 'order') { this.hostPlayer = m.host; this.order = m.players; }
+    else if (m.k === 'hi') {
+      if (this.player) this.player = m.you;
+      this.rejoining = false;
       this.offset = this.time - m.t;
       this.buffers.clear();
       this.entities.restore(m.spec);
       this.ready = true;
       this.onReady?.();
-    } else if (m.k === 's') this.clientState(m.t, m.ack, m.e);
+    } else if (m.k === 's') { if (this.ready) this.clientState(m.t, m.ack, m.e); }
     else if (m.k === 'spawn') { if (!this.entities.info(m.id)) this.entities.spawn(m.kind, m.state, { id: m.id, owner: m.owner }); }
     else if (m.k === 'despawn') { this.entities.despawn(m.id); this.buffers.delete(m.id); this.pending.delete(m.id); this.unsent.delete(m.id); this.held.delete(m.id); }
     else if (m.k === 'fact') this.entities.setFact(m.key, m.value);
@@ -305,7 +485,7 @@ export class NetSession {
   private sendState(): void {
     const full = this.time >= this.fullAt;
     if (full) this.fullAt = this.time + FULL_EVERY;
-    const changed: [string, State][] = [];
+    const changed: [string, EntityState][] = [];
     for (const e of this.entities.list()) {
       const s = this.entities.kind(e.kind).get(e.obj), key = encode({ k: 's', t: 0, ack: 0, e: [[e.id, s]] });
       if (!full && this.lastSent.get(e.id) === key) continue;
@@ -328,7 +508,7 @@ export class NetSession {
   }
 
   private sendControls(): void {
-    const f: [string, Frame[]][] = [], own: [string, State][] = [];
+    const f: [string, Frame[]][] = [], own: [string, EntityState][] = [];
     for (const [id, frames] of this.unsent) if (frames.length) { f.push([id, frames]); this.unsent.set(id, []); }
     for (const e of this.entities.list()) if (e.owner === this.id && this.entities.kind(e.kind).authority === 'owner') own.push([e.id, this.entities.kind(e.kind).get(e.obj)]);
     if (f.length || own.length) this.send('host', { k: 'in', t: this.time, f, own });
@@ -336,7 +516,7 @@ export class NetSession {
 
   private mine(e: EntityInfo): boolean { return e.owner === this.id; }
 
-  private clientState(t: number, ack: number, list: [string, State][]): void {
+  private clientState(t: number, ack: number, list: [string, EntityState][]): void {
     const o = this.time - t;
     this.offset = this.offset === null || o < this.offset ? o : this.offset + (o - this.offset) * 0.02;
     const seen = new Set<string>();
@@ -352,7 +532,7 @@ export class NetSession {
   }
 
   /** Client: take the host's word for our own entity, then apply the controls it has not seen yet. */
-  private reconcile(e: EntityInfo, s: State, ack: number): void {
+  private reconcile(e: EntityInfo, s: EntityState, ack: number): void {
     const k = this.entities.kind(e.kind);
     const p = this.pending.get(e.id) ?? [];
     while (p.length && p[0].seq <= ack) this.stats.roundTrip = this.time - p.shift()!.at;
@@ -362,7 +542,7 @@ export class NetSession {
     this.stats.correction = distance(before, k.get(e.obj));
   }
 
-  private push(id: string, t: number, s: State): void {
+  private push(id: string, t: number, s: EntityState): void {
     let b = this.buffers.get(id);
     if (!b) this.buffers.set(id, b = []);
     if (b.length && t <= b[b.length - 1].t) return;
@@ -387,8 +567,8 @@ export class NetSession {
 }
 
 /** FieldBlend two states field by field. */
-export function mix(a: State, b: State, k: number, blend: Partial<Record<string, FieldBlend>> = {}): State {
-  const out: State = {};
+export function mix(a: EntityState, b: EntityState, k: number, blend: Partial<Record<string, FieldBlend>> = {}): EntityState {
+  const out: EntityState = {};
   for (const f of Object.keys(b)) {
     const x = a[f], y = b[f], how = blend[f] ?? 'lerp';
     if (how === 'step' || x === undefined) out[f] = k < 1 ? x ?? y : y;
@@ -406,7 +586,7 @@ export function mix(a: State, b: State, k: number, blend: Partial<Record<string,
 }
 
 /** Distance between the first numeric-array fields of two states (positions, by convention). */
-function distance(a: State, b: State): number {
+function distance(a: EntityState, b: EntityState): number {
   for (const f of Object.keys(a)) {
     const x = a[f], y = b[f];
     if (Array.isArray(x) && Array.isArray(y) && typeof x[0] === 'number') return Math.hypot(...x.map((v: number, i: number) => v - (y[i] as number)));

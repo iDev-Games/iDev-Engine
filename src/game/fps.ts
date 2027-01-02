@@ -30,8 +30,15 @@ export class FpsController {
   leanRoll = 0.16;
   /** Where the eye is on the ground plane (the leaned position; equals x, z when not leaning). */
   eyeX = 0; eyeZ = 0;
-  /** Vertical field of view in degrees (default 72). A game zooms it when aiming: `fps.fov = 72 - 20 * viewmodel.aimT`. */
-  fov = 72;
+  /** Vertical field of view in RADIANS like every other camera (default 72 degrees). Aiming zoom: `fps.fov = (72 - 20 * viewmodel.aimT) * Math.PI / 180`. */
+  fov = (72 * Math.PI) / 180;
+  private warnedFov = false;
+  /** No field of view exceeds pi radians, so a larger number is degrees from before 0.11: convert it and say so. */
+  private fovRadians(): number {
+    if (this.fov <= Math.PI) return this.fov;
+    if (!this.warnedFov) { this.warnedFov = true; console.warn(`idev-engine: FpsController.fov is in radians since 0.11; ${this.fov} looks like degrees.`); }
+    return (this.fov * Math.PI) / 180;
+  }
   eyeHeight = 3.4;      // cells (0.5 m): a 1.7 m person
   /** Eye height while crouching (cells). */
   crouchEyeHeight = 2.0;
@@ -180,7 +187,7 @@ export class FpsController {
       const dirc: [number, number, number] = [Math.sin(this.yaw) * cpc, Math.sin(this.pitch), Math.cos(this.yaw) * cpc];
       const [lx, lz] = this.leaned();
       const eyec: [number, number, number] = [lx, yc, lz];
-      this.camera.override = { eye: eyec, target: [eyec[0] + dirc[0] * 10, eyec[1] + dirc[1] * 10, eyec[2] + dirc[2] * 10], fov: (this.fov * Math.PI) / 180, near: 0.25, roll: this.lean * this.leanRoll };
+      this.camera.override = { eye: eyec, target: [eyec[0] + dirc[0] * 10, eyec[1] + dirc[1] * 10, eyec[2] + dirc[2] * 10], fov: this.fovRadians(), near: 0.25, roll: this.lean * this.leanRoll };
       return;
     }
     if (moving) {
@@ -211,7 +218,7 @@ export class FpsController {
     const dir: [number, number, number] = [Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp];
     const [lx, lz] = this.leaned();
     const eye: [number, number, number] = [lx, y, lz];
-    this.camera.override = { eye, target: [eye[0] + dir[0] * 10, eye[1] + dir[1] * 10, eye[2] + dir[2] * 10], fov: (this.fov * Math.PI) / 180, near: 0.25, roll: this.lean * this.leanRoll };
+    this.camera.override = { eye, target: [eye[0] + dir[0] * 10, eye[1] + dir[1] * 10, eye[2] + dir[2] * 10], fov: this.fovRadians(), near: 0.25, roll: this.lean * this.leanRoll };
   }
 
   /** The eye's ground position with the lean applied (and kept out of walls); also stored in `eyeX` / `eyeZ`. */

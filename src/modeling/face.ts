@@ -1,6 +1,6 @@
 import type { LowPoly } from './lowpoly';
 import { kOf } from './lowpoly';
-import { Canvas, type DecalTexture } from './decals';
+import { PixelCanvas, type DecalTexture } from './decals';
 import type { Part, Vec3 } from './model';
 
 /**
@@ -69,7 +69,7 @@ export function faceStyle(o: FaceOptions = {}): Required<Omit<FaceOptions, 'seed
 
 /** The face as a decal texture (canvas units are texels: `res`), the eyes at 0.63 of its height, the nose tip, the mouth: see `FaceOptions`. */
 export function faceTexture(o: FaceOptions = {}): { texture: DecalTexture; res: [number, number] } {
-  const f = faceStyle(o), res = o.res ?? [30, 38], [W, H] = res, shade = mix(f.skin, 0x1a0e08, 0.35), white = 0xf2f1ee, c = new Canvas(W, H);
+  const f = faceStyle(o), res = o.res ?? [30, 38], [W, H] = res, shade = mix(f.skin, 0x1a0e08, 0.35), white = 0xf2f1ee, c = new PixelCanvas(W, H);
   const eyeY = H * 0.63, ew = W * f.eyeSize, eh = H * f.eyeOpen;
   for (const side of [-1, 1]) {
     const ex = W * (0.5 + side * f.eyeSpacing);

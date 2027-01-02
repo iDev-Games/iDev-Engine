@@ -193,15 +193,19 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
 
 <section>
   <div class="wrap">
-    <h2>New in 0.10: play together</h2>
-    <p class="sub">Multiplayer and saved games, with the same game code in three setups.</p>
-    <ul class="tick">
-      <li><b>Directly between browsers, with no server of yours to run.</b> One player hosts, friends join by room name over WebRTC. Public relays or an invite code introduce them.</li>
-      <li><b>Through a small relay</b> (<code>idev-engine relay</code>) when two networks cannot connect directly.</li>
-      <li><b>On a dedicated Node server</b> (<code>idev-engine/server</code>) for worlds that stay on, with sign-in and saving.</li>
-      <li><b>Your save file is the same data.</b> Describe your things as <code>engine.entities</code>, then <code>snapshot()</code> and <code>restore()</code>.</li>
+    <h2>New in 0.11: getting ready for 1.0</h2>
+    <p class="sub">Names and units are being made consistent now, so that 1.0 can keep them. Some of this breaks existing code.</p>
+    <ul class="tick warn">
+      <li><code>FpsController.fov</code> is in radians, like every other field of view.</li>
+      <li>Vehicle sound <code>speed</code> and <code>slip</code> are in cells a second, not metres a second.</li>
+      <li><code>Engine.create(canvas, { material })</code> is now <code>{ particleMaterial }</code>.</li>
+      <li><code>engine.fluid</code> is gone (use <code>engine.renderer</code>); <code>engine.boat</code> and <code>engine.timer</code> are private.</li>
+      <li><code>State</code>, <code>Spec</code> and <code>Canvas</code> are now <code>EntityState</code>, <code>WorldSpec</code> and <code>PixelCanvas</code>.</li>
     </ul>
-    <p class="sub">Try <a href="examples/net.html">Gold rings</a>. Honest limits: if the host leaves the game ends, some pairs of networks cannot connect directly, and it has not yet been tried across many real ones.</p>
+    <ul class="tick">
+      <li><b>Host migration.</b> If the player hosting leaves, another takes over and the game carries on, scores and all.</li>
+      <li><b>A stated, checked promise.</b> What is stable is listed, and a check fails if it changes. Tools are now in <code>idev-engine/tools</code> and demo content in <code>idev-engine/advanced</code>; the old imports work until 0.12.</li>
+    </ul>
   </div>
 </section>
 
@@ -229,6 +233,10 @@ legion.blast([64, 4, 64], 40);        // nearby soldiers become GPU
         <img src="img/inspector.png" alt="A contact sheet of a procedurally generated person" loading="lazy" />
         <div class="body"><span class="tag">Procedural modelling</span><h3>A modelling language in code</h3>
           <p>Lofts, patches, limbs and cloth, subdivision with creases, boolean cuts and a distance-field sculptor compose into skinned characters, cars, rifles and buildings. A built-in inspector renders contact sheets, checks proportions against real ones and compares silhouettes with a reference photo.</p></div>
+      </a>
+      <a class="card" href="examples/net.html" style="color:inherit;text-decoration:none">
+        <img src="img/net.jpg" alt="Two players collecting gold rings" />
+        <div class="body"><span class="tag">Multiplayer</span><h3>Play together</h3><p>Directly between browsers with no server of yours, through a small relay, or on a dedicated Node server. Your save file is the same data. If the host leaves, another player can take over.</p></div>
       </a>
       <a class="card" href="examples/world.html" style="color:inherit;text-decoration:none">
         <img src="img/world.jpg" alt="A village in the endless generated world, with villagers, a fenced house and forest" loading="lazy" />
@@ -353,13 +361,13 @@ engine.start();</code></pre>
 <section>
   <div class="wrap two">
     <div>
-      <h2>Status: v0.10.0 preview</h2>
+      <h2>Status: v0.11.0 preview</h2>
       <p class="sub" style="margin-bottom:12px">It is early. We would rather tell you what does not work yet.</p>
       <ul class="tick warn">
-        <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), in-game text input, AI behaviours and navmesh for characters, drivable planes and boats, host migration and lag compensation in multiplayer, water that flows over terrain, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), your own ground photos as splat layers and a snow layer (terrain splatting uses four generated layers), replacing models and textures by name (sounds can be replaced), and 2D or sprites.</li>
+        <li>Not built yet: KTX2 compressed glTF (meshopt works; Draco takes your own decoder), in-game text input, AI behaviours and navmesh for characters, drivable planes and boats, lag compensation in multiplayer, water that flows over terrain, mesh level of detail, exact convex-hull colliders for the rigid-body world (any mesh can be approximated with boxes), your own ground photos as splat layers and a snow layer (terrain splatting uses four generated layers), replacing models and textures by name (sounds can be replaced), and 2D or sprites.</li>
         <li>Player-versus-rubble collision (<code>PlayerCollider</code>) is a single-player helper: it maps the solids around one player and is not meant for crowds.</li>
         <li>Crowd ragdolls run on the GPU by the thousand but are passive: they fall and lie down, collide with the ground only, and do not get up. A single person can also fall as a CPU ragdoll (<code>RigRagdoll</code>); the balancing ragdoll is a CPU solver for one hero character.</li>
-        <li>The API is not stable yet and will change before 1.0 (the main entry point is the supported surface; <code>idev-engine/advanced</code> has no promise).</li>
+        <li>Parts of the API will still change before 1.0 (the AI guide lists what is stable; <code>idev-engine/advanced</code> has no promise).</li>
         <li>Numbers above come from one GPU (an NVIDIA RTX 4070), not a hardware survey. Run <code>npm run gpu-report</code> and send us the JSON to help.</li>
       </ul>
     </div>

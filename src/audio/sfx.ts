@@ -573,6 +573,7 @@ export class Sfx {
    * pulse train at the FIRING rate (a four-cylinder fires twice a revolution) with an octave above and below, through the resonances of an exhaust, a slow wobble in the idle, and an intake hiss
    * that opens with the throttle. The pitch follows the revs, the level and the brightness follow the load. Pass `null` to switch it off.
    */
+  /** @deprecated use `audio.vehicle()`, the fuller car sound. */
   setEngine(speed: number | null, load = 0) {
     if (speed === null) { if (this.motor) this.motor.gain.gain.setTargetAtTime(0, this.ctx!.currentTime, 0.1); return; }
     const c = this.ensure();

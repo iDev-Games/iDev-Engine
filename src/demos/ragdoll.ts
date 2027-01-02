@@ -2,7 +2,7 @@ import { ArticulatedWorld, qaxis, qconj, qmul, qnorm, qrot, type Body, type Q, t
 import { buildDummy, DUMMY, J, type DummyBodies } from '../modeling/dummy';
 import { SoftMesh } from '../render/softMesh';
 import type { ParticleWorld } from '../physics/particles';
-import type { FluidRenderer } from '../render/fluidRenderer';
+import type { SceneRenderer } from '../render/fluidRenderer';
 import type { OrbitCamera } from '../render/camera';
 
 const BONE_BASE = 1500;        // body slots (in the rigid-body buffer) the skinned mesh reads its bones from
@@ -66,16 +66,16 @@ export class Ragdoll {
   private mesh!: SoftMesh;
   private writeBuf = new Float32Array(12);
 
-  private constructor(private device: GPUDevice, private world: ParticleWorld, private fluid: FluidRenderer, private camera: OrbitCamera) {
+  private constructor(private device: GPUDevice, private world: ParticleWorld, private fluid: SceneRenderer, private camera: OrbitCamera) {
     this.d = buildDummy();
     this.w.bodies.push(...this.d.bodies);
     this.w.joints.push(...this.d.joints);
   }
 
   /** `Ragdoll.create(engine)` (preferred) or `Ragdoll.create(device, world, renderer, camera)`. */
-  static async create(engine: { device: GPUDevice; world: ParticleWorld; renderer: FluidRenderer; camera: OrbitCamera }): Promise<Ragdoll>;
-  static async create(device: GPUDevice, world: ParticleWorld, renderer: FluidRenderer, camera: OrbitCamera): Promise<Ragdoll>;
-  static async create(a: GPUDevice | { device: GPUDevice; world: ParticleWorld; renderer: FluidRenderer; camera: OrbitCamera }, w?: ParticleWorld, f?: FluidRenderer, c?: OrbitCamera): Promise<Ragdoll> {
+  static async create(engine: { device: GPUDevice; world: ParticleWorld; renderer: SceneRenderer; camera: OrbitCamera }): Promise<Ragdoll>;
+  static async create(device: GPUDevice, world: ParticleWorld, renderer: SceneRenderer, camera: OrbitCamera): Promise<Ragdoll>;
+  static async create(a: GPUDevice | { device: GPUDevice; world: ParticleWorld; renderer: SceneRenderer; camera: OrbitCamera }, w?: ParticleWorld, f?: SceneRenderer, c?: OrbitCamera): Promise<Ragdoll> {
     const [device, world, fluid, camera] = 'world' in a ? [a.device, a.world, a.renderer, a.camera] as const : [a, w!, f!, c!] as const;
     const r = new Ragdoll(device, world, fluid, camera);
     r.mesh = await SoftMesh.create(device, world.softBuffers, DUMMY, { kind: 'bones', base: BONE_BASE }, 'dummy');

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.11.0
+
+Making the API ready to be fixed for 1.0.
+
+**Breaking changes:**
+
+- `FpsController.fov` is in radians, like every other field of view. A value above pi is taken as degrees and warns once.
+- Vehicle sound: `speed` and `slip` are in cells a second (they were metres a second: double your numbers). Nothing warns about this one.
+- `Engine.create(canvas, { material })` is now `{ particleMaterial }`.
+- `engine.fluid` is gone (use `engine.renderer`), and the class `FluidRenderer` is now `SceneRenderer`.
+- `engine.boat` and `engine.timer` are private.
+- Types `State` and `Spec` (entities) are now `EntityState` and `WorldSpec`.
+- The decal painter `Canvas` is now `PixelCanvas`.
+
+`audio.setEngine` is deprecated in favour of `audio.vehicle()`.
+
+**New:**
+
+- Host migration: give `NetSession` a `reconnect` function and the game survives its host leaving. Players keep their id, character and score.
+- Two new entries: `idev-engine/tools` (model checking, the sound lab) and `idev-engine/advanced` now also holds the demo models and internals. The old imports from `idev-engine` work until 0.12.
+- API tiers (`tools/api-tiers.json`) and a check that fails when a stable signature changes (`npm run api`).
+- `idev-engine net --host-leaves`.
+- The example `net.ts` carries on when its host leaves.
+
+**Fixed:**
+
+- `webSocketTransport` waited for ever if the connection closed before the server's welcome (also in 0.10.0).
+- The relay drops connections that stop answering, and gives a room to a new host if the old one has gone silent.
+
 ## 0.10.0
 
 Multiplayer and saved games, and nothing else. Other things once planned for this release (the UI toolkit with text input, navmesh and AI behaviours, plane and boat, understorey and biomes, mobile tiers measured on a real device, flowing water and the API freeze) are not in it; they move to 0.11 or later.

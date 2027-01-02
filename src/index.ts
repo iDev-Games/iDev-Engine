@@ -7,23 +7,22 @@
  *   const legions = await engine.addCrowd('legionary', 2000);
  *   engine.start();
  *
- * API STABILITY (before 1.0)
- *   STABLE        what this file exports under "stable": changes only with a deprecation period and a CHANGELOG entry.
- *   EXPERIMENTAL  exported here for convenience but still moving: expect breaking changes in minor versions.
- *   ADVANCED      `import ... from 'idev-engine/advanced'` (src/advanced.ts): renderer internals, demo classes, extra models.
- *                 No stability promise.
- * The full list with notes is in docs/AI_GUIDE.md ("API stability").
+ * API STABILITY
+ *   STABLE        listed in `tools/api-tiers.json` and recorded in `tools/api-stable.txt`: `npm run api` fails if a recorded signature changes or goes.
+ *   EXPERIMENTAL  everything else here: may change in a minor version.
+ *   TOOLS         `idev-engine/tools`: model checking and the sound lab.
+ *   ADVANCED      `idev-engine/advanced`: renderer internals, demo content. No promise.
  */
 
 // ================================================================================================
-//  STABLE
+//  MAIN EXPORTS (the tier of each name is in tools/api-tiers.json)
 // ================================================================================================
 
 // ---- the one-stop facade ---------------------------------------------------------------------------
 export { Engine, type EngineOptions, type EngineStatus } from './engine';
 
 // ---- multiplayer and saved worlds (new in 0.10, experimental) -------------------------------------------
-export { Entities, type EntityKind, type EntityInfo, type Spec, type SpecEntity, type FieldBlend, type State } from './net/entities';
+export { Entities, type EntityKind, type EntityInfo, type WorldSpec, type SpecEntity, type FieldBlend, type EntityState } from './net/entities';
 export { NetSession, mix, type NetOptions, type NetStats } from './net/session';
 export { connect, PUBLIC_MATCHMAKER, type ConnectOptions } from './net/connect';
 export { loopback, webSocketTransport, type Transport, type Loopback, type LoopbackOptions } from './net/transport';
@@ -33,18 +32,25 @@ export { nostrTransport, DEFAULT_RELAYS, type RoomOptions } from './net/signal';
 // ---- crowds and animation ---------------------------------------------------------------------------
 export { Crowd, STATE, type SoldierInit } from './crowd/crowd';
 export { CLIP, type ClipDef, type JointAnim } from './animation/clips';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { UNITS, EXTRA_MODELS, findUnit, type UnitSpec } from './modeling/registry';
 export { lowPolyTree, TREE_JOINTS, type TreeParams } from './modeling/lowpolyTree';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyDefender, DEFENDER_JOINTS, DEFENDER_VEHICLE } from './modeling/lowpolyDefender';
 export { PolyMesh, type PolyData } from './modeling/polymesh';
 export { sculptPerson, personFields, type SculptPersonOptions } from './modeling/personSculpt';
 export { fpsArm, fpsPoseAngles, FPS_POSES, FPS_WRIST, type FpsArmOptions } from './modeling/fpsArms';
 export { ModelStage, type FinishOptions } from './modeling/stage';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { marksmanHigh } from './modeling/marksmanHigh';
 export { bakeAO, bakeCurvature, wearColors, shadeColors, vertexNormals, type BakeMesh, type AOOptions } from './modeling/bake';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyCarLab } from './modeling/lowpolyCarLab';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyHatchback, CAR_JOINTS, CAR_VEHICLE, CAR_PARAMS, CAR_DEFAULTS, type CarParams } from './modeling/lowpolyCar';
+// MOVED to idev-engine/tools; importing from here goes away in 0.12.
 export { edgeMapFromGray, edgeMapFromRGBA, edgeF1, fitModel, type FitParam, type FitTarget, type FitResult } from './modeling/fit';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { FOOTMAN, FOOTMAN_LOW, RIFLEMAN, RIFLEMAN_LOW, ARCHER, ARCHER_LOW, LEGIONARY, LEGIONARY_LOW } from './modeling/humanoid';
 export { FOOTMAN_CLIPS, RIFLEMAN_CLIPS, ARCHER_CLIPS, LEGIONARY_CLIPS, LEGIONARY_CLOTH, withCloth, sampleKeys, packClips, MAX_JOINTS, type Key } from './animation/clips';
 
@@ -73,15 +79,23 @@ export { meshCollider, type MeshColliderOptions, type MeshColliderResult } from 
 export { CharacterController, type CharacterOptions } from './physics/character';
 export { Vehicle, type VehicleOptions } from './physics/vehicle';
 export { DayNight, type DayNightOptions, type SkyTarget } from './world/daynight';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyRifle, RIFLE_JOINTS } from './modeling/lowpolyRifle';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyInfectedArm, ARM_JOINTS } from './modeling/lowpolyArm';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyTracedDefender, LOWPOLYTRACEDDEFENDER_JOINTS } from './modeling/lowpolyTracedDefender';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyMarksman, MARKSMAN_JOINTS, MARKSMAN_VIEW, MARKSMAN_MUZZLE } from './modeling/lowpolyMarksman';
+// MOVED to idev-engine/tools; importing from here goes away in 0.12.
 export { traceTube, traceHull, silhouetteCurves, maskFromRGBA, skinMask, components, rowRuns, type Mask, type TraceOptions, type TraceResult } from './modeling/trace';
 export { PersonAnimator, type BodyInput } from './world/personAnimator';
 export { PersonFace, type FaceInput, type FacePose } from './world/personFace';
+// MOVED to idev-engine/tools; importing from here goes away in 0.12.
 export { modelProfile, faceLandmarks, findLandmarks, compareLandmarks, type Profile, type Landmark, type LandmarkSpec, type LandmarkDiff } from './modeling/landmarks';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyMannequin } from './modeling/lowpolyMannequin';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyFigure, type LowPolyFigureOptions } from './modeling/lowpolyFigure';
 export { lowPolyPerson, personLook, scaleModel, type PersonOptions } from './modeling/person';
 export { addFace, faceTexture, faceStyle, type FaceOptions } from './modeling/face';
@@ -90,6 +104,7 @@ export { makeRig, spawnAnimal, type Rig, type MakeRigOptions, type SpawnAnimalOp
 export { makePersona, villageName, greeting, answer, compassWord, TOPICS, Npc, Animal, poseVillager, poseDeer, poseRabbit, poseBird, poseDuck, type Persona, type Job, type DialogueCtx, type NpcEnv, type AnimalEnv, type Species, type Pose, type Euler } from './world/life';
 export { fenceModel, wallModel, lampModel, signModel, wellModel, type PropModel, type PropKind } from './world/props';
 export { WorldGen, lakeGeometry, lakeRadius, type WorldGenOptions, type BuildingSite, type RuinSite, type LakeSite, type PropSite } from './world/worldgen';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { hideLoading, loadStep, loadLog, loadLongTasks } from './core/loading';
 export { buildingMaterials } from './world/buildingMaterials';
 export { buildRuin, Ruin, type RuinModel } from './world/ruins';
@@ -100,8 +115,11 @@ export { SoftBody, type SoftBodyOptions } from './physics/softbody';
 export { Gearbox, type GearboxOptions, type GearState } from './physics/gearbox';
 export { Sfx } from './audio/sfx';
 export { Ambience, type AmbienceState } from './audio/ambience';
+// MOVED to idev-engine/tools; importing from here goes away in 0.12.
 export { soundMetrics, spectrogram, soundLint, compareSounds, thirdOctave, encodeWav, decodeWav, fft, type SoundMetrics, type LintTarget, type SoundLintIssue } from './audio/analyze';
+// MOVED to idev-engine/tools; importing from here goes away in 0.12.
 export { SOUND_CATALOG, soundNames, type SoundSpec } from './audio/catalog';
+// MOVED to idev-engine/tools; importing from here goes away in 0.12.
 export { fitRecipe, refineRecipe, recipeToCode, bandEdges, type SoundRecipe, type RecipeLayer, type FitOptions } from './audio/recipe';
 export { layoutSpeech, type Syllable } from './audio/speech';
 export { Input } from './input/input';
@@ -112,6 +130,7 @@ export { UI, Widget, Bar, Label, makeTextMesh, type TextOptions, type Anchor } f
 export { Effects, type EffectStyle, type BurstOptions, type Emitter } from './render/effects';
 export { Budget, type BudgetLevel, type BudgetStatus } from './core/budget';
 export { PhysicsWorld, RigidBody, BallJoint, ConeJoint, HingeJoint, DistanceJoint, FixedJoint, type ShapeDef, type SimpleShape, type CompoundChild, type BodyOptions, type RayBodyHit, type GroundSurface } from './physics/bodies';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { splatAtlas, SPLAT_TILE, SPLAT_PAD, SPLAT_ATLAS, ALBEDO_MEAN } from './render/splatTextures';
 export { Terrain, type TerrainOptions, type TerrainPalette, type TerrainLayer } from './render/terrain';
 export { Environment, brightestDirection, parseHDR, gradientEquirect, type EquirectImage, type GradientOptions, type EnvironmentOptions } from './render/environment';
@@ -126,12 +145,15 @@ export { voxelizeModel, type VoxelSet, type VoxelizeOptions } from './modeling/v
 export * as sdf from './modeling/sdf';
 export type { Blend } from './modeling/model';
 export { LowPoly, ringPoints, ringZ, ringX, rounded, kOf, iNear, sharpIndices, subdivideRings, type Section, type PartOptions, type SubdivideOptions } from './modeling/lowpoly';
+// MOVED to idev-engine/tools; importing from here goes away in 0.12.
 export { lintModel, lintSurfaces, lintSmoothness, type LintIssue, type SurfaceIssue, type SmoothIssue } from './modeling/lint';
 export { capRings, insertRings, cellsInPolygon, polygonBounds, carveRings, type Cutter } from './modeling/shapeTools';
 export { csg, type CsgOp, type CsgPolygon } from './modeling/csg';
+// MOVED to idev-engine/tools; importing from here goes away in 0.12.
 export { rasterize, maskIoU, normalizeMask, normalizeGray, type RasterResult } from './modeling/raster';
-export { Canvas, CLEAR, textWidth, plateTexture, plateRes, slatTexture, meshTexture, roundelTexture, lampTexture, wingsTexture, type DecalTexture, type Texel } from './modeling/decals';
+export { PixelCanvas, CLEAR, textWidth, plateTexture, plateRes, slatTexture, meshTexture, roundelTexture, lampTexture, wingsTexture, type DecalTexture, type Texel } from './modeling/decals';
 export { smoothNormals } from './modeling/model';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { lowPolyBrawler, lowPolyLegionary, LOWPOLY_JOINTS, type LowPolyHumanOptions } from './modeling/lowpolyHuman';
 
 // ---- active ragdoll --------------------------------------------------------------------------------
@@ -148,6 +170,7 @@ export { Decals, decalPixels, type DecalKind, type DecalOptions } from './render
 // ================================================================================================
 
 /** @experimental GPU physics world: destructible solids, grains, water. The surface will be tidied before 1.0. */
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { ParticleWorld, substepsFor, packParticleColor, type Material as PhysicsMaterial } from './physics/particles';
 export { OccupancyGrid } from './physics/occupancy';
 export { MusicPlayer, songStep, type Song, type SongTrack, type Instrument } from './audio/music';
@@ -158,18 +181,23 @@ export { ParticleOwnership, Owner, boxSlots, MAX_OWNERS, MAX_OWNER_PARTS, MAX_TO
 /** @experimental keeps a first-person player out of walls and rubble and lets them climb low rubble (reads solids back from the GPU). */
 export { PlayerCollider, type PlayerColliderOptions } from './physics/playerCollider';
 /** @experimental the CPU articulated-body solver under Ragdoll, and its quaternion helpers. */
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { ArticulatedWorld, Body, qmul, qconj, qnorm, qrot, qaxis, qfromto, qlog, type Joint, type Sphere, type Contact, type V3, type Q } from './physics/articulated';
 /** @experimental skinned render meshes that follow physics nodes or bones. */
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { SoftMesh, type SkinBinding, type SoftBuffers } from './render/softMesh';
 /** @experimental the orbit camera (also exposes `override` for first-person cameras). */
 export { OrbitCamera } from './render/camera';
 /** @experimental castle siege coordinator (armies, defenders, guns). */
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { Siege, type SiegeConfig, type Era } from './battle/siege';
 
 // ---- foliage: procedural trees, grass and plant fields (see docs/AI_GUIDE.md "Foliage")
 export { planRoute, roadNetwork, type RouteGround, type RouteOptions, type NetworkOptions } from './world/routes';
 export { generateTree, leafTexture, TREE_SPECIES, type TreeSpecies, type TreeLevel, type TreeOptions, type TreeGeometry } from './foliage/tree';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { GpuInstancePlacer, CandidateBuffer } from './foliage/gpuInstances';
+// MOVED to idev-engine/advanced; importing from here goes away in 0.12.
 export { ImpostorAtlas, ImpostorBatch, octEncode, octDecode } from './foliage/impostor';
 export { grassTuft, type GrassOptions } from './foliage/grass';
 export { generateRock, generateBush, flowerPatch, reedClump, lilyPad, mushroomCluster, fallenLog, type RockOptions, type BushOptions, type BushGeometry, type SceneryGeometry } from './foliage/scenery';

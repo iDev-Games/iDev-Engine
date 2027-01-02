@@ -1,7 +1,7 @@
 import type { Environment } from './environment';
 import { lookAt, mul, normalize, ortho, type Vec3 } from '../core/math';
 
-/** The default sun (direction TOWARDS the sun, roughly unit length). The live value is `FluidRenderer.sun`, written into the camera uniform. */
+/** The default sun (direction TOWARDS the sun, roughly unit length). The live value is `SceneRenderer.sun`, written into the camera uniform. */
 const SUN: Vec3 = [0.5, 0.69, 0.44];
 
 /**

@@ -11,7 +11,7 @@ For an AI assistant (or a person) starting a game with `npm i idev-engine`. Read
 | Length | **1 unit = 0.5 m** (the engine calls it a "cell"). A person's eye is 3.4 high, a car is about 9 long. Models, terrain, physics and the camera all use it. |
 | Axes | **Y is up**, right-handed. Yaw 0 looks along **+Z**; the camera's right-hand side is then **-X**. `heading` of an animal or crowd member: radians about Y, 0 faces +Z. |
 | Angles | Radians. Rotations are quaternions `[x, y, z, w]`; `Object3D.setEuler(x, y, z)` and `eulerQuat(x, y, z)` turn Euler angles (X then Y then Z) into one. |
-| **Field of view** | **Radians almost everywhere, degrees in ONE place.** `engine.camera.fov` (`OrbitCamera`, default 50 degrees = `50 * Math.PI / 180`), `camera.override = { eye, target, fov }`, `perspective(fovY, ...)`, `rasterize(def, { fov })` (0 = orthographic) and every `angle` of a light or joint are RADIANS. `FpsController.fov` is in **DEGREES** (default 72; it converts for you: `fps.fov = 72 - 20 * aim`). Vertical field of view in all cases. |
+| **Field of view** | **Radians everywhere.** `engine.camera.fov` (`OrbitCamera`, default 50 degrees = `50 * Math.PI / 180`), `camera.override = { eye, target, fov }`, `perspective(fovY, ...)`, `rasterize(def, { fov })` (0 = orthographic) and every `angle` of a light or joint are RADIANS. `FpsController.fov` too (default 72 degrees = `72 * Math.PI / 180`; before 0.11 it took degrees). Vertical field of view in all cases. |
 | Matrices | Column-major 4x4 (`Float32Array(16)`, translation in 12..14), like WebGL / glTF. |
 | Time | Seconds. `engine.onFrame((dt, t) => ...)`: `dt` is capped at 0.1 s. Physics runs on a fixed 1/60 s tick. |
 | Gravity | -19.62 units/s^2 in the rigid-body world (= 9.81 m/s^2). The first-person controller uses 38 for a snappier jump. |
@@ -142,7 +142,7 @@ Runnable examples are in `docs/examples/` (see its INDEX.md): copy a page and it
 
 ## Multiplayer
 
-`engine.entities.define(kind, { spawn, despawn, get, set, control })`, then `new NetSession(engine.entities, await connect({ app, room, host }), { host })`; each frame `net.control(myEntity, keys, dt); net.update(dt)`. No server needed. The host calls `engine.keepRunning()`. Read docs/guide ("Multiplayer and saved games") first, and copy `docs/examples/net.ts`.
+`engine.entities.define(kind, { spawn, despawn, get, set, control })`, then `new NetSession(engine.entities, await connect({ app, room, host }), { host })`; each frame `net.control(myEntity, keys, dt); net.update(dt)`. No server needed. The host calls `engine.keepRunning()`. Pass `reconnect` so the game survives the host leaving. Read docs/guide ("Multiplayer and saved games") first, and copy `docs/examples/net.ts`.
 
 ## 5. Gotchas that cost time
 

@@ -18,9 +18,9 @@
 /** How a field is drawn between two network updates: `lerp` numbers and arrays of numbers (default), `angle` radians by the short way, `quat` a quaternion, `step` no blending. */
 export type FieldBlend = 'lerp' | 'angle' | 'quat' | 'step';
 
-export type State = Record<string, unknown>;
+export type EntityState = Record<string, unknown>;
 
-export interface EntityKind<T = unknown, S extends object = State, I = unknown> {
+export interface EntityKind<T = unknown, S extends object = EntityState, I = unknown> {
   /** Make the object (meshes, bodies) for this state. */
   spawn(state: S, id: string): T;
   /** Remove what `spawn` made. */
@@ -43,12 +43,12 @@ export interface EntityKind<T = unknown, S extends object = State, I = unknown> 
 }
 
 export interface EntityInfo<T = unknown> { id: string; kind: string; owner: string | null; obj: T }
-export interface SpecEntity { id: string; kind: string; owner?: string; state: State }
+export interface SpecEntity { id: string; kind: string; owner?: string; state: EntityState }
 /** A whole game as data. `v` is the format version. */
-export interface Spec { v: 1; entities: SpecEntity[]; facts: Record<string, unknown> }
+export interface WorldSpec { v: 1; entities: SpecEntity[]; facts: Record<string, unknown> }
 
 export class Entities {
-  private kinds = new Map<string, EntityKind<unknown, State, unknown>>();
+  private kinds = new Map<string, EntityKind<unknown, EntityState, unknown>>();
   private live = new Map<string, EntityInfo>();
   /** Entries of kinds this program does not know: kept so that saving again does not lose them. */
   private unknown = new Map<string, SpecEntity>();
@@ -59,12 +59,12 @@ export class Entities {
   private factSubs: ((key: string, value: unknown) => void)[] = [];
 
   /** Register how a kind of thing is made, read and written. */
-  define<T, S extends object = State, I = unknown>(name: string, kind: EntityKind<T, S, I>): this {
-    this.kinds.set(name, kind as unknown as EntityKind<unknown, State, unknown>);
+  define<T, S extends object = EntityState, I = unknown>(name: string, kind: EntityKind<T, S, I>): this {
+    this.kinds.set(name, kind as unknown as EntityKind<unknown, EntityState, unknown>);
     return this;
   }
 
-  kind(name: string): EntityKind<unknown, State, unknown> {
+  kind(name: string): EntityKind<unknown, EntityState, unknown> {
     const k = this.kinds.get(name);
     if (!k) throw new Error(`Entities: no kind called "${name}" (defined: ${[...this.kinds.keys()].join(', ') || 'none'})`);
     return k;
@@ -76,7 +76,7 @@ export class Entities {
     let id = o.id;
     if (id === undefined) do id = `${kind}:${++this.serial}`; while (this.live.has(id) || this.unknown.has(id));
     if (this.live.has(id)) throw new Error(`Entities: "${id}" already exists`);
-    const obj = k.spawn(state as State, id);
+    const obj = k.spawn(state as EntityState, id);
     const e: EntityInfo = { id, kind, owner: o.owner ?? null, obj };
     this.live.set(id, e);
     this.unknown.delete(id);
@@ -101,14 +101,14 @@ export class Entities {
     return kind === undefined ? all : all.filter((e) => e.kind === kind);
   }
   /** The current state of an entity as data. */
-  read<S extends object = State>(id: string): S | null {
+  read<S extends object = EntityState>(id: string): S | null {
     const e = this.live.get(id);
     return e ? (this.kind(e.kind).get(e.obj) as S) : null;
   }
   write(id: string, state: object): boolean {
     const e = this.live.get(id);
     if (!e) return false;
-    this.kind(e.kind).set(e.obj, state as State);
+    this.kind(e.kind).set(e.obj, state as EntityState);
     return true;
   }
 
@@ -126,7 +126,7 @@ export class Entities {
   onFact(f: (key: string, value: unknown) => void): () => void { this.factSubs.push(f); return () => { this.factSubs = this.factSubs.filter((x) => x !== f); }; }
 
   /** The whole game as JSON-able data. `all` includes the fields a kind leaves out of saves (the network uses it). */
-  snapshot(o: { all?: boolean } = {}): Spec {
+  snapshot(o: { all?: boolean } = {}): WorldSpec {
     const entities: SpecEntity[] = [];
     for (const e of this.live.values()) {
       const k = this.kind(e.kind);
@@ -135,11 +135,11 @@ export class Entities {
       entities.push({ id: e.id, kind: e.kind, ...(e.owner === null ? {} : { owner: e.owner }), state });
     }
     entities.push(...this.unknown.values());
-    return JSON.parse(JSON.stringify({ v: 1, entities, facts: Object.fromEntries(this.facts) })) as Spec;
+    return JSON.parse(JSON.stringify({ v: 1, entities, facts: Object.fromEntries(this.facts) })) as WorldSpec;
   }
 
   /** Replace everything with what a snapshot describes. Entities of unknown kinds are kept aside and written out again by the next `snapshot`. */
-  restore(spec: Spec): void {
+  restore(spec: WorldSpec): void {
     if (!spec || spec.v !== 1) throw new Error(`Entities.restore: not a version 1 snapshot (v = ${(spec as { v?: unknown } | null)?.v})`);
     this.clear();
     for (const [k, v] of Object.entries(spec.facts ?? {})) this.setFact(k, v);

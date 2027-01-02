@@ -10,7 +10,7 @@ import { buildSync } from 'esbuild';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 const out = mkdtempSync(join(tmpdir(), 'idev-net-'));
 let failed = 0;
-for (const name of ['session', 'relay', 'server']) {
+for (const name of ['session', 'relay', 'server', 'migrate']) {
   const file = join(out, `${name}.mjs`);
   buildSync({ entryPoints: [join(here, `${name}.ts`)], bundle: true, platform: 'node', format: 'esm', outfile: file, logLevel: 'warning' });
   const r = spawnSync(process.execPath, [file, pathToFileURL(join(root, 'tools', 'netserver.mjs')).href, out], { cwd: root, encoding: 'utf8', timeout: 60_000 });

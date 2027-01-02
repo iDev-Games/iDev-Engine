@@ -1,7 +1,7 @@
 import { LowPoly, kOf, ringX, ringZ, sharpIndices, subdivideRings, type PartOptions } from './lowpoly';
 import type { JointDef, ModelDef, Vec3 } from './model';
 import type { FitParam } from './fit';
-import { Canvas, meshTexture, plateRes, plateTexture, roundelTexture, slatTexture } from './decals';
+import { PixelCanvas, meshTexture, plateRes, plateTexture, roundelTexture, slatTexture } from './decals';
 
 /**
  * A five-door hatchback (a 2010 Golf: 4.2 m long, 1.78 m wide, 1.48 m tall; 1 unit = 0.5 m) rebuilt from a measured reference sheet. The whole body is ONE loft whose rings
@@ -228,7 +228,7 @@ export function lowPolyHatchback(o: { paint?: number } & Partial<CarParams> = {}
     // the badge on the tailgate and the hatch's lower edge (a U round the plate: the tailgate panel's outline, which the photo shows as a crease)
     m.decal('decal.badgeRear', 'root', { quad: [[0.13, 1.72, -4.212], [-0.13, 1.72, -4.212], [-0.13, 1.98, -4.212], [0.13, 1.98, -4.212]], facing: [0, 0, -1] }, roundelTexture(1), { color: 0xffffff, metal: 0.8, rough: 0.2, res: [16, 16], lift: 0.006 });
     const W = 3.4, H = 0.7, X = (x: number) => (x + 1.7) / W * W, Y = (y: number) => y - 1.25;       // canvas units = cells: x from -1.7, y from 1.25
-    const crease = new Canvas(W, H);
+    const crease = new PixelCanvas(W, H);
     const pts: [number, number][] = [[1.5, 1.95], [1.5, 1.62], [1.34, 1.5], [0.9, 1.44], [0.0, 1.43], [-0.9, 1.44], [-1.34, 1.5], [-1.5, 1.62], [-1.5, 1.95]];
     for (let i = 0; i + 1 < pts.length; i++) crease.line(X(pts[i][0]), Y(pts[i][1]), X(pts[i + 1][0]), Y(pts[i + 1][1]), 0.022, 0x1c1d20);
     m.decal('decal.tailgateLine', 'root', { quad: [[1.7, 1.25, -4.212], [-1.7, 1.25, -4.212], [-1.7, 1.95, -4.212], [1.7, 1.95, -4.212]], facing: [0, 0, -1] }, crease.build(), { color: 0xffffff, rough: 0.6, res: [136, 28], lift: 0.003 });

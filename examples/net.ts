@@ -6,6 +6,7 @@ import {
 //   ?host&room=abc            host a room (no server: players connect directly)       ?join&room=abc     join it
 //   &relay=ws://localhost:8787   go through a relay instead (npx idev-engine relay); add &direct to connect directly when possible
 //   ?local                    a second player inside this page, over a pretend slow network (try the netcode alone)
+//   If the host leaves, the longest-joined player takes over and the scores carry on.
 //   &bot                      walk by itself (tests and `npm run ai -- net`)
 const query = new URLSearchParams(location.search);
 const CENTRE = 64;
@@ -87,7 +88,7 @@ function level(physics: PhysicsWorld, engine: Engine | null) {
 
 /** What only the host does: players arrive and leave, rings are collected and put back. */
 function referee(entities: Entities, net: NetSession, random: () => number) {
-  let players = 0;
+  let players = entities.list('player').length;      // not 0 when taking over from a host that left
   const join = (id: string) => {
     const n = players++;
     entities.spawn('player', { p: [CENTRE + Math.cos(n * 1.9) * 4, 0, CENTRE + Math.sin(n * 1.9) * 4], v: [0, 0, 0], g: false, yaw: 0, score: 0, colour: COLOURS[n % COLOURS.length] }, { id: `player:${id}`, owner: id });
@@ -98,8 +99,8 @@ function referee(entities: Entities, net: NetSession, random: () => number) {
   };
   net.onJoin = join;
   net.onLeave = (id) => entities.despawn(`player:${id}`);
-  join(net.id);
-  for (let i = 0; i < 12; i++) ring();
+  if (!entities.get(`player:${net.id}`)) join(net.id);
+  for (let i = entities.list('ring').length; i < 12; i++) ring();
   return () => {
     for (const r of entities.list('ring')) {
       const at = entities.read<{ p: number[] }>(r.id)!.p;
@@ -132,15 +133,20 @@ async function main() {
   const local = query.has('local'), joining = query.has('join');
   if (!local && !joining && !query.has('host')) return menu(engine);
 
+  const room = query.get('room') ?? 'lobby', relay = query.get('relay') ?? undefined;
+  const open = (host: boolean) => connect({ app: 'idev-rings', room, host, relay, direct: query.has('direct') });
   let transport: Transport, pretend: ReturnType<typeof loopback> | null = null;
   if (local) { pretend = loopback({ latency: 0.08, jitter: 0.02, loss: 0.02 }); transport = pretend.host; }
-  else {
-    const relay = query.get('relay') ?? undefined;
-    transport = await connect({ app: 'idev-rings', room: query.get('room') ?? 'lobby', host: !joining, relay, direct: query.has('direct') });
-  }
-  const net = new NetSession(entities, transport, { host: !joining });
-  const rings = joining ? null : referee(entities, net, engine.random);
-  if (!joining) engine.keepRunning();          // switching tabs must not freeze everyone else
+  else transport = await open(!joining);
+  // `reconnect` is host migration: if the host leaves, someone else opens the same room
+  const net = new NetSession(entities, transport, { host: !joining, reconnect: local ? undefined : open });
+  let rings: (() => void) | null = null;
+  const takeOver = () => {
+    rings = referee(entities, net, engine.random);
+    engine.keepRunning();                      // switching tabs must not freeze everyone else
+  };
+  if (!joining) takeOver();
+  net.onPromoted = takeOver;
   net.on<number[]>('got', (at) => engine.effects.sparks(at as [number, number, number], 30));
   let gone = '';
   net.onDisconnect = (why) => { gone = why; };
@@ -183,8 +189,8 @@ async function main() {
     if (mine) { const p = mine.body.position; engine.camera.target = [p[0], p[1] + 1.5, p[2]]; }
     if ((shown -= dt) <= 0) {
       shown = 0.25;
-      const scores = entities.list<Player>('player').map((e) => `${e.owner === net.id ? 'You' : e.owner}: ${e.obj.score}`).join('   ');
-      hud.set(gone ? `Disconnected: ${gone}` : net.ready ? scores : 'Waiting for the host...');
+      const scores = entities.list<Player>('player').map((e) => `${e.owner === net.id ? 'You' : `Player ${COLOURS.indexOf(e.obj.colour) + 1}`}: ${e.obj.score}`).join('   ');
+      hud.set(gone ? `Disconnected: ${gone}` : net.migrating ? 'The host left: finding a new one...' : net.ready ? scores : 'Waiting for the host...');
     }
   });
   Object.assign(window, { __example: { engine, net, entities, other }, __net: net, __started: true });

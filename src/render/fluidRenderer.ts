@@ -67,7 +67,7 @@ interface Targets {
   bgBloom: GPUBindGroup[];   // [0] sceneColor, [i] bloom[i-1] (used as the source of downsample i and upsample i-1)
 }
 
-/** A custom draw hook of the scene pass: see `FluidRenderer.customDraws`. */
+/** A custom draw hook of the scene pass: see `SceneRenderer.customDraws`. */
 export interface CustomDraw {
   /** Your compute passes: encoded every frame AFTER the particle world's simulation and BEFORE the shadow pass and everything drawn. */
   compute?(encoder: GPUCommandEncoder): void;
@@ -81,7 +81,7 @@ export interface CustomDraw {
  * Screen-space fluid renderer:
  *   scene -> particle depth -> particle thickness -> bilateral depth blur -> shade.
  */
-export class FluidRenderer {
+export class SceneRenderer {
   style: FluidStyle = { ...defaultFluidStyle };
   /** Armies drawn into the scene (after the solid particles, sharing their depth buffer). */
   crowds: Crowd[] = [];
@@ -286,7 +286,7 @@ export class FluidRenderer {
     world: ParticleWorld,
     shadowSize = 4096,
   ) {
-    const r = new FluidRenderer(device, context, world, shadowSize);
+    const r = new SceneRenderer(device, context, world, shadowSize);
     await r.build(format);
     return r;
   }

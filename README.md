@@ -6,7 +6,7 @@
 
 <p align="center"><a href="https://idev-games.github.io/iDev-Engine/examples/world.html"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/engine-readme.gif" width="720" alt="A first-person stunt drone flying the endless generated world: along a dirt path, past a red barn, up through the pine canopy and out over the forest to the horizon" /></a><br /><sub>The <a href="https://idev-games.github.io/iDev-Engine/examples/world.html">world demo</a>, recorded live from the engine: a stunt drone over an endless world generated from a seed. Everything on screen, the trees, grass, buildings, sky and sound, is code.</sub></p>
 
-> **Status: v0.10.0 preview.** It works and it is fast, but the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
+> **Status: v0.11.0 preview.** It works and it is fast, but parts of the API will change before 1.0 and it needs WebGPU. See [what is not built yet](#not-built-yet).
 
 <p align="center">
 <a href="https://idev-games.github.io/iDev-Engine/app.html?demo=battle"><img src="https://raw.githubusercontent.com/iDev-Games/iDev-Engine/main/public/img/castle-readme.gif" width="49%" alt="A castle collapsing under a blast, rubble and soldiers thrown into ragdolls" /></a>
@@ -34,11 +34,22 @@
 
 All demos: https://idev-games.github.io/iDev-Engine/examples.html (needs a WebGPU browser: Chrome, Edge, Safari 26 or Firefox).
 
-## New in 0.10: multiplayer
+## New in 0.11: getting the API ready for 1.0
 
-This release is multiplayer and saved games only.
+Names and units are being made consistent now, so that 1.0 can keep them. **Some of this breaks existing code:**
 
-Play together in three ways with the same game code: **directly between browsers with no server to run** (WebRTC), through a small relay, or on a dedicated Node server for always-on worlds. Describe your things as `engine.entities`, start a `NetSession`, and the same data is your save file. Try it: [`examples/net.ts`](examples/net.ts) and "Multiplayer and saved games" in the [AI guide](docs/AI_GUIDE.md). Some pairs of networks cannot connect directly, and this has not yet been tried across many real ones.
+- `FpsController.fov` is in radians, like every other field of view (a value above pi is still read as degrees, with a warning).
+- Vehicle sound `speed` and `slip` are in cells a second, not metres a second. Double your numbers.
+- `Engine.create(canvas, { material })` is now `{ particleMaterial }`.
+- `engine.fluid` is gone (use `engine.renderer`); `engine.boat` and `engine.timer` are private.
+- `State`, `Spec` and `Canvas` are now `EntityState`, `WorldSpec` and `PixelCanvas`.
+
+**Also new:**
+
+- **Host migration:** if the player hosting leaves, another takes over and the game carries on (`NetSession` `reconnect`).
+- **A smaller, clearer promise:** what is stable is listed and checked automatically. Tools moved to `idev-engine/tools`, demo content to `idev-engine/advanced`; the old imports work until 0.12.
+
+The full list is in the [CHANGELOG](CHANGELOG.md).
 
 ## Why iDev Engine
 
@@ -130,7 +141,7 @@ large armies or crowds, ragdolls, terrain you reshape, BeamNG-style vehicle dama
 a browser game that must look and run like a native one; or simply when you want a general 3D engine you can drive entirely
 from code with its own documentation.
 
-**What exists today (0.10):** multiplayer and saved games, cloth, motion blur, mirrors, everything above, plus an endless streamed world (`WorldGen`, `DayNight`, buildings, props, life), generated people (`lowPolyPerson`, `addFace`, `shell`, `hand`, `foot`, skinned rigs), procedural ambience (`Ambience`), plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
+**What exists today (0.11):** multiplayer and saved games, cloth, motion blur, mirrors, everything above, plus an endless streamed world (`WorldGen`, `DayNight`, buildings, props, life), generated people (`lowPolyPerson`, `addFace`, `shell`, `hand`, `foot`, skinned rigs), procedural ambience (`Ambience`), plus `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
 metal-rough, emissive and AO maps, transparency, point and spot lights, a movable sun, image-based lighting (environments), shadows, SSAO, bloom, fog, `Raycaster` picking, glTF 2.0 import
 with skinning and animation, first-person and orbit cameras, a player-versus-rubble collider, procedural terrain you can reshape and paint, procedural models, rigid bodies with joints, motors and suspension, a drivable `Vehicle`, a character controller, floating in GPU water, effects (fire, smoke, sparks), a HUD and world labels (`engine.ui`) and procedural sound (`engine.audio`).
 **Not built yet:** water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), true per-photo texture splatting (a generated four-layer splat exists: `Terrain.addSplat`, 0.7.2), in-game text input. If you need one of
@@ -148,7 +159,7 @@ those today, say so to the user instead of faking it.
 | A walkable player in rubble | `FpsController` + `PlayerCollider` | single player |
 | Armies / crowds | `engine.addCrowd(unit, n)`, `crowd.spawn`, `crowd.blast` | blasts make GPU ragdolls |
 | A character that balances | `Ragdoll.create(engine)` | one hero, CPU solver |
-| Water, sand | `Engine.create(canvas, { material: 'water' })`, `ParticleWorld` | see "Controlling the physics world" |
+| Water, sand | `Engine.create(canvas, { particleMaterial: 'water' })`, `ParticleWorld` | see "Controlling the physics world" |
 
 ### Recipes (each is a working example in `examples/`)
 
@@ -221,11 +232,11 @@ engine.start();
 https://cdn.jsdelivr.net/npm/idev-engine/dist-lib/idev-engine.min.js
 ```
 
-That URL always serves the latest release; for a page you want to keep working, pin the version (`idev-engine@0.10` instead of `idev-engine`). No bundler? Load it like this (pinned; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
+That URL always serves the latest release; for a page you want to keep working, pin the version (`idev-engine@0.11` instead of `idev-engine`). No bundler? Load it like this (pinned; jsDelivr serves the `.min.js` minified for you, drop `.min` for readable stack traces; `advanced.min.js` is the second entry point):
 
 ```html
 <script type="module">
-  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.10/dist-lib/idev-engine.min.js';
+  import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.11/dist-lib/idev-engine.min.js';
   const engine = await Engine.create(document.getElementById('c'));
   // ...
 </script>
@@ -286,14 +297,14 @@ What we know is missing. There are no dates for any of it.
 - **In-game text input** and a fuller UI toolkit (`engine.ui` has text, bars, buttons and menus).
 - **AI behaviours and navmesh** for characters (`FlowField` steers crowds).
 - **Drivable planes and boats.** There is a car and a stunt drone.
-- **Multiplayer:** no host migration (if the host leaves, the game ends), no TURN server of ours (some pairs of networks cannot connect directly; use the relay), no lag compensation for shooting, and the GPU particle world is not synchronised (send events such as "explosion here"). It has not been tried across many real networks.
+- **Multiplayer:** no TURN server of ours (some pairs of networks cannot connect directly; use the relay), no lag compensation for shooting, and the GPU particle world is not synchronised (send events such as "explosion here"). It has not been tried across many real networks.
 - **Water that flows over terrain**, richer biomes and undergrowth, and cascaded shadows.
 - **Phones:** touch controls work, but performance on mobile has not been measured.
 - KTX2 / Basis compressed textures (meshopt-compressed files from `gltfpack -cc` load fine; Draco needs your own decoder: `loadGLTF(..., { draco })`).
 - Exact convex-hull colliders (any mesh can already be approximated with boxes: `physics.addMesh(mesh, { shape: 'mesh' })`).
 - Mesh level of detail for your own meshes (foliage and crowds have it).
 - Terrain splatting uses four generated layers (grass, dirt, rock, sand): your own ground photos as layers, a snow layer and sand on hilly ground are not done. Models and textures cannot be replaced by your own files by name yet (sounds can). 2D and sprites are out of scope.
-- A stable API: it is a preview until 1.0 (the main entry point is the supported surface; `idev-engine/advanced` has no promise).
+- A fully stable API: it is a preview until 1.0 (see "API stability" in the AI guide for what is already fixed; `idev-engine/advanced` has no promise).
 - Crowd ragdolls (GPU, thousands at once) are **passive**: they fall and lie down but do not balance or get up. The **active** balancing ragdoll is a CPU solver for one hero character. Individual people can fall as CPU ragdolls (`RigRagdoll`, 11 bodies in the rigid-body world).
 - Performance numbers come from **one GPU, an NVIDIA GeForce RTX 4070** (headless, +-10% run to run). **Help us test other hardware:** run `npm run gpu-report` (about a minute, needs Chrome or Edge) and paste the JSON into an issue; it records your GPU, the browser and four repeatable scenes. URL tuning knobs (`?ts=`, `?sub=`...) work only on the demo pages, never in the library.
 

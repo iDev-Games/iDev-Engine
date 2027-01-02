@@ -1,4 +1,4 @@
-// Temporal anti-aliasing for the opaque scene: the camera is jittered by a sub-pixel amount every frame (see FluidRenderer), and this pass
+// Temporal anti-aliasing for the opaque scene: the camera is jittered by a sub-pixel amount every frame (see SceneRenderer), and this pass
 // blends the new frame into the reprojected history. History is clamped to the colour range of the 3x3 neighbourhood of the new frame, which
 // removes most ghosting behind moving things (crowds, debris), and thrown away where it reprojects off screen.
 // The history's ALPHA holds each frame's depth, for UNCOVERED pixels: ground that something has just moved off would find that thing's colour
