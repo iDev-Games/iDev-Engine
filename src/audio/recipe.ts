@@ -177,5 +177,5 @@ const num = (v: number) => (Math.abs(v) >= 100 ? String(Math.round(v)) : String(
 export function recipeToCode(r: SoundRecipe, name = r.name ?? 'sound'): string {
   const id = name.replace(/[^\w$]+/g, '_').replace(/^(\d)/, '_$1');
   const lines = r.layers.map((l) => `    { k: '${l.k}', at: ${num(l.at)}, f: ${num(l.f)}${l.f1 !== undefined ? `, f1: ${num(l.f1)}` : ''}${l.k === 'noise' && l.q !== undefined ? `, q: ${num(l.q)}` : ''}, peak: ${num(l.peak)}, attack: ${num(l.attack)}, decay: ${num(l.decay)} },`);
-  return `import type { SoundRecipe } from 'idev-engine';\n\n/** ${name}: made by \`idev sound --from\` (a fit of a recording: ${r.layers.length} layers). Play it with \`audio.recipe(${id}, at?)\`. */\nexport const ${id}: SoundRecipe = {\n  seconds: ${num(r.seconds)}, level: ${num(r.level ?? 0.5)}, wet: ${num(r.wet ?? 0)}, space: '${r.space ?? 'room'}',\n  layers: [\n${lines.join('\n')}\n  ],\n};\n`;
+  return `import type { SoundRecipe } from 'idev-engine/tools';\n\n/** ${name}: made by \`idev sound --from\` (a fit of a recording: ${r.layers.length} layers). Play it with \`audio.recipe(${id}, at?)\`. */\nexport const ${id}: SoundRecipe = {\n  seconds: ${num(r.seconds)}, level: ${num(r.level ?? 0.5)}, wet: ${num(r.wet ?? 0)}, space: '${r.space ?? 'room'}',\n  layers: [\n${lines.join('\n')}\n  ],\n};\n`;
 }

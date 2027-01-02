@@ -25,8 +25,8 @@ export function landmarksScript(opts) {
   const align = opts.align ? String(opts.align).split(',').map(Number) : [eye + 0.02, eye + 0.1];
   const skip = String(opts.skip ?? 'eye,hair').split(',').filter(Boolean);
   return `(async () => {
-    const I = await import('/src/index.ts'), R = await import('/src/modeling/registry.ts');
-    const unit = [...R.UNITS, ...(R.EXTRA_MODELS || [])].find((u) => u.id === ${JSON.stringify(String(opts.unit))});
+    const I = await import('/src/tools.ts'), R = await import('/src/index.ts'), A = await import('/src/advanced.ts');
+    const unit = [...R.UNITS, ...A.EXTRA_MODELS].find((u) => u.id === ${JSON.stringify(String(opts.unit))});
     if (!unit) return { error: 'no unit ' + ${JSON.stringify(String(opts.unit))} };
     const def = unit.model;
     const bmp = await createImageBitmap(await (await fetch(${JSON.stringify(data)})).blob());

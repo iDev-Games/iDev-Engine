@@ -30,7 +30,7 @@ export function traceScript(opts) {
     skinTolerance: opts['skin-tolerance'] ? Number(opts['skin-tolerance']) : undefined, fingers: opts.fingers ? Number(opts.fingers) : undefined,
   };
   return `(async () => {
-    const I = await import('/src/index.ts');
+    const I = await import('/src/tools.ts');
     const bmp = await createImageBitmap(await (await fetch(${JSON.stringify(data)})).blob());
     const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
     const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);

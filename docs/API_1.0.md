@@ -11,7 +11,7 @@
 
 When in doubt a name goes to experimental: promoting is free, demoting breaks games.
 
-**Nothing breaks in 0.11 for a moved name:** `idev-engine` keeps re-exporting it, marked deprecated, and drops it in 0.12.
+**Nothing breaks in 0.11 for a moved name:** `idev-engine` keeps re-exporting it, marked deprecated, and drops it in 0.12 (done 2027-01-02).
 
 ## Counts
 

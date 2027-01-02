@@ -105,10 +105,12 @@ async function waitHttp(url, ms = 20000) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.wav': 'audio/wav', '.map': 'application/json' };
 async function staticPages(dir, pkgLib) {
   const site = resolve(dir), user = resolve(process.cwd());
-  const importMap = '<script type="importmap">' + JSON.stringify({ imports: pkgLib ? { 'idev-engine': '/__pkg/idev-engine.js', 'idev-engine/advanced': '/__pkg/advanced.js' } : {} }) + '</script>';
+  const importMap = '<script type="importmap">' + JSON.stringify({ imports: pkgLib ? { 'idev-engine': '/__pkg/idev-engine.js', 'idev-engine/advanced': '/__pkg/advanced.js', 'idev-engine/tools': '/__pkg/tools.js' } : {} }) + '</script>';
   const server = createServer((req, rsp) => {
     const url = decodeURIComponent((req.url || '/').split('?')[0]);
     let f, rootDir;
+    const entry = { '/src/index.ts': 'idev-engine.js', '/src/advanced.ts': 'advanced.js', '/src/tools.ts': 'tools.js' }[url];
+    if (entry && pkgLib) { rsp.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'no-store' }); rsp.end(`export * from '/__pkg/${entry}';`); return; }
     if (url.startsWith('/__user/')) { rootDir = user; f = join(user, url.slice(8)); }
     else if (url.startsWith('/__pkg/') && pkgLib) { rootDir = resolve(pkgLib); f = join(rootDir, url.slice(7)); }
     else { rootDir = site; f = join(site, url === '/' ? 'app.html' : url); }

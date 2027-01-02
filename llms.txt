@@ -5,11 +5,11 @@ Repository: https://github.com/iDev-Games/iDev-Engine  |  Site and live demos: h
 > The WebGPU game engine for worlds that break, flow and move: physics that runs on the GPU (destructible solids made of bonded particles, water up to a million particles, grains up to five million, crowds of a hundred thousand skinned soldiers, thousands of GPU ragdolls, terrain you can reshape), a general 3D engine (PBR, shadows, IBL, glTF with skinning / morphs / meshopt, scene graph, rigid bodies, character controller), no asset files (everything is code), TypeScript, MIT. Built to be driven by AI coding assistants. Requires WebGPU (Chrome, Edge, Safari 26, Firefox) on https or localhost; no WebGL fallback by design.
 
 CDN URL (latest, minified): https://cdn.jsdelivr.net/npm/idev-engine/dist-lib/idev-engine.min.js
-CDN, no build: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.11/dist-lib/idev-engine.min.js'` (pin the version; `.min.js` is minified by jsDelivr on the fly; extras in .../dist-lib/advanced.min.js). Full page: cdn-example.html.
+CDN, no build: `import { Engine } from 'https://cdn.jsdelivr.net/npm/idev-engine@0.12/dist-lib/idev-engine.min.js'` (pin the version; `.min.js` is minified by jsDelivr on the fly; extras in .../dist-lib/advanced.min.js). Full page: cdn-example.html.
 START HERE: [docs/QUICKSTART.md](docs/QUICKSTART.md) (units and conventions, a first game with no particle world, `npx idev-engine` to look at your game, what to read next).
 Units in one line: **1 unit = 0.5 m, Y up, yaw 0 looks along +Z, angles in radians, quaternions `[x, y, z, w]`, colours are sRGB hex, time in seconds.**
 
-Install: `npm i idev-engine` (ES module; the library imports nothing at run time; the relay and game server, and the command line tools on Node older than 22, use the small `ws` package; recent TypeScript has the WebGPU types built in; older versions need `@webgpu/types`, and installing it on a new one causes duplicate-identifier errors).
+Install: `npm i idev-engine` (ES module; the library imports nothing at run time; the relay and game server, and the command line tools on Node older than 22, use the small `ws` package; TypeScript 7 has the WebGPU types built in; 5.9 needs `@webgpu/types` installed and listed in `compilerOptions.types`, which on 7 would cause duplicate identifiers).
 
 ## Why iDev Engine
 
@@ -103,7 +103,7 @@ large armies or crowds, ragdolls, terrain you reshape, BeamNG-style vehicle dama
 a browser game that must look and run like a native one; or simply when you want a general 3D engine you can drive entirely
 from code with its own documentation.
 
-**What exists today (0.11):** everything above, plus multiplayer and saved games (see "Multiplayer and saved games"), cloth, hair and rope (`Cloth`), automatic batching, motion blur, colour grading, mirrors, `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
+**What exists today (0.12):** everything above, plus multiplayer and saved games (see "Multiplayer and saved games"), cloth, hair and rope (`Cloth`), automatic batching, motion blur, colour grading, mirrors, `Mesh` / `InstancedMesh` / `Group` scene graph, PBR `Material` with texture, normal,
 metal-rough, emissive and AO maps, transparency, point lights (up to `scene.maxLights`, default 16, at most 32), a movable sun, shadows, SSAO, fog, `Raycaster` picking, glTF 2.0 import
 with skinning and animation, first-person and orbit cameras, a player-versus-rubble collider, procedural terrain you can reshape and paint, procedural models, rigid bodies with joints, motors and suspension, a drivable `Vehicle`, a character controller, floating in GPU water, effects (fire, smoke, sparks), a HUD and world labels (`engine.ui`) and procedural sound (`engine.audio`).
 **Not built yet:** in-game text input; drivable planes and boats; AI behaviours and navmesh for characters (`FlowField` steers crowds); a TURN server and lag compensation in multiplayer; water that flows over terrain (voxels, debris, grains, rigid chunks, crowds and GPU ragdolls already collide with it), your own photos as terrain splat layers (four generated layers exist: `Terrain.addSplat`). If you need one of

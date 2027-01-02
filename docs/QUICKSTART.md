@@ -86,7 +86,8 @@ or `Terrain` is drawn, shadowed and picked (`engine.pickMesh(x, y)`, `engine.ray
 | Thousands of the same thing | `InstancedMesh(geometry, material, count)`: `setTRSAt(i, pos, quat, scale)` / `setMatrixAt(i, m)`, and **`setColorAt(i, 0xff8800 \| [r, g, b])`** for a colour per instance (multiplies the material; a white material shows it as given). `visibleCount` draws only the first n. |
 | Real materials without files | `proceduralMaterial(engine.device, 'wood' \| 'plaster' \| 'concrete' \| 'rust' \| ..., { color })` (20 kinds, `examples/materials.html`). |
 | Rigid bodies (crates, joints, vehicles) | `const physics = engine.enablePhysics()`; `physics.addMesh(mesh, { mass })`. Meshes follow the bodies. |
-| Walk around | `FpsController` (first person), `CharacterController` (physics character), `Vehicle`. Input: `engine.input.axis('move.y')`, `.pressed('jump')`. |
+| Walk around | `FpsController` (first person), `new CharacterController(physics, { position })` (physics character: `.move(vx, vz, dt, jump)` every frame), `Vehicle`. Input: `engine.input.axis('move.y')`, `.pressed('jump')`. |
+| Lamps and the time of day | `new PointLight([x, y, z], colour, intensity, range)`; `const day = new DayNight(engine.renderer, { time: 19, dayLength: 600 })`, then `day.update(dt)` each frame. |
 | A person / animal | `spawnAnimal('deer' \| 'rabbit' \| 'bird' \| 'duck', x, z, { scene, seed })` then `actor.update(dt, env)`; `makeRig(lowPolyPerson({ seed }), { scene, skinned: true })` or any `ModelDef` then `rig.place(x, y, z, heading)` and `rig.pose({ head: [0.2, 0, 0] })`. Poses come from `poseVillager`, `poseDeer`, ... or your own `{ joint: [rx, ry, rz] }`. |
 | Blocks that belong to something | `world.ownership`: `create({ slots: boxSlots(5, 6, 3) })`, `claim`, `transfer`, `release`, `owner.setPart`; `world.queryBox` / `readSolids` for what is around you (guide: "PARTICLE OWNERSHIP"). |
 | A crowd of 100 000 | `await engine.addCrowd('legionary', 5000)` (GPU animated, culled, 3 levels of detail). |
@@ -152,7 +153,7 @@ Runnable examples are in `docs/examples/` (see its INDEX.md): copy a page and it
 - `InstancedMesh` and skinned meshes are not frustum culled; `visibleCount` and your own `visible` flags are the way to cull.
 - A `Material` has no per-instance colour of its own: use `InstancedMesh.setColorAt`. Instances placed by the GPU placers (`FoliageField`) are untinted.
 - Transparent meshes are sorted by their centre and cast no shadow.
-- TypeScript: a recent version already has the WebGPU types; on older ones install `@webgpu/types` (on a new TypeScript it gives "Duplicate identifier GPUBufferUsage").
+- **"Cannot find name 'GPUDevice'":** TypeScript 7 has the WebGPU types built in. TypeScript 5.9 does not: `npm i -D @webgpu/types` AND put `"types": ["@webgpu/types"]` in your tsconfig (installing it alone changes nothing). Do not add it on 7: it clashes with the built-in ones.
 - URL knobs such as `?budget=0` are off in the library: your page's query string never changes the engine.
 - Heavy `lowPoly*` models take milliseconds to seconds to build: build them before the first frame, in a `Worker`, or spread over frames (see "loader" in the guide: `loadStep`).
 
@@ -160,4 +161,4 @@ Runnable examples are in `docs/examples/` (see its INDEX.md): copy a page and it
 
 [guide/INDEX.md](guide/INDEX.md) lists every topic file with what it covers. Good first ones: "Using the library" (meshes, materials, lights, glTF, rigid bodies,
 input, UI, audio, terrain), "Life" (people and animals), "Buildings you can walk into", "Foliage", "Endless world and day/night", and
-[examples/INDEX.md](examples/INDEX.md) for runnable programs and [MODELS.md](MODELS.md) for the ready-made units, parts, joints and animation clips. All public names are exported from the package root.
+[examples/INDEX.md](examples/INDEX.md) for runnable programs and [MODELS.md](MODELS.md) for the ready-made units, parts, joints and animation clips. Games import from `idev-engine`. Model checking and the sound lab are in `idev-engine/tools` (`lintModel`, `rasterize`, `soundMetrics`...); demo models, the siege demo and renderer internals are in `idev-engine/advanced`.

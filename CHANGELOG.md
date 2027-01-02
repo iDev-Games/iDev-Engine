@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0
+
+**Breaking changes:**
+
+- The names that moved in 0.11 are no longer re-exported by `idev-engine`: import them from `idev-engine/tools` (model checking, sound lab) or `idev-engine/advanced` (demo models, siege, internals). The stable API is unchanged.
+
+**Fixed:**
+
+- Docs, found by building a new game from the installed package: how to get the WebGPU types on TypeScript 5.9; the quickstart now names the `tools` and `advanced` entries and shows how to make a character, a point light and the day clock.
+- `idev-engine fit`, `trace` and `landmarks` now work from an installed package (they looked for the engine's source, which is not in it).
+- `idev-engine sound --from` writes its recipe with the right import, and the CLI pages resolve `idev-engine/tools`.
+
 ## 0.11.0
 
 Making the API ready to be fixed for 1.0.

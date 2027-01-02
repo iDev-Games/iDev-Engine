@@ -20,11 +20,11 @@ export function fitScript(opts) {
   const fov = opts.fov ? Number(opts.fov) * Math.PI / 180 : 0;
   const fovParam = fov ? `, { name: 'fov', value: ${fov}, min: 0.05, max: 0.9, step: 0.06 }` : '';
   return `(async () => {
-    const I = await import('/src/index.ts');
+    const I = await import('/src/tools.ts'), A = await import('/src/advanced.ts');
     const data = ${data};
     const targets = data.views.map((v) => ({ name: v.name, yaw: v.yaw, pitch: v.pitch, size: data.size, mask: Uint8Array.from(atob(v.mask), (c) => c.charCodeAt(0)), edges: v.edges && ${opts['no-edges'] ? 'false' : 'true'} ? Uint8Array.from(atob(v.edges), (c) => c.charCodeAt(0)) : undefined }));
-    const params = [...I.${m.params}${fovParam}];
-    return I.fitModel({ params, build: (v) => I.${m.build}(v), targets, maxEvals: ${Number(opts.evals || 150)}, regularise: ${Number(opts.reg ?? 0.02)}, edgeWeight: ${Number(opts['edge-weight'] ?? 0.4)}, multi: ${opts['no-multi'] ? 'false' : 'true'} });
+    const params = [...A.${m.params}${fovParam}];
+    return I.fitModel({ params, build: (v) => A.${m.build}(v), targets, maxEvals: ${Number(opts.evals || 150)}, regularise: ${Number(opts.reg ?? 0.02)}, edgeWeight: ${Number(opts['edge-weight'] ?? 0.4)}, multi: ${opts['no-multi'] ? 'false' : 'true'} });
   })()`;
 }
 

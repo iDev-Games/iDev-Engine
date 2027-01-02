@@ -1,4 +1,5 @@
-import { Cloth, Engine, Mesh, Material, boxGeometry, cylinderGeometry, lowPolyFigure, makeRig, type Collider, type Rig } from '../src/index';
+import { Cloth, Engine, Mesh, Material, boxGeometry, cylinderGeometry, makeRig, type Collider, type Rig } from '../src/index';
+import { lowPolyFigure } from '../src/advanced';
 
 // CLOTH, HAIR AND ROPE on a windy day: a flag, washing on a line, bunting, a lantern on a rope, a walker with long hair and a cape, and someone turning in a skirt.
 //

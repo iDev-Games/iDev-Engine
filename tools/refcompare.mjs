@@ -80,7 +80,7 @@ export async function runRefs({ opts, evalJs, sleep, shoot, outFile, out }) {
       q.drawImage(ref,A.x0,A.y0,w0,h0,2*bw+20,30,bw,bh); q.globalAlpha=0.5; q.drawImage(lit,bx,by,bww,bhh,2*bw+20,30,bw,bh); q.globalAlpha=1;
       q.font='bold 16px system-ui'; q.fillStyle='#fff'; q.fillText('reference photo',8,20); q.fillText('model (CPU raster)',bw+18,20); q.fillText('50% blend',2*bw+28,20);
       window.__p=p; window.__pbox=[bw,bh];
-      let mask256=null, edges256=null; if(window.__dump){ const I=await import('/src/index.ts'); const mm=I.normalizeMask(A.mask,A.W,A.Hh,256,4); let s=''; for(let i=0;i<mm.length;i+=8192) s+=String.fromCharCode.apply(null, mm.subarray(i,i+8192)); mask256=btoa(s);
+      let mask256=null, edges256=null; if(window.__dump){ const I=await import('/src/tools.ts'); const mm=I.normalizeMask(A.mask,A.W,A.Hh,256,4); let s=''; for(let i=0;i<mm.length;i+=8192) s+=String.fromCharCode.apply(null, mm.subarray(i,i+8192)); mask256=btoa(s);
         const gray=new Float32Array(A.W*A.Hh); for(let i=0;i<gray.length;i++) gray[i]=0.299*A.d[i*4]+0.587*A.d[i*4+1]+0.114*A.d[i*4+2];
         const g256=I.normalizeGray(gray,A.mask,A.W,A.Hh,256,4), e256=I.edgeMapFromGray(g256,mm,256); let t=''; for(let i=0;i<e256.length;i+=8192) t+=String.fromCharCode.apply(null, e256.subarray(i,i+8192)); edges256=btoa(t); }
       return { mask256, edges256, iou:+(inter/uni).toFixed(3), bands, picture:c.toDataURL('image/png').split(',')[1], photo:p.toDataURL('image/png').split(',')[1] };

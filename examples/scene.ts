@@ -1,8 +1,8 @@
 import {
   AnimationMixer, Engine, Environment, Geometry, Group, InstancedMesh, Material, Mesh, PointLight, SpotLight, STATE, Texture, Raycaster,
   boxGeometry, cylinderGeometry, geometryFromModel, loadGLTF, planeGeometry, sphereGeometry, torusGeometry,
-  LEGIONARY,
 } from '../src/index';
+import { LEGIONARY } from '../src/advanced';
 
 // The general rendering layer: your own meshes, PBR materials, textures, normal maps, transparency, a scene graph (groups), point lights,
 // instancing, picking and glTF, in the same world (and the same sun, shadows, fog and SSAO) as the crowds and the destructible voxels.
